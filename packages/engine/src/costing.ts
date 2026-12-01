@@ -1,0 +1,91 @@
+import { D, type Dec, type Num, type Result, abort, guard, num, ok, sum } from './result';
+
+/** §2.1.5 Price ÷ (packs × qty per pack). */
+export function costPerStandardUnit(price: Num, packs: Num, qtyPerPack: Num): Result<Dec> {
+  return guard(() => {
+    const p = num(price, 'price', { min: 'zero' });
+    const n = num(packs, 'packs', { min: 'positive' });
+    const q = num(qtyPerPack, 'qtyPerPack', { min: 'positive' });
+    return ok(p.div(n.times(q)));
+  });
+}
+
+/** §2.1.6 Yield % = usable ÷ purchased × 100; loss % = 100 − yield. */
+export function yieldMetrics(purchased: Num, usable: Num): Result<{ yieldPct: Dec; lossPct: Dec }> {
+  return guard(() => {
+    const p = num(purchased, 'purchased', { min: 'positive' });
+    const u = num(usable, 'usable', { min: 'zero' });
+    if (u.gt(p)) abort('USABLE_EXCEEDS_PURCHASED', 'Usable quantity cannot exceed purchased quantity', 'usable');
+    const yieldPct = u.div(p).times(100);
+    return ok({ yieldPct, lossPct: new D(100).minus(yieldPct) });
+  });
+}
+
+/** §2.1.6 Price ÷ usable quantity. Loss is absorbed here once and never charged again. */
+export function usableUnitCost(price: Num, usableQty: Num): Result<Dec> {
+  return guard(() => {
+    const p = num(price, 'price', { min: 'zero' });
+    const u = num(usableQty, 'usableQty', { min: 'positive' });
+    return ok(p.div(u));
+  });
+}
+
+/** §2.2.5 Quantity × cost per unit. */
+export function ingredientCost(recipeQty: Num, unitCost: Num): Result<Dec> {
+  return guard(() => {
+    const q = num(recipeQty, 'recipeQty', { min: 'zero' });
+    const c = num(unitCost, 'unitCost', { min: 'zero' });
+    return ok(q.times(c));
+  });
+}
+
+/** §2.2.6 Proportional scaling. */
+export function scaleRecipe(
+  lines: { id: string; qty: Num }[],
+  originalOutput: Num,
+  newOutput: Num,
+): Result<{ factor: Dec; lines: { id: string; qty: Dec }[] }> {
+  return guard(() => {
+    const o = num(originalOutput, 'originalOutput', { min: 'positive' });
+    const n = num(newOutput, 'newOutput', { min: 'positive' });
+    const factor = n.div(o);
+    return ok({
+      factor,
+      lines: lines.map((l) => ({ id: l.id, qty: num(l.qty, `lines.${l.id}.qty`, { min: 'zero' }).times(factor) })),
+    });
+  });
+}
+
+/** §2.2.8 Uses saleable output, not produced output. */
+export function costPerSaleableUnit(batchCost: Num, saleableOutput: Num): Result<Dec> {
+  return guard(() => {
+    const c = num(batchCost, 'batchCost', { min: 'zero' });
+    const s = num(saleableOutput, 'saleableOutput', { min: 'positive' });
+    return ok(c.div(s));
+  });
+}
+
+export type DirectCostInput = {
+  ingredients: Num[];
+  packaging: Num[];
+  labour: { key: string; amount: Num }[];
+  other: Num[];
+};
+
+export type DirectCostBreakdown = { ingredients: Dec; packaging: Dec; labour: Dec; other: Dec; total: Dec };
+
+/** §2.3 Sum of direct costs. Labour is counted once only. */
+export function totalDirectCost(input: DirectCostInput): Result<DirectCostBreakdown> {
+  return guard(() => {
+    const seen = new Set<string>();
+    for (const l of input.labour) {
+      if (seen.has(l.key)) abort('DUPLICATE_LABOUR', `Labour item "${l.key}" is counted more than once`, 'labour');
+      seen.add(l.key);
+    }
+    const ingredients = sum(input.ingredients.map((v, i) => num(v, `ingredients.${i}`, { min: 'zero' })));
+    const packaging = sum(input.packaging.map((v, i) => num(v, `packaging.${i}`, { min: 'zero' })));
+    const labour = sum(input.labour.map((l) => num(l.amount, `labour.${l.key}`, { min: 'zero' })));
+    const other = sum(input.other.map((v, i) => num(v, `other.${i}`, { min: 'zero' })));
+    return ok({ ingredients, packaging, labour, other, total: ingredients.plus(packaging).plus(labour).plus(other) });
+  });
+}

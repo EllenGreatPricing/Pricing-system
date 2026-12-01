@@ -1,0 +1,13 @@
+{
+  "name": "@egf/engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": { "decimal.js": "^10.4.3" },
+  "devDependencies": { "vitest": "^3.2.4", "typescript": "^5.8.3", "@types/node": "^22.15.0" }
+}

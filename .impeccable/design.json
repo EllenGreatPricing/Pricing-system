@@ -1,0 +1,855 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T09:04:46.977Z",
+  "title": "Design System: Ellen Great Food Costing",
+  "extensions": {
+    "colorMeta": {
+      "forest": {
+        "role": "primary",
+        "displayName": "Ellen Great Forest",
+        "canonical": "#1a2e1a",
+        "tonalRamp": [
+          "#0a120a",
+          "#101c10",
+          "#152515",
+          "#1a2e1a",
+          "#5f6d5f",
+          "#98a198",
+          "#c6cbc6",
+          "#e8eae8"
+        ]
+      },
+      "forest-2": {
+        "role": "primary",
+        "displayName": "Forest Hover",
+        "canonical": "#24402a",
+        "tonalRamp": [
+          "#0a120a",
+          "#101c10",
+          "#152515",
+          "#1a2e1a",
+          "#5f6d5f",
+          "#98a198",
+          "#c6cbc6",
+          "#e8eae8"
+        ]
+      },
+      "moss": {
+        "role": "primary",
+        "displayName": "Working Moss",
+        "canonical": "#3d5c2e",
+        "tonalRamp": [
+          "#182512",
+          "#25371c",
+          "#314a25",
+          "#3d5c2e",
+          "#778d6d",
+          "#a8b6a1",
+          "#cfd6cb",
+          "#ecefea"
+        ]
+      },
+      "mist": {
+        "role": "secondary",
+        "displayName": "Mist",
+        "canonical": "#d8e4d2",
+        "tonalRamp": [
+          "#565b54",
+          "#82897e",
+          "#adb6a8",
+          "#d8e4d2",
+          "#e4ece0",
+          "#edf3eb",
+          "#f5f8f4",
+          "#fbfcfb"
+        ]
+      },
+      "gold": {
+        "role": "secondary",
+        "displayName": "Overhead Gold",
+        "canonical": "#c9a84c",
+        "tonalRamp": [
+          "#50431e",
+          "#79652e",
+          "#a1863d",
+          "#c9a84c",
+          "#d9c282",
+          "#e7d8ae",
+          "#f2e9d2",
+          "#faf6ed"
+        ]
+      },
+      "slate": {
+        "role": "secondary",
+        "displayName": "Direct-Cost Slate",
+        "canonical": "#637064",
+        "tonalRamp": [
+          "#282d28",
+          "#3b433c",
+          "#4f5a50",
+          "#637064",
+          "#929b93",
+          "#b9bfb9",
+          "#d8dbd8",
+          "#eff1f0"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Sage Ground",
+        "canonical": "#f3f4f0",
+        "tonalRamp": [
+          "#616260",
+          "#929290",
+          "#c2c3c0",
+          "#f3f4f0",
+          "#f7f7f5",
+          "#fafaf8",
+          "#fcfcfb",
+          "#fefefe"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Card White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#18201a",
+          "#4a544b",
+          "#687268",
+          "#cdd3c9",
+          "#e3e6df",
+          "#eef0ea",
+          "#f3f4f0",
+          "#ffffff"
+        ]
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Quiet Fill",
+        "canonical": "#f8f9f6",
+        "tonalRamp": [
+          "#18201a",
+          "#4a544b",
+          "#687268",
+          "#cdd3c9",
+          "#e3e6df",
+          "#eef0ea",
+          "#f3f4f0",
+          "#ffffff"
+        ]
+      },
+      "surface-3": {
+        "role": "neutral",
+        "displayName": "Well",
+        "canonical": "#eef0ea",
+        "tonalRamp": [
+          "#18201a",
+          "#4a544b",
+          "#687268",
+          "#cdd3c9",
+          "#e3e6df",
+          "#eef0ea",
+          "#f3f4f0",
+          "#ffffff"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e3e6df",
+        "tonalRamp": [
+          "#18201a",
+          "#4a544b",
+          "#687268",
+          "#cdd3c9",
+          "#e3e6df",
+          "#eef0ea",
+          "#f3f4f0",
+          "#ffffff"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#cdd3c9",
+        "tonalRamp": [
+          "#18201a",
+          "#4a544b",
+          "#687268",
+          "#cdd3c9",
+          "#e3e6df",
+          "#eef0ea",
+          "#f3f4f0",
+          "#ffffff"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#18201a",
+        "tonalRamp": [
+          "#0a0d0a",
+          "#0e1310",
+          "#131a15",
+          "#18201a",
+          "#5d635f",
+          "#979b98",
+          "#c5c7c6",
+          "#e8e9e8"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#4a544b",
+        "tonalRamp": [
+          "#0a0d0a",
+          "#0e1310",
+          "#131a15",
+          "#18201a",
+          "#5d635f",
+          "#979b98",
+          "#c5c7c6",
+          "#e8e9e8"
+        ]
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#687268",
+        "tonalRamp": [
+          "#0a0d0a",
+          "#0e1310",
+          "#131a15",
+          "#18201a",
+          "#5d635f",
+          "#979b98",
+          "#c5c7c6",
+          "#e8e9e8"
+        ]
+      },
+      "on-forest": {
+        "role": "neutral",
+        "displayName": "On Forest",
+        "canonical": "#f3f6ef",
+        "tonalRamp": [
+          "#0a120a",
+          "#101c10",
+          "#152515",
+          "#1a2e1a",
+          "#5f6d5f",
+          "#98a198",
+          "#c6cbc6",
+          "#e8eae8"
+        ]
+      },
+      "on-forest-2": {
+        "role": "neutral",
+        "displayName": "On Forest 2",
+        "canonical": "#b9c8b3",
+        "tonalRamp": [
+          "#0a120a",
+          "#101c10",
+          "#152515",
+          "#1a2e1a",
+          "#5f6d5f",
+          "#98a198",
+          "#c6cbc6",
+          "#e8eae8"
+        ]
+      },
+      "profit": {
+        "role": "semantic",
+        "displayName": "Profit",
+        "canonical": "#3d5c2e",
+        "tonalRamp": [
+          "#182512",
+          "#25371c",
+          "#314a25",
+          "#3d5c2e",
+          "#778d6d",
+          "#a8b6a1",
+          "#cfd6cb",
+          "#ecefea"
+        ]
+      },
+      "ok-wash": {
+        "role": "semantic",
+        "displayName": "OK Wash",
+        "canonical": "#e9f1e4",
+        "tonalRamp": [
+          "#182512",
+          "#25371c",
+          "#314a25",
+          "#3d5c2e",
+          "#778d6d",
+          "#a8b6a1",
+          "#cfd6cb",
+          "#ecefea"
+        ]
+      },
+      "loss": {
+        "role": "semantic",
+        "displayName": "Loss Red",
+        "canonical": "#b42318",
+        "tonalRamp": [
+          "#480e0a",
+          "#6c150e",
+          "#901c13",
+          "#b42318",
+          "#cb655d",
+          "#dd9c97",
+          "#ecc8c5",
+          "#f8e9e8"
+        ]
+      },
+      "loss-wash": {
+        "role": "semantic",
+        "displayName": "Loss Wash",
+        "canonical": "#fdeceb",
+        "tonalRamp": [
+          "#480e0a",
+          "#6c150e",
+          "#901c13",
+          "#b42318",
+          "#cb655d",
+          "#dd9c97",
+          "#ecc8c5",
+          "#f8e9e8"
+        ]
+      },
+      "warn": {
+        "role": "semantic",
+        "displayName": "Warning Amber-Brown",
+        "canonical": "#8a5a00",
+        "tonalRamp": [
+          "#372400",
+          "#533600",
+          "#6e4800",
+          "#8a5a00",
+          "#ad8c4d",
+          "#cab58c",
+          "#e2d6bf",
+          "#f3efe6"
+        ]
+      },
+      "warn-wash": {
+        "role": "semantic",
+        "displayName": "Warn Wash",
+        "canonical": "#fcf3dc",
+        "tonalRamp": [
+          "#372400",
+          "#533600",
+          "#6e4800",
+          "#8a5a00",
+          "#ad8c4d",
+          "#cab58c",
+          "#e2d6bf",
+          "#f3efe6"
+        ]
+      },
+      "info": {
+        "role": "semantic",
+        "displayName": "Info Blue",
+        "canonical": "#2a5577",
+        "tonalRamp": [
+          "#112230",
+          "#193347",
+          "#22445f",
+          "#2a5577",
+          "#6a88a0",
+          "#9fb3c2",
+          "#cad5dd",
+          "#eaeef1"
+        ]
+      },
+      "info-wash": {
+        "role": "semantic",
+        "displayName": "Info Wash",
+        "canonical": "#e9f1f8",
+        "tonalRamp": [
+          "#112230",
+          "#193347",
+          "#22445f",
+          "#2a5577",
+          "#6a88a0",
+          "#9fb3c2",
+          "#cad5dd",
+          "#eaeef1"
+        ]
+      },
+      "logo-fill": {
+        "role": "brand",
+        "displayName": "EG Logo Green",
+        "canonical": "#0C4129",
+        "tonalRamp": [
+          "#05190f",
+          "#082a1a",
+          "#0a3522",
+          "#0C4129",
+          "#557a69",
+          "#90a99d",
+          "#c2d0c9",
+          "#e7ecea"
+        ]
+      },
+      "logo-cream": {
+        "role": "brand",
+        "displayName": "Logo Cream",
+        "canonical": "#f5f0e8",
+        "tonalRamp": [
+          "#625f5d",
+          "#93908b",
+          "#c4c0ba",
+          "#f5f0e8",
+          "#f8f5ef",
+          "#faf8f5",
+          "#fcfbf9",
+          "#fefefd"
+        ]
+      },
+      "on-gold": {
+        "role": "secondary",
+        "displayName": "On Gold",
+        "canonical": "#2b2205",
+        "tonalRamp": [
+          "#50431e",
+          "#79652e",
+          "#a1863d",
+          "#c9a84c",
+          "#d9c282",
+          "#e7d8ae",
+          "#f2e9d2",
+          "#faf6ed"
+        ]
+      },
+      "line-hover": {
+        "role": "neutral",
+        "displayName": "Hover Hairline",
+        "canonical": "#b3bbae",
+        "tonalRamp": [
+          "#18201a",
+          "#4a544b",
+          "#687268",
+          "#cdd3c9",
+          "#e3e6df",
+          "#eef0ea",
+          "#f3f4f0",
+          "#ffffff"
+        ]
+      },
+      "press-shade": {
+        "role": "neutral",
+        "displayName": "Press Shade",
+        "canonical": "rgba(0, 0, 0, 0.25)",
+        "tonalRamp": [
+          "#0a0d0a",
+          "#0e1310",
+          "#131a15",
+          "#18201a",
+          "#5d635f",
+          "#979b98",
+          "#c5c7c6",
+          "#e8e9e8"
+        ]
+      },
+      "recalc-flash": {
+        "role": "secondary",
+        "displayName": "Recalc Flash",
+        "canonical": "rgba(232, 201, 106, 0.45)",
+        "tonalRamp": [
+          "#50431e",
+          "#79652e",
+          "#a1863d",
+          "#c9a84c",
+          "#d9c282",
+          "#e7d8ae",
+          "#f2e9d2",
+          "#faf6ed"
+        ]
+      },
+      "danger-border": {
+        "role": "semantic",
+        "displayName": "Danger Border",
+        "canonical": "#efc2bd",
+        "tonalRamp": [
+          "#480e0a",
+          "#6c150e",
+          "#901c13",
+          "#b42318",
+          "#cb655d",
+          "#dd9c97",
+          "#ecc8c5",
+          "#f8e9e8"
+        ]
+      },
+      "error-border": {
+        "role": "semantic",
+        "displayName": "Error Border",
+        "canonical": "#f3cbc6",
+        "tonalRamp": [
+          "#480e0a",
+          "#6c150e",
+          "#901c13",
+          "#b42318",
+          "#cb655d",
+          "#dd9c97",
+          "#ecc8c5",
+          "#f8e9e8"
+        ]
+      },
+      "error-text": {
+        "role": "semantic",
+        "displayName": "Error Text",
+        "canonical": "#7a1a12",
+        "tonalRamp": [
+          "#480e0a",
+          "#6c150e",
+          "#901c13",
+          "#b42318",
+          "#cb655d",
+          "#dd9c97",
+          "#ecc8c5",
+          "#f8e9e8"
+        ]
+      },
+      "warn-border": {
+        "role": "semantic",
+        "displayName": "Warn Border",
+        "canonical": "#efdca8",
+        "tonalRamp": [
+          "#372400",
+          "#533600",
+          "#6e4800",
+          "#8a5a00",
+          "#ad8c4d",
+          "#cab58c",
+          "#e2d6bf",
+          "#f3efe6"
+        ]
+      },
+      "warn-text": {
+        "role": "semantic",
+        "displayName": "Warn Text",
+        "canonical": "#5c3d00",
+        "tonalRamp": [
+          "#372400",
+          "#533600",
+          "#6e4800",
+          "#8a5a00",
+          "#ad8c4d",
+          "#cab58c",
+          "#e2d6bf",
+          "#f3efe6"
+        ]
+      },
+      "info-border": {
+        "role": "semantic",
+        "displayName": "Info Border",
+        "canonical": "#cddcea",
+        "tonalRamp": [
+          "#112230",
+          "#193347",
+          "#22445f",
+          "#2a5577",
+          "#6a88a0",
+          "#9fb3c2",
+          "#cad5dd",
+          "#eaeef1"
+        ]
+      },
+      "info-text": {
+        "role": "semantic",
+        "displayName": "Info Text",
+        "canonical": "#1f4261",
+        "tonalRamp": [
+          "#112230",
+          "#193347",
+          "#22445f",
+          "#2a5577",
+          "#6a88a0",
+          "#9fb3c2",
+          "#cad5dd",
+          "#eaeef1"
+        ]
+      },
+      "ok-border": {
+        "role": "semantic",
+        "displayName": "OK Border",
+        "canonical": "#cfe0c6",
+        "tonalRamp": [
+          "#182512",
+          "#25371c",
+          "#314a25",
+          "#3d5c2e",
+          "#778d6d",
+          "#a8b6a1",
+          "#cfd6cb",
+          "#ecefea"
+        ]
+      },
+      "ok-text": {
+        "role": "semantic",
+        "displayName": "OK Text",
+        "canonical": "#23401a",
+        "tonalRamp": [
+          "#182512",
+          "#25371c",
+          "#314a25",
+          "#3d5c2e",
+          "#778d6d",
+          "#a8b6a1",
+          "#cfd6cb",
+          "#ecefea"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The price total above the build-up bar; 1.5rem below 900px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles (h1); the owner verdict line at 700, loss red when dishes lose money."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section titles (h2), sign-in title, key figure values."
+      },
+      "subtitle": {
+        "displayName": "Subtitle",
+        "purpose": "h3, dialog and empty-state titles; card headers step to 0.875rem/650."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running text, table cells, inputs, buttons (at 600)."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Field labels, table headers, badges, legends, hints."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Sidebar group headings, account role, build-up tick labels."
+      },
+      "wordmark": {
+        "displayName": "Wordmark",
+        "purpose": "Ellen Great name beside the mark in the top bar."
+      },
+      "wordmark-auth": {
+        "displayName": "Wordmark Auth",
+        "purpose": "Ellen Great name on the sign-in page."
+      }
+    },
+    "shadows": [
+      {
+        "name": "topbar-edge",
+        "value": "0 1px 0 rgba(0, 0, 0, 0.25)",
+        "purpose": "Single hairline under the forest top bar."
+      },
+      {
+        "name": "card",
+        "value": "0 1px 2px rgba(26,46,26,0.06), 0 0 0 1px rgba(26,46,26,0.07)",
+        "purpose": "Every card, figures strip, active nav item and segmented option; doubles as the border."
+      },
+      {
+        "name": "raised",
+        "value": "0 4px 12px rgba(26,46,26,0.08), 0 1px 3px rgba(26,46,26,0.08), 0 0 0 1px rgba(26,46,26,0.06)",
+        "purpose": "The sign-in card standing alone on the ground."
+      },
+      {
+        "name": "overlay",
+        "value": "0 24px 48px rgba(17,29,17,0.22), 0 4px 12px rgba(17,29,17,0.12)",
+        "purpose": "Dialogs, toasts, the open mobile drawer."
+      },
+      {
+        "name": "button-bevel",
+        "value": "inset 0 1px 0 rgba(255,255,255,0.12), 0 1px 2px rgba(17,29,17,0.25)",
+        "purpose": "Primary buttons at rest; inset 0 1px 2px rgba(0,0,0,0.25) when pressed."
+      },
+      {
+        "name": "input-focus",
+        "value": "0 0 0 3px rgba(61,92,46,0.18)",
+        "purpose": "Moss halo on focused inputs; loss-red at 15% when invalid."
+      },
+      {
+        "name": "focus-ring",
+        "value": "outline: 2px solid #3d5c2e; outline-offset: 2px; border-radius: 4px",
+        "purpose": "Global :focus-visible."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The single easing curve for all transitions."
+      },
+      {
+        "name": "state",
+        "value": "120ms",
+        "purpose": "Hover and focus colour/shadow changes on buttons, nav, tabs, inputs."
+      },
+      {
+        "name": "drawer",
+        "value": "220ms",
+        "purpose": "Mobile sidebar slide and dialog entrance (fade, 8px rise, 0.98 scale)."
+      },
+      {
+        "name": "toast",
+        "value": "240ms",
+        "purpose": "Toast rises 10px and fades in."
+      },
+      {
+        "name": "pricebar",
+        "value": "500ms",
+        "purpose": "Build-up segment width and position changes."
+      },
+      {
+        "name": "recalc",
+        "value": "1.8s",
+        "purpose": "One amber flash (rgba(232,201,106,0.45)) fading on recalculated figures."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "none",
+        "purpose": "prefers-reduced-motion disables all transitions and animations."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one primary action per page header or form; forest with a soft bevel.",
+      "html": "<button class=\"ds-btn-primary\">Approve costing</button>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-primary{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--forest);background:var(--forest);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 1px 2px rgba(17,29,17,0.25);} .ds-btn-primary:hover{background:var(--forest-2);} .ds-btn-primary:active{transform:translateY(1px);box-shadow:inset 0 1px 2px rgba(0,0,0,0.25);} .ds-btn-primary:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Supporting actions beside the primary.",
+      "html": "<button class=\"ds-btn-secondary\">Edit recipe</button>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-secondary{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);box-shadow:0 1px 1px rgba(26,46,26,0.06);} .ds-btn-secondary:hover{background:var(--surface-2);} .ds-btn-secondary:active{transform:translateY(1px);} .ds-btn-secondary:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive actions: white with loss-red text.",
+      "html": "<button class=\"ds-btn-danger\">Archive</button>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-danger{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid #efc2bd;background:var(--surface);color:var(--loss);box-shadow:0 1px 1px rgba(26,46,26,0.06);} .ds-btn-danger:hover{background:var(--loss-wash);} .ds-btn-danger:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Low-emphasis inline actions in moss.",
+      "html": "<button class=\"ds-btn-ghost\">Back to recipes</button>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-ghost{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);min-height:30px;padding:6px 8px;border:1px solid transparent;background:transparent;color:var(--moss);} .ds-btn-ghost:hover{background:rgba(26,46,26,0.06);color:var(--forest);} .ds-btn-ghost:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Label above, hint below; numeric fields right-align with tabular figures.",
+      "html": "<label class=\"ds-field\"><span>Target margin (%)</span><input class=\"ds-input\" value=\"25\" inputmode=\"decimal\"><span class=\"ds-hint\">Profit as a share of the price</span></label>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-field{display:flex;flex-direction:column;gap:6px;max-width:240px;} .ds-field>span:first-child{font-size:0.8125rem;font-weight:600;color:var(--ink);} .ds-hint{font-size:0.8125rem;color:var(--ink-3);} .ds-input{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-md);padding:7px 10px;min-height:36px;text-align:right;font-variant-numeric:tabular-nums;box-shadow:inset 0 1px 1px rgba(26,46,26,0.04);transition:border-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out);} .ds-input:hover{border-color:#b3bbae;} .ds-input:focus{outline:none;border-color:var(--moss);box-shadow:0 0 0 3px rgba(61,92,46,0.18);}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Global navigation on the sage ground; active item is a white card.",
+      "html": "<nav class=\"ds-nav\"><div class=\"ds-nav-heading\">Recent businesses</div><a href=\"#\" class=\"ds-active\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 9h18l-2-5H5z\"/><path d=\"M5 9v11h14V9\"/></svg>Mama Put Kitchen</a><a href=\"#\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"9\" cy=\"8\" r=\"4\"/><path d=\"M2 21v-1a7 7 0 0 1 14 0v1\"/></svg>Team</a></nav>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-nav{display:flex;flex-direction:column;gap:2px;width:216px;padding:12px;background:var(--ground);} .ds-nav-heading{font-size:0.75rem;font-weight:600;color:var(--ink-3);padding:6px 10px 4px;} .ds-nav a{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px 10px;border-radius:var(--r-md);color:var(--ink-2);text-decoration:none;font-weight:550;transition:background-color 120ms var(--ease-out),color 120ms var(--ease-out);} .ds-nav a svg{width:18px;height:18px;color:var(--ink-3);} .ds-nav a:hover{background:rgba(26,46,26,0.06);color:var(--ink);} .ds-nav a.ds-active{background:var(--surface);color:var(--forest);box-shadow:var(--shadow-card);} .ds-nav a.ds-active svg{color:var(--moss);} .ds-nav a:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+    },
+    {
+      "name": "Status Badges",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Pill with a leading dot; tone fixed per status.",
+      "html": "<span class=\"ds-badge ds-good\">Licence active</span> <span class=\"ds-badge ds-warn\">Correction requested</span> <span class=\"ds-badge ds-bad\">Loss</span> <span class=\"ds-badge\">Draft, version 1</span>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-badge{display:inline-flex;align-items:center;gap:6px;font-size:0.8125rem;font-weight:550;line-height:1.2;padding:3px 9px;border-radius:999px;background:var(--surface-3);color:var(--ink-2);} .ds-badge::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;} .ds-good{color:var(--profit);background:var(--ok-wash);} .ds-warn{color:var(--warn);background:var(--warn-wash);} .ds-bad{color:var(--loss);background:var(--loss-wash);}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "White panel on the sage ground with a hairline-ring lift; header divided by a hairline.",
+      "html": "<section class=\"ds-card\"><div class=\"ds-card-head\"><h3>Direct cost</h3></div><div class=\"ds-card-body\">Ingredients per batch <strong>₦49,514.62</strong></div></section>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-card{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--shadow-card);max-width:420px;} .ds-card-head{padding:14px 18px;border-bottom:1px solid var(--line);} .ds-card-head h3{margin:0;font-size:0.875rem;font-weight:650;} .ds-card-body{padding:18px;color:var(--ink-2);} .ds-card-body strong{display:block;margin-top:4px;font-size:1.25rem;font-weight:650;letter-spacing:-0.015em;color:var(--ink);font-variant-numeric:tabular-nums;}"
+    },
+    {
+      "name": "Price Build-Up Bar",
+      "kind": "custom",
+      "refersTo": "pricebar-track",
+      "description": "Signature: direct cost, overhead and profit end to end against a price tick; past the tick, open loss stripes overlay the cost so it stays readable.",
+      "html": "<figure class=\"ds-pb\"><div class=\"ds-pb-total\"><strong>₦3,500.00</strong><span>Selling price</span></div><div class=\"ds-pb-track\"><i class=\"ds-direct\" style=\"left:0;width:62%\">₦2,710</i><i class=\"ds-overhead\" style=\"left:62%;width:38%\">₦1,684</i><i class=\"ds-loss\" style=\"left:79.7%;width:20.3%\"></i><span class=\"ds-tick\" style=\"left:79.7%\"><span>Price ₦3,500</span></span></div><figcaption class=\"ds-pb-legend\"><span><b style=\"background:var(--slate)\"></b>Direct cost</span><span><b style=\"background:var(--gold)\"></b>Overhead</span><span class=\"ds-loss-text\"><b style=\"background:var(--loss)\"></b>Loss ₦893.59 per unit</span></figcaption></figure>",
+      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-pb{margin:0;display:flex;flex-direction:column;gap:12px;max-width:560px;} .ds-pb-total{display:flex;align-items:baseline;gap:10px;} .ds-pb-total strong{font-size:2rem;font-weight:700;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;} .ds-pb-total span{color:var(--ink-3);} .ds-pb-track{position:relative;height:40px;margin-top:22px;border-radius:var(--r-md);background:var(--surface-3);} .ds-pb-track i{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 10px;color:#fff;font-style:normal;font-weight:650;font-size:0.8125rem;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;box-shadow:inset -2px 0 0 var(--surface);transition:width 500ms var(--ease-out),left 500ms var(--ease-out);} .ds-pb-track i.ds-direct{background:var(--slate);border-radius:var(--r-md) 0 0 var(--r-md);} .ds-pb-track i.ds-overhead{background:var(--gold);color:#2b2205;} .ds-pb-track i.ds-loss{background:repeating-linear-gradient(135deg,var(--loss) 0 5px,transparent 5px 10px);border-radius:0 var(--r-md) var(--r-md) 0;box-shadow:inset 0 0 0 2px var(--loss);z-index:1;} .ds-tick{position:absolute;top:-22px;bottom:-6px;width:2px;margin-left:-1px;background:var(--ink);} .ds-tick>span{position:absolute;bottom:calc(100% - 18px);right:6px;font-size:0.75rem;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums;} .ds-pb-legend{display:flex;gap:8px 20px;flex-wrap:wrap;font-size:0.8125rem;color:var(--ink-2);} .ds-pb-legend span{display:inline-flex;align-items:center;gap:7px;} .ds-pb-legend b{width:10px;height:10px;border-radius:3px;display:inline-block;} .ds-pb-legend .ds-loss-text{color:var(--loss);font-weight:600;}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Canon, in Forest and Gold",
+    "overview": "This is category-standard business software, built to the craft of Shopify admin and Stripe Dashboard, wearing Ellen Great's own colours and EG monogram. It carries no theme or metaphor. The structure is the familiar one: a forest top bar, a light sidebar for global navigation, horizontal tabs for the sections of one business, a page header with its primary action at the right, a strip of key figures, then cards and tables. The brand shows up in three places: the forest chrome, the moss and forest that carry every action and every profit, and gold reserved for overhead.\n\nDensity follows the user. Consultants at desks get compact 0.875rem body text, 34px controls and tables with 11px cell padding. Owners on Android phones get the same components restacked at a 900px breakpoint, with verdicts written as sentences (\"2 of 3 dishes lose money\") in the headline style. Every figure is set in Inter with tabular numerals so columns of naira line up.\n\nThe one signature is the price build-up bar. It turns each priced item into direct cost, overhead and profit laid end to end against a price tick, with any loss hatched in red past the tick. It appears wherever an item has a price, from the recipe page down to a 10px bar in a list row.",
+    "keyCharacteristics": [
+      "Forest top bar (56px) with the cream-filled, gold-edged EG mark; light sage-tinted ground; white cards.",
+      "Inter only, tabular figures everywhere money appears, semibold (600–650) headings with slight negative tracking.",
+      "Cards lift by a hairline ring plus a one-pixel shadow, not by a border colour or a heavy drop shadow.",
+      "Meaning colours are fixed: moss is profit, red is loss, amber-brown is warning, blue is informational.",
+      "The price build-up bar is the one custom visual and it uses the same scale everywhere."
+    ],
+    "rules": [
+      {
+        "name": "The Gold Means Overhead Rule",
+        "body": "Gold is a data colour for overhead. It is not a button colour, link colour or decorative accent. The only other gold in the build is the EG mark's edge and the brief amber flash on recalculated figures.",
+        "section": "colors"
+      },
+      {
+        "name": "The Fixed Meanings Rule",
+        "body": "Moss means profit and red means loss on every surface. A figure, badge or bar segment cannot use either colour for any other purpose.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every money amount, quantity and percentage uses tabular numerals and right-aligns in tables and numeric inputs.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence-Case Rule",
+        "body": "Headings, nav headings and table headers are sentence case at normal tracking. Hierarchy is carried by size and weight.",
+        "section": "typography"
+      },
+      {
+        "name": "The No Card-in-Card Rule",
+        "body": "A figures strip placed inside a card loses its shadow and radius and becomes a band with hairlines above and below. Inside it, cells sit on a gap grid (20px column gap, 128px minimum columns, 12px vertical padding) with no dividers between them, so wrapped rows stay aligned.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** use forest (#1a2e1a) for every primary button and for the top bar. There is one primary button per page header, at the right.",
+      "**Do** set every money amount in Inter with tabular figures, right-aligned in tables and numeric inputs.",
+      "**Do** show the price build-up bar (or its MiniBar) on every priced item, scaled to the larger of price and cost, with loss hatched past the price tick.",
+      "**Do** lift cards with the Card shadow (hairline ring plus 1px drop) on the sage ground, and turn a figures strip inside a card into a ruled band.",
+      "**Do** keep moss for profit and loss red (#b42318) for loss on every surface, paired with their washes for badges and banners.",
+      "**Do** focus with a 2px moss outline (inputs use a moss border plus a 3px 18% moss halo)."
+    ],
+    "donts": [
+      "**Don't** use gold for buttons, links, focus or decoration. In data, gold means overhead.",
+      "**Don't** introduce a blue primary or grey-only chrome. Info blue is for informational badges and banners only.",
+      "**Don't** bring the website's Cormorant Garamond or DM Mono into the app. Inter is the only face (monospace only for secrets).",
+      "**Don't** draw a loss as a slice inside the price. It runs hatched beyond the price tick.",
+      "**Don't** nest a shadowed card inside another card.",
+      "**Don't** use themed or metaphorical visual concepts. The look is the category standard in Ellen Great's colours and mark."
+    ]
+  }
+}

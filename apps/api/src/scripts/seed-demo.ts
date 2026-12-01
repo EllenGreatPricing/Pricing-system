@@ -1,0 +1,150 @@
+/**
+ * Local demo data, created through the real API (so every rule and recalculation applies).
+ * Usage (from apps/api): DATABASE_URL=pglite:./.pgdata npm run seed:demo
+ * Never run against staging or production.
+ */
+import { loadConfig } from '../config';
+import { createDatabase } from '../db/index';
+import { migrate } from '../db/migrate';
+import { seedSuperAdmin } from '../db/seed';
+import { buildApp } from '../app';
+import { OutboxMailer } from '../lib/mailer';
+import { currentTotp } from '../auth/totp';
+
+const PASSWORD = 'Demo-password-2026';
+const OWNER = 'owner@demo.test';
+const CLIENT = 'amaka@mamaput.test';
+
+const cfg = loadConfig();
+if (cfg.NODE_ENV === 'production' || !cfg.DATABASE_URL.startsWith('pglite:')) {
+  console.error('seed:demo only runs against a local PGlite database.');
+  process.exit(1);
+}
+const db = await createDatabase(cfg.DATABASE_URL);
+await migrate(db);
+const mailer = new OutboxMailer();
+const { app } = await buildApp({ config: cfg, db, mailer });
+
+async function call(method: string, url: string, opts: { token?: string; body?: unknown; headers?: Record<string, string>; csv?: string } = {}) {
+  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+  if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+  if (opts.csv) headers['content-type'] = 'text/csv';
+  const res = await app.inject({ method: method as 'GET', url, headers, payload: opts.csv ?? (opts.body as object | undefined) });
+  const body = res.body ? JSON.parse(res.body) : null;
+  if (res.statusCode >= 400) throw new Error(`${method} ${url} → ${res.statusCode} ${res.body}`);
+  return body;
+}
+const tokenFor = (email: string) => /token=([\w-]+)/.exec([...mailer.outbox].reverse().find((m) => m.to === email && m.text.includes('token='))!.text)![1]!;
+
+try {
+  await seedSuperAdmin(db, OWNER, 'Ellen Okafor', PASSWORD);
+} catch {
+  console.error('Demo data already exists. Delete the .pgdata folder to start again.');
+  process.exit(1);
+}
+
+const login = await call('POST', '/v1/auth/staff/login', { body: { email: OWNER, password: PASSWORD } });
+const secret = login.secret as string;
+const t = (await call('POST', '/v1/auth/staff/2fa', { body: { challengeToken: login.challengeToken, code: currentTotp(secret) } })).accessToken as string;
+
+// A consultant, assigned below.
+await call('POST', '/v1/staff', { token: t, body: { email: 'tunde@ellengreat.test', fullName: 'Tunde Bakare', role: 'consultant' } });
+await call('POST', '/v1/auth/password/reset', { body: { token: tokenFor('tunde@ellengreat.test'), password: PASSWORD } });
+const consultantId = (await call('GET', '/v1/staff/directory', { token: t })).items.find((s: any) => s.role === 'consultant').id;
+
+// Business through onboarding to an active workspace.
+const biz = await call('POST', '/v1/businesses', { token: t, body: { clientName: 'Amaka Eze', businessName: 'Mama Put Kitchen', contactEmail: CLIENT, contactPhone: '0803 000 0000', internalNotes: 'Price-sensitive; prefers WhatsApp follow-ups.' } });
+const B = `/v1/businesses/${biz.id}`;
+await call('PUT', `${B}/assignment`, { token: t, body: { consultantId } });
+const link = await call('POST', `${B}/onboarding-link`, { token: t });
+const onb = { 'x-onboarding-token': new URL(link.url).searchParams.get('token')! };
+const payloads: Record<string, unknown> = {
+  business_profile: { tradingName: 'Mama Put Kitchen', address: '14 Allen Avenue, Ikeja, Lagos', businessType: 'Restaurant', openingHours: '8am to 9pm, Monday to Saturday', staffCount: '9' },
+  menu_products: { products: [{ name: 'Jollof rice with chicken', category: 'Mains', portionSize: '1 plate', currentPrice: '4500' }, { name: 'Suya platter', category: 'Grill', portionSize: '300 g', currentPrice: '6000' }, { name: 'Goat meat pepper soup', category: 'Soups', portionSize: '1 bowl', currentPrice: '3500' }] },
+  ingredients_suppliers: { ingredients: [{ name: 'Long grain rice', packSize: '50 kg', price: '92000', supplier: 'Mile 12 market' }], suppliers: [{ name: 'Mile 12 market', phone: '0802 111 2222' }] },
+  operating_costs: { expenses: [{ description: 'Rent', category: 'Premises', monthlyAmount: '450000' }, { description: 'Diesel', category: 'Power', monthlyAmount: '380000' }] },
+  sales_history: { monthlyRevenue: [{ month: '2026-09', revenue: '6100000' }, { month: '2026-10', revenue: '6400000' }, { month: '2026-11', revenue: '6500000' }] },
+};
+for (const [section, payload] of Object.entries(payloads)) {
+  await call('PUT', `/v1/onboarding/submissions/${section}`, { headers: onb, body: { payload, submit: true } });
+}
+for (const s of (await call('GET', `${B}/submissions`, { token: t })).submissions) await call('POST', `/v1/submissions/${s.id}/validate`, { token: t });
+await call('POST', `${B}/activate`, { token: t });
+await call('PUT', `${B}/licence`, { token: t, body: { startsOn: new Date().toISOString().slice(0, 10), expiresOn: new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10), status: 'active', note: 'First year' } });
+await call('POST', '/v1/auth/password/reset', { body: { token: tokenFor(CLIENT), password: PASSWORD } });
+
+// Ingredients.
+const ing: Record<string, string> = {};
+const add = async (key: string, body: object) => { ing[key] = (await call('POST', `${B}/ingredients`, { token: t, body })).ingredient.id; };
+await add('rice', { name: 'Long grain rice', category: 'Grains', purchaseUnit: 'kg', qtyPerPack: '50', standardUnit: 'g', price: '92000', supplier: 'Mile 12 market' });
+await add('oil', { name: 'Vegetable oil', category: 'Oils', purchaseUnit: 'l', qtyPerPack: '20', standardUnit: 'ml', price: '52000', supplier: 'Mile 12 market' });
+await add('chicken', { name: 'Chicken (whole)', category: 'Meat', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '6500', usableQty: '700', yieldMethod: 'measured' });
+await add('beef', { name: 'Beef (suya cut)', category: 'Meat', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '9000', usableQty: '800', yieldMethod: 'measured' });
+await add('goat', { name: 'Goat meat', category: 'Meat', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '10500', yieldPct: '75', yieldMethod: 'estimated' });
+await add('tomato', { name: 'Tomato paste', category: 'Canned', purchaseUnit: 'g', packCount: '50', qtyPerPack: '210', standardUnit: 'g', price: '36000' });
+await add('pepper', { name: 'Scotch bonnet pepper', category: 'Vegetables', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '3000', yieldPct: '90', yieldMethod: 'estimated' });
+await add('onion', { name: 'Onions', category: 'Vegetables', purchaseUnit: 'kg', qtyPerPack: '10', standardUnit: 'g', price: '15000', yieldPct: '85', yieldMethod: 'estimated' });
+await add('suya', { name: 'Suya spice (yaji)', category: 'Spices', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '8000' });
+
+// Recipes.
+const recipe = async (body: object) => (await call('POST', `${B}/recipes`, { token: t, body })).recipe.id as string;
+const jollof = await recipe({
+  name: 'Jollof rice with chicken', category: 'Mains', expectedOutput: '20', expectedSaleableOutput: '19', portionSize: '1 plate',
+  lines: [
+    { ingredientId: ing.rice, qty: '3', unit: 'kg' }, { ingredientId: ing.oil, qty: '600', unit: 'ml' }, { ingredientId: ing.tomato, qty: '840', unit: 'g' },
+    { ingredientId: ing.pepper, qty: '300', unit: 'g' }, { ingredientId: ing.onion, qty: '800', unit: 'g' }, { ingredientId: ing.chicken, qty: '4', unit: 'kg' },
+  ],
+  directCosts: [{ kind: 'packaging', description: 'Takeaway pack', qty: '20', unitCost: '150' }, { kind: 'labour', description: 'Cook time', qty: '3', unitCost: '2500' }, { kind: 'other', description: 'Gas', qty: '1', unitCost: '3000' }],
+});
+const suya = await recipe({
+  name: 'Suya platter', category: 'Grill', expectedOutput: '1', expectedSaleableOutput: '1', portionSize: '300 g',
+  lines: [{ ingredientId: ing.beef, qty: '300', unit: 'g' }, { ingredientId: ing.suya, qty: '25', unit: 'g' }, { ingredientId: ing.onion, qty: '60', unit: 'g' }],
+  directCosts: [{ kind: 'packaging', description: 'Foil and paper', qty: '1', unitCost: '200' }, { kind: 'labour', description: 'Grill time', qty: '1', unitCost: '500' }, { kind: 'other', description: 'Charcoal', qty: '1', unitCost: '350' }],
+});
+const soup = await recipe({
+  name: 'Goat meat pepper soup', category: 'Soups', expectedOutput: '12', expectedSaleableOutput: '12', portionSize: '1 bowl',
+  lines: [{ ingredientId: ing.goat, qty: '2.5', unit: 'kg' }, { ingredientId: ing.pepper, qty: '200', unit: 'g' }, { ingredientId: ing.onion, qty: '400', unit: 'g' }],
+  directCosts: [{ kind: 'labour', description: 'Cook time', qty: '2', unitCost: '2500' }, { kind: 'other', description: 'Gas', qty: '1', unitCost: '2000' }],
+});
+
+// Overhead: three months of revenue and overhead, then the rate.
+for (const [period, revenue] of [['2026-09', '6100000'], ['2026-10', '6400000'], ['2026-11', '6500000']]) {
+  await call('PUT', `${B}/revenue/${period}`, { token: t, body: { revenue } });
+  for (const [description, amount, behaviour] of [['Rent', '450000', 'fixed'], ['Diesel', '380000', 'variable'], ['Salaries (front of house)', '520000', 'fixed'], ['Cleaning and sundries', '60000', 'variable']]) {
+    await call('POST', `${B}/expenses`, { token: t, body: { description, amount, period, classification: 'overhead', costBehaviour: behaviour } });
+  }
+}
+const rate = await call('POST', `${B}/overhead-rate/calculate`, { token: t, body: { fromPeriod: '2026-09', toPeriod: '2026-11' } });
+await call('POST', `${B}/overhead-rate/approve`, { token: t, body: { overheadRateId: rate.overheadRate.id } });
+
+// Pricing: current menu prices, one of which is below cost.
+await call('PUT', `/v1/recipes/${jollof}/pricing`, { token: t, body: { targetMargin: '0.25', roundingStep: '100', roundingMode: 'up', currentPrice: '4500', evaluatedPriceType: 'rounded' } });
+await call('PUT', `/v1/recipes/${suya}/pricing`, { token: t, body: { targetMargin: '0.25', roundingStep: '100', roundingMode: 'up', currentPrice: '6000', evaluatedPriceType: 'current' } });
+await call('PUT', `/v1/recipes/${soup}/pricing`, { token: t, body: { targetMargin: '0.2', roundingStep: '50', roundingMode: 'nearest', currentPrice: '3500', evaluatedPriceType: 'current' } });
+
+for (const [competitor, price] of [['Item 7 Lekki', '6500'], ['Suya Spot Ikeja', '5500'], ['Glover Court Suya', '7000']]) {
+  await call('POST', `/v1/recipes/${suya}/competitors`, { token: t, body: { product: 'Beef suya (300 g)', competitor, price, observedOn: '2026-11-20', source: 'Visited' } });
+}
+
+// November sales, reviewed.
+await call('POST', `${B}/sales/import`, { token: t, csv: 'period,product,qty_sold,revenue\n2026-11,Jollof rice with chicken,820,3690000\n2026-11,Suya platter,310,1860000\n2026-11,Goat meat pepper soup,270,945000\n2026-11,Zobo drink,400,200000\n' });
+for (const s of (await call('GET', `${B}/sales?period=2026-11`, { token: t })).items.filter((x: any) => x.matched)) {
+  await call('PATCH', `/v1/sales/${s.id}`, { token: t, body: { rowVersion: s.row_version, reviewed: true } });
+}
+
+// A released report.
+const rep = await call('POST', '/v1/reports', { token: t, body: { businessId: biz.id, type: 'costing', title: 'Menu costing, December 2026' } });
+await call('POST', `/v1/reports/${rep.id}/submit`, { token: t });
+await call('POST', `/v1/reports/${rep.id}/approve`, { token: t });
+await call('POST', `/v1/reports/${rep.id}/release`, { token: t });
+
+console.log(`
+Demo data ready.
+
+Staff (SuperAdmin):  ${OWNER} / ${PASSWORD}
+  Two-step key for your authenticator app: ${secret}
+Consultant:          tunde@ellengreat.test / ${PASSWORD} (enrols two-step at first sign-in)
+Client:              ${CLIENT} / ${PASSWORD}
+`);
+await app.close();
+await db.close();

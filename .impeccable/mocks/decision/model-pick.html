@@ -1,0 +1,55 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1440px;height:900px;overflow:hidden;background:#EDE6D6;font:13px/1.5 'DM Mono',monospace;color:#1A1A14;display:grid;grid-template-columns:232px 1fr}
+.rail{background:#1A2E1A;color:#D8E4D2;padding:22px 16px;display:flex;flex-direction:column;gap:22px}
+.brand{display:flex;gap:10px;align-items:center;font:600 19px 'Cormorant Garamond',serif;color:#F5F0E8}
+.mark{width:22px;height:31px;background:#0C4129;outline:1px solid #C9A84C}
+.nav a{display:block;padding:7px 10px;color:#B5C9A8;font-size:12.5px}
+.nav a.on{color:#F5F0E8;border-left:2px solid #C9A84C}
+main{padding:22px 32px;display:grid;grid-template-columns:1fr 280px;gap:28px;min-width:0}
+.menu{background:#F5F0E8;border:1px solid #D8CDB5;padding:30px 56px;position:relative}
+.menu:before{content:'';position:absolute;inset:8px;border:1px solid #C9A84C;pointer-events:none}
+.mh{text-align:center;margin-bottom:18px}
+.mh small{color:#7A9E6E;font-size:11.5px}
+.mh h1{font:500 40px 'Cormorant Garamond',serif;color:#1A2E1A}
+.mh p{color:#5C3D1E;font-size:12px}
+h2{font:italic 500 22px 'Cormorant Garamond',serif;color:#3D5C2E;margin:18px 0 6px;text-align:center}
+.item{display:grid;grid-template-columns:1fr 210px;gap:24px;padding:9px 0;border-bottom:1px dashed #D8CDB5;align-items:baseline}
+.line{display:flex;align-items:baseline;gap:8px}
+.line b{font:600 21px 'Cormorant Garamond',serif;color:#1A2E1A;white-space:nowrap}
+.dots{flex:1;border-bottom:2px dotted #B5C9A8;transform:translateY(-5px)}
+.line .p{font:500 15px 'DM Mono';white-space:nowrap}
+.loss .p{text-decoration:line-through;text-decoration-color:#9C3B22;text-decoration-thickness:2px;color:#9C3B22}
+.sub{font-size:11.5px;color:#5C3D1E;margin-top:2px}
+.note{font:italic 500 18px 'Cormorant Garamond',serif;color:#8A6A12;border-left:2px solid #C9A84C;padding-left:10px;line-height:1.25}
+.note.ok{color:#3D5C2E;border-color:#7A9E6E}
+.mini{display:flex;height:6px;width:180px;margin-top:6px}
+.side .box{border:1px solid #D8CDB5;background:#F5F0E8;padding:14px 16px;margin-bottom:14px}
+.side h4{font:500 12px 'DM Mono';color:#3D5C2E;margin-bottom:8px}
+.big{font:600 34px 'Cormorant Garamond',serif;color:#9C3B22}
+.row{display:flex;justify-content:space-between;padding:4px 0;font-size:12px;border-bottom:1px solid #E4DCC9}
+.btn{display:block;text-align:center;background:#1A2E1A;color:#F5F0E8;padding:9px;font-size:12px;margin-top:10px}
+</style></head><body>
+<aside class="rail">
+  <div class="brand"><span class="mark"></span>Ellen Great</div>
+  <nav class="nav"><a>Businesses</a><a class="on">Mama Put Kitchen</a><a>&nbsp;&nbsp;The menu</a><a>&nbsp;&nbsp;Ingredients</a><a>&nbsp;&nbsp;Overhead</a><a>&nbsp;&nbsp;Sales</a><a>&nbsp;&nbsp;Reports</a><a>Team</a><a>Activity log</a></nav>
+</aside>
+<main>
+  <section class="menu">
+    <div class="mh"><small>Costed menu, overhead 22.3% of price</small><h1>Mama Put Kitchen</h1><p>2 of 3 dishes sell below what they cost</p></div>
+    <h2>Mains</h2>
+    <div class="item"><div><div class="line"><b>Jollof rice with chicken</b><span class="dots"></span><span class="p">₦6,300</span></div><div class="sub">Costs ₦4,719.14 · 25.1% margin</div><div class="mini"><i style="width:53%;background:#6B7A69"></i><i style="width:22%;background:#C9A84C"></i><i style="width:25%;background:#3D5C2E"></i></div></div><div class="note ok">Earning its 25% target. Today you charge ₦4,500, so raise it.</div></div>
+    <h2>Grill</h2>
+    <div class="item loss"><div><div class="line"><b>Suya platter</b><span class="dots"></span><span class="p">₦6,000</span></div><div class="sub">Costs ₦6,066.67 · loses ₦66.67</div><div class="mini"><i style="width:78%;background:#6B7A69"></i><i style="width:22%;background:#C9A84C"></i></div></div><div class="note">Charge ₦9,000. Competitors sell at ₦5,500 to ₦7,000.</div></div>
+    <h2>Soups</h2>
+    <div class="item loss"><div><div class="line"><b>Goat meat pepper soup</b><span class="dots"></span><span class="p">₦3,500</span></div><div class="sub">Costs ₦4,393.59 · loses ₦893.59</div><div class="mini"><i style="width:82%;background:#6B7A69"></i><i style="width:18%;background:#C9A84C"></i></div></div><div class="note">Charge ₦6,250, or cut the goat to 2 kg a batch.</div></div>
+  </section>
+  <aside class="side">
+    <div class="box"><h4>Losing money each month</h4><div class="big">₦262,000</div><div style="font-size:12px;color:#5C3D1E">From November sales of the two loss-making dishes</div></div>
+    <div class="box"><h4>Costing status</h4><div class="row"><span>Recipes costed</span><span>3 of 3</span></div><div class="row"><span>Overhead rate</span><span>Approved</span></div><div class="row"><span>Last report</span><span>Released 30 Nov</span></div><span class="btn">Prepare a report</span></div>
+  </aside>
+</main>
+</body></html>

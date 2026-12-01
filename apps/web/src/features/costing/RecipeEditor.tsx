@@ -1,0 +1,157 @@
+import { useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { api, ApiError } from '../../lib/api';
+import { basePath, type Scope } from '../../lib/scope';
+import { naira, plain } from '../../lib/format';
+import { Banner, Button, ErrorBanner, Field, Input, Modal, NumberInput, Select } from '../../components/ui';
+import { opt, UNITS, type Ingredient, type Recalculated, type RecipeFull } from './shared';
+
+type Line = { ingredientId: string; qty: string; unit: string };
+type Cost = { kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unitCost: string };
+const bare = (v: string | null) => (v === null ? '' : plain(v, 6).replace(/,/g, ''));
+
+/** Create (staff) or edit (staff and permitted clients) a recipe, including its lines and direct costs. */
+export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
+  scope: Scope;
+  recipe: RecipeFull | null;
+  onClose: () => void;
+  onSaved: (r: { recipe: RecipeFull; recalculated: Recalculated }) => void;
+}) {
+  const base = basePath(scope);
+  const ingredients = useQuery({ queryKey: ['ingredients', base], queryFn: () => api<{ items: Ingredient[] }>(`${base}/ingredients`) });
+  const [name, setName] = useState(recipe?.name ?? '');
+  const [category, setCategory] = useState(recipe?.category ?? '');
+  const [expectedOutput, setExpected] = useState(recipe ? bare(recipe.expected_output) : '');
+  const [saleable, setSaleable] = useState(recipe ? bare(recipe.expected_saleable_output) : '');
+  const [outputUnit, setOutputUnit] = useState(recipe?.output_unit ?? 'portion');
+  const [portionSize, setPortion] = useState(recipe?.portion_size ?? '');
+  const [lines, setLines] = useState<Line[]>(recipe ? recipe.lines.map((l) => ({ ingredientId: l.ingredient_id, qty: bare(l.qty), unit: l.unit })) : []);
+  const [costs, setCosts] = useState<Cost[]>(
+    recipe ? recipe.directCosts.map((d) => ({ kind: d.kind, description: d.description, qty: bare(d.qty), unitCost: bare(d.unit_cost) })) : [],
+  );
+
+  const byId = new Map((ingredients.data?.items ?? []).map((i) => [i.id, i]));
+  const save = useMutation({
+    mutationFn: () => {
+      const body = {
+        name: name.trim(), category: opt(category), expectedOutput, expectedSaleableOutput: saleable, outputUnit,
+        portionSize: opt(portionSize), lines, directCosts: costs,
+      };
+      return recipe
+        ? api(`/v1/recipes/${recipe.id}`, { method: 'PATCH', body: { rowVersion: recipe.row_version, ...body } })
+        : api(`${base}/recipes`, { body });
+    },
+    onSuccess: onSaved,
+  });
+  const fe = save.error instanceof ApiError ? save.error.fields : undefined;
+  const valid = name.trim() && expectedOutput && saleable && lines.every((l) => l.ingredientId && l.qty) && costs.every((c) => c.description && c.unitCost);
+
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={recipe ? `Edit ${recipe.name}` : 'New recipe'}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button busy={save.isPending} disabled={!valid} onClick={() => save.mutate()}>{recipe ? 'Save recipe' : 'Create recipe'}</Button>
+        </>
+      }
+    >
+      <div className="stack">
+        {save.error instanceof ApiError && save.error.code === 'STALE_VERSION' ? (
+          <Banner tone="error">Someone else changed this recipe while you were editing. Close this window and open it again.</Banner>
+        ) : (
+          <ErrorBanner error={save.error} />
+        )}
+        {recipe?.status === 'approved' && <Banner tone="info">This costing is approved. Saving changes starts version {recipe.version_no + 1}; the approved version is kept.</Banner>}
+        <div className="grid-form">
+          <Field label="Recipe name" error={fe?.name}><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field label="Category"><Input value={category} onChange={(e) => setCategory(e.target.value)} /></Field>
+          <Field label="Batch produces" error={fe?.expectedOutput}><NumberInput value={expectedOutput} onChange={setExpected} /></Field>
+          <Field label="Of which saleable" hint="Costs are spread over saleable units, not everything produced" error={fe?.expectedSaleableOutput}>
+            <NumberInput value={saleable} onChange={setSaleable} />
+          </Field>
+          <Field label="Unit sold"><Input value={outputUnit} onChange={(e) => setOutputUnit(e.target.value)} /></Field>
+          <Field label="Portion size"><Input value={portionSize} onChange={(e) => setPortion(e.target.value)} placeholder="e.g. 350 g plate" /></Field>
+        </div>
+
+        <div className="row-between">
+          <h3 style={{ fontSize: 'var(--text-md)' }}>Ingredients</h3>
+          <Button variant="secondary" size="small" onClick={() => setLines((l) => [...l, { ingredientId: '', qty: '', unit: 'g' }])}>Add ingredient line</Button>
+        </div>
+        {lines.length === 0 ? (
+          <p className="muted small">No ingredients yet. Add a line for each ingredient used in one batch.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Ingredient</th><th className="num">Quantity</th><th>Unit</th><th className="num">Usable cost</th><th /></tr></thead>
+              <tbody>
+                {lines.map((l, i) => {
+                  const ing = byId.get(l.ingredientId);
+                  const update = (patch: Partial<Line>) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+                  return (
+                    <tr key={i}>
+                      <td style={{ minWidth: 200 }}>
+                        <Select
+                          aria-label="Ingredient"
+                          value={l.ingredientId}
+                          onChange={(e) => update({ ingredientId: e.target.value, unit: byId.get(e.target.value)?.standard_unit ?? l.unit })}
+                        >
+                          <option value="">Choose an ingredient</option>
+                          {(ingredients.data?.items ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                        </Select>
+                      </td>
+                      <td style={{ width: 120 }}><NumberInput aria-label="Quantity" value={l.qty} onChange={(v) => update({ qty: v })} /></td>
+                      <td style={{ width: 100 }}>
+                        <Select aria-label="Unit" value={l.unit} onChange={(e) => update({ unit: e.target.value })}>
+                          {UNITS.map((u) => <option key={u}>{u}</option>)}
+                        </Select>
+                      </td>
+                      <td className="num small">{ing?.usable_unit_cost ? `${naira(ing.usable_unit_cost, 4)} / ${ing.standard_unit}` : ing ? <span className="badge warn">Not costed</span> : ''}</td>
+                      <td className="num"><Button variant="ghost" size="small" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</Button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="row-between">
+          <h3 style={{ fontSize: 'var(--text-md)' }}>Other direct costs per batch</h3>
+          <Button variant="secondary" size="small" onClick={() => setCosts((c) => [...c, { kind: 'packaging', description: '', qty: '1', unitCost: '' }])}>Add cost</Button>
+        </div>
+        <p className="muted small">Packaging, labour and other costs that belong to this recipe. Count each labour cost once; do not repeat it in overhead.</p>
+        {costs.length > 0 && (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Type</th><th>Description</th><th className="num">Quantity</th><th className="num">Cost each (₦)</th><th /></tr></thead>
+              <tbody>
+                {costs.map((c, i) => {
+                  const update = (patch: Partial<Cost>) => setCosts((cs) => cs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+                  return (
+                    <tr key={i}>
+                      <td style={{ width: 140 }}>
+                        <Select aria-label="Type" value={c.kind} onChange={(e) => update({ kind: e.target.value as Cost['kind'] })}>
+                          <option value="packaging">Packaging</option>
+                          <option value="labour">Labour</option>
+                          <option value="other">Other</option>
+                        </Select>
+                      </td>
+                      <td><Input aria-label="Description" value={c.description} onChange={(e) => update({ description: e.target.value })} /></td>
+                      <td style={{ width: 110 }}><NumberInput aria-label="Quantity" value={c.qty} onChange={(v) => update({ qty: v })} /></td>
+                      <td style={{ width: 140 }}><NumberInput aria-label="Cost each" value={c.unitCost} onChange={(v) => update({ unitCost: v })} /></td>
+                      <td className="num"><Button variant="ghost" size="small" onClick={() => setCosts((cs) => cs.filter((_, j) => j !== i))}>Remove</Button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}

@@ -1,0 +1,78 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { AppDeps } from '../app';
+import { contextRole, actorId, route } from '../guard';
+import { audit } from '../lib/audit';
+import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
+import { runExport } from '../services/export';
+import { notFound } from '../errors';
+
+export function meRoutes(app: FastifyInstance, { db, storage, queue }: AppDeps) {
+  route(app, 'GET', '/v1/me', { auth: 'staff_or_client', clientGate: 'none' }, async (req) => {
+    const a = req.actor;
+    if (a.kind === 'staff') {
+      return req.tx(async (q) => {
+        const s = (
+          await q.query(
+            `SELECT id, email, full_name, role, can_approve_reports, can_assign_consultants, can_manage_workspaces, totp_enabled
+             FROM staff_accounts WHERE id = $1`,
+            [a.id],
+          )
+        ).rows[0];
+        return { kind: 'staff', ...s };
+      });
+    }
+    return req.tx(async (q) => {
+      // Explicit column list: internal_notes and assignment details stay internal.
+      const b = (
+        await q.query(
+          `SELECT b.id, b.business_name, b.client_name, b.workspace_status, b.licence_status,
+                  l.starts_on AS licence_starts_on, l.expires_on AS licence_expires_on
+           FROM businesses b LEFT JOIN licences l ON l.business_id = b.id WHERE b.id = $1`,
+          [req.businessId],
+        )
+      ).rows[0];
+      return { kind: 'client', business: b, canEdit: a.kind === 'client' && a.workspaceStatus === 'active' && a.licenceActive };
+    });
+  });
+
+  async function queueExport(req: FastifyRequest, audience: 'staff' | 'client') {
+    const a = req.auditActor();
+    const job = await req.tx(async (q) => {
+      const j = (
+        await q.query(
+          `INSERT INTO export_jobs (business_id, requested_by_type, requested_by, audience) VALUES ($1, $2, $3, $4) RETURNING id, status, created_at`,
+          [req.businessId, audience, a.actorId, audience],
+        )
+      ).rows[0];
+      await audit(q, { ...a, businessId: req.businessId, action: 'export.request', entity: 'export_jobs', entityId: j.id });
+      return j;
+    });
+    const ctx = { role: contextRole(req.actor), actorId: actorId(req.actor), businessId: req.businessId };
+    queue.enqueue(runExport(db, storage, ctx, job.id, audience));
+    return job;
+  }
+
+  route(app, 'POST', '/v1/businesses/:id/export', { auth: 'staff', business: { param: 'id' } }, async (req, reply) =>
+    reply.code(202).send(await queueExport(req, 'staff')),
+  );
+
+  // Clients may always export their own data, even when suspended or unlicensed.
+  route(app, 'POST', '/v1/me/export', { auth: 'client', clientGate: 'none' }, async (req, reply) =>
+    reply.code(202).send(await queueExport(req, 'client')),
+  );
+
+  const exportStatus = async (req: FastifyRequest) => {
+    const id = (req.params as { id: string }).id;
+    return req.tx(async (q) => {
+      const j = (await q.query('SELECT id, status, storage_key, error, created_at, completed_at FROM export_jobs WHERE id = $1', [id])).rows[0];
+      if (!j) throw notFound('Export');
+      const { storage_key, ...rest } = j;
+      return {
+        ...rest,
+        url: j.status === 'done' ? storage.signedUrl(storage_key, SIGNED_URL_TTL_SECONDS, `export-${id}.json`) : null,
+      };
+    });
+  };
+  route(app, 'GET', '/v1/exports/:id', { auth: 'staff', business: { param: 'id', entity: 'export_jobs' } }, exportStatus);
+  route(app, 'GET', '/v1/me/exports/:id', { auth: 'client', clientGate: 'none' }, exportStatus);
+}

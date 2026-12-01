@@ -1,0 +1,392 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, errorMessage } from '../../lib/api';
+import { date, dateTime, humanize } from '../../lib/format';
+import { can } from '../../lib/scope';
+import { Banner, Button, ErrorBanner, Field, Input, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
+import { businessKey, useWorkspace, type Business } from './BusinessWorkspace';
+import { businessesKey } from './StaffLayout';
+
+// Mirrors the API list. TODO(spec 1.8): confirm the twelve engagement statuses.
+const ENGAGEMENT = [
+  'enquiry', 'proposal_sent', 'contracted', 'onboarding_sent', 'onboarding_in_progress', 'submitted',
+  'under_review', 'correction_requested', 'validated', 'costing_in_progress', 'report_released', 'completed',
+];
+
+type StaffDirectory = { items: { id: string; full_name: string; role: string }[] };
+export const useDirectory = () => useQuery({ queryKey: ['staff-directory'], queryFn: () => api<StaffDirectory>('/v1/staff/directory'), staleTime: 300_000 });
+
+function useRefresh(id: string) {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: businessKey(id) });
+    qc.invalidateQueries({ queryKey: businessesKey });
+  };
+}
+
+export function Overview() {
+  const { business: b, me } = useWorkspace();
+  return (
+    <div className="stack">
+      {b.workspace_status === 'archived' && (
+        <Banner tone="warn">This workspace is archived. The client cannot sign in to make changes. Restore it to continue work.</Banner>
+      )}
+      <div className="grid-2">
+        <Details b={b} editable={can.editBusiness(me)} />
+        <div className="stack">
+          <People b={b} />
+          <Workspace b={b} />
+        </div>
+      </div>
+      <div className="grid-2">
+        <OnboardingLink b={b} />
+        <Licence b={b} editable={can.superAdmin(me)} />
+      </div>
+      <ExportData b={b} />
+      {can.superAdmin(me) && b.workspace_status === 'archived' && <DeleteBusiness b={b} />}
+    </div>
+  );
+}
+
+function Details({ b, editable }: { b: Business; editable: boolean }) {
+  const toast = useToast();
+  const refresh = useRefresh(b.id);
+  const initial = () => ({
+    businessName: b.business_name, clientName: b.client_name, contactEmail: b.contact_email, contactPhone: b.contact_phone ?? '',
+    regNumber: b.reg_number ?? '', engagementStatus: b.engagement_status, internalNotes: b.internal_notes ?? '',
+  });
+  const [form, setForm] = useState(initial);
+  useEffect(() => setForm(initial()), [b.row_version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k: keyof ReturnType<typeof initial>) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial());
+
+  const save = useMutation({
+    mutationFn: () =>
+      api(`/v1/businesses/${b.id}`, {
+        method: 'PATCH',
+        body: {
+          rowVersion: b.row_version,
+          businessName: form.businessName, clientName: form.clientName, contactEmail: form.contactEmail,
+          contactPhone: form.contactPhone || null, regNumber: form.regNumber || null,
+          engagementStatus: form.engagementStatus, internalNotes: form.internalNotes || null,
+        },
+      }),
+    onSuccess: () => {
+      toast('Business details saved');
+      refresh();
+    },
+  });
+
+  return (
+    <Panel title="Business details" actions={editable && dirty && <><Button variant="secondary" size="small" onClick={() => setForm(initial())}>Discard</Button><Button size="small" busy={save.isPending} onClick={() => save.mutate()}>Save changes</Button></>}>
+      <fieldset disabled={!editable} style={{ border: 0, margin: 0, padding: 0 }} className="stack">
+        <div className="grid-form">
+          <Field label="Business name"><Input value={form.businessName} onChange={set('businessName')} /></Field>
+          <Field label="Client name"><Input value={form.clientName} onChange={set('clientName')} /></Field>
+          <Field label="Contact email" hint="Also the client’s sign-in email"><Input type="email" value={form.contactEmail} onChange={set('contactEmail')} /></Field>
+          <Field label="Phone"><Input value={form.contactPhone} onChange={set('contactPhone')} /></Field>
+          <Field label="Registration number"><Input value={form.regNumber} onChange={set('regNumber')} /></Field>
+          <Field label="Engagement status">
+            <Select value={form.engagementStatus} onChange={set('engagementStatus')}>
+              {ENGAGEMENT.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
+            </Select>
+          </Field>
+        </div>
+        <Field label="Internal notes" hint="Staff only. Never shown to the client.">
+          <Textarea value={form.internalNotes} onChange={set('internalNotes')} />
+        </Field>
+      </fieldset>
+      {save.error && <ErrorBanner error={save.error} />}
+    </Panel>
+  );
+}
+
+function People({ b }: { b: Business }) {
+  const { me } = useWorkspace();
+  const toast = useToast();
+  const refresh = useRefresh(b.id);
+  const dir = useDirectory();
+  const [consultant, setConsultant] = useState(b.assigned_consultant_id ?? '');
+  const [admins, setAdmins] = useState<string[]>(b.adminIds);
+  useEffect(() => { setConsultant(b.assigned_consultant_id ?? ''); setAdmins(b.adminIds); }, [b.assigned_consultant_id, b.adminIds]);
+
+  const mayAssign = can.assign(me);
+  const superAdmin = can.superAdmin(me);
+  const consultants = dir.data?.items.filter((s) => s.role === 'consultant') ?? [];
+  const adminList = dir.data?.items.filter((s) => s.role === 'admin') ?? [];
+  const name = (id: string | null) => dir.data?.items.find((s) => s.id === id)?.full_name ?? (id ? 'Unknown' : 'Not assigned');
+  const newAdmins = admins.filter((a) => !b.adminIds.includes(a));
+  const dirty = consultant !== (b.assigned_consultant_id ?? '') || newAdmins.length > 0;
+
+  const save = useMutation({
+    mutationFn: () =>
+      api(`/v1/businesses/${b.id}/assignment`, {
+        method: 'PUT',
+        body: { consultantId: consultant || null, ...(superAdmin && newAdmins.length ? { adminIds: newAdmins } : {}) },
+      }),
+    onSuccess: () => {
+      toast('Assignment saved');
+      refresh();
+    },
+  });
+
+  return (
+    <Panel title="People" actions={mayAssign && dirty && <Button size="small" busy={save.isPending} onClick={() => save.mutate()}>Save assignment</Button>}>
+      <div className="stack">
+        {mayAssign ? (
+          <Field label="Consultant" hint="The consultant can see and work on this business only once assigned.">
+            <Select value={consultant} onChange={(e) => setConsultant(e.target.value)}>
+              <option value="">Not assigned</option>
+              {consultants.map((c) => <option key={c.id} value={c.id}>{c.full_name}</option>)}
+            </Select>
+          </Field>
+        ) : (
+          <dl className="kv"><dt>Consultant</dt><dd>{name(b.assigned_consultant_id)}</dd></dl>
+        )}
+        {superAdmin ? (
+          <fieldset style={{ border: 0, padding: 0, margin: 0 }} className="stack-sm">
+            <legend className="small" style={{ fontWeight: 600, color: 'var(--ink-2)', marginBottom: 4 }}>Admins who can work on this business</legend>
+            {adminList.length === 0 && <span className="muted small">No Admin accounts yet.</span>}
+            {adminList.map((a) => (
+              <label key={a.id} className="check">
+                <input
+                  type="checkbox"
+                  checked={admins.includes(a.id)}
+                  disabled={b.adminIds.includes(a.id)}
+                  onChange={(e) => setAdmins(e.target.checked ? [...admins, a.id] : admins.filter((x) => x !== a.id))}
+                />
+                {a.full_name}
+                {b.adminIds.includes(a.id) && <span className="muted small">authorised</span>}
+              </label>
+            ))}
+          </fieldset>
+        ) : (
+          <dl className="kv"><dt>Admins</dt><dd>{b.adminIds.length ? b.adminIds.map(name).join(', ') : 'None'}</dd></dl>
+        )}
+        {b.clientAccount && (
+          <dl className="kv">
+            <dt>Client sign-in</dt><dd>{b.clientAccount.email} <Status value={b.clientAccount.status} /></dd>
+            <dt>Last signed in</dt><dd>{dateTime(b.clientAccount.last_login_at)}</dd>
+          </dl>
+        )}
+        {save.error && <ErrorBanner error={save.error} />}
+      </div>
+    </Panel>
+  );
+}
+
+type Action = { key: string; label: string; variant?: 'primary' | 'secondary' | 'danger'; confirm: string; allowed: boolean };
+
+function Workspace({ b }: { b: Business }) {
+  const { me } = useWorkspace();
+  const toast = useToast();
+  const refresh = useRefresh(b.id);
+  const [pending, setPending] = useState<Action | null>(null);
+  const manage = can.manageWorkspace(me);
+  const sup = can.superAdmin(me);
+
+  const actions: Action[] = (
+    {
+      pending: [{ key: 'activate', label: 'Activate workspace', confirm: 'The client gets an email to set a password and can then sign in. Onboarding closes. Every onboarding section must already be validated.', allowed: manage }],
+      active: [{ key: 'suspend', label: 'Suspend', variant: 'secondary', confirm: 'The client keeps read-only access and can still export their data. Nothing is deleted.', allowed: manage }],
+      suspended: [{ key: 'reactivate', label: 'Reactivate', confirm: 'The client can make changes again.', allowed: manage }],
+      archived: [{ key: 'restore', label: 'Restore', confirm: 'The workspace returns as suspended. Reactivate it when the client should make changes again.', allowed: sup }],
+    } as Record<string, Action[]>
+  )[b.workspace_status] ?? [];
+  if (b.workspace_status !== 'archived') {
+    actions.push({ key: 'archive', label: 'Archive', variant: 'danger', confirm: 'The client loses access. All data is kept and can be restored by the SuperAdmin.', allowed: sup });
+  }
+
+  const run = useMutation({
+    mutationFn: (key: string) => api(`/v1/businesses/${b.id}/${key}`, { method: 'POST' }),
+    onSuccess: (_d, key) => {
+      toast(`Workspace ${({ activate: 'activated', suspend: 'suspended', reactivate: 'reactivated', archive: 'archived', restore: 'restored' } as Record<string, string>)[key]}`);
+      setPending(null);
+      refresh();
+    },
+  });
+
+  const visible = actions.filter((a) => a.allowed);
+  return (
+    <Panel title="Workspace">
+      <div className="stack">
+        <div className="row"><Status value={b.workspace_status} /><span className="muted small">{workspaceHelp(b.workspace_status)}</span></div>
+        {visible.length > 0 ? (
+          <div className="row">{visible.map((a) => <Button key={a.key} variant={a.variant} onClick={() => { run.reset(); setPending(a); }}>{a.label}</Button>)}</div>
+        ) : (
+          <p className="muted small">You don’t have permission to change the workspace state.</p>
+        )}
+      </div>
+      <Modal
+        open={!!pending}
+        onClose={() => setPending(null)}
+        title={pending?.label ?? ''}
+        footer={<><Button variant="secondary" onClick={() => setPending(null)}>Cancel</Button><Button variant={pending?.variant === 'danger' ? 'danger' : 'primary'} busy={run.isPending} onClick={() => pending && run.mutate(pending.key)}>{pending?.label}</Button></>}
+      >
+        <div className="stack">
+          <p>{pending?.confirm}</p>
+          {run.error && <Banner tone="error">{errorMessage(run.error)}</Banner>}
+        </div>
+      </Modal>
+    </Panel>
+  );
+}
+
+const workspaceHelp = (s: string) =>
+  ({
+    pending: 'Onboarding. The client can fill in forms through their link but cannot sign in yet.',
+    active: 'The client can sign in and update permitted figures.',
+    suspended: 'The client can view and export, but not change anything.',
+    archived: 'Closed. Data is kept.',
+  })[s] ?? '';
+
+function OnboardingLink({ b }: { b: Business }) {
+  const toast = useToast();
+  const refresh = useRefresh(b.id);
+  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const send = useMutation({
+    mutationFn: () => api<{ url: string; expiresAt: string }>(`/v1/businesses/${b.id}/onboarding-link`, { method: 'POST' }),
+    onSuccess: (r) => {
+      setLink(r);
+      toast(`Onboarding link emailed to ${b.contact_email}`);
+      refresh();
+    },
+  });
+  const open = b.workspace_status === 'pending';
+  return (
+    <Panel title="Onboarding link">
+      <div className="stack">
+        {open ? (
+          <>
+            <p className="muted">Emails {b.contact_email} a private link to the onboarding forms. Sending a new link cancels any earlier one. Links last 14 days.</p>
+            <div><Button variant="secondary" busy={send.isPending} onClick={() => send.mutate()}>{link ? 'Send a new link' : 'Send onboarding link'}</Button></div>
+            {link && (
+              <Banner tone="ok">
+                Sent. If the email doesn’t arrive, share this link directly. It is shown only once and expires {date(link.expiresAt)}.
+                <div className="row" style={{ marginTop: 8 }}>
+                  <Input readOnly value={link.url} onFocus={(e) => e.target.select()} aria-label="Onboarding link" />
+                  <Button size="small" variant="secondary" onClick={() => navigator.clipboard.writeText(link.url).then(() => toast('Link copied'))}>Copy</Button>
+                </div>
+              </Banner>
+            )}
+            {send.error && <ErrorBanner error={send.error} />}
+          </>
+        ) : (
+          <p className="muted">Onboarding is closed because the workspace has been activated.</p>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function Licence({ b, editable }: { b: Business; editable: boolean }) {
+  const toast = useToast();
+  const refresh = useRefresh(b.id);
+  const l = b.licence;
+  const [form, setForm] = useState({ startsOn: l?.starts_on ?? '', expiresOn: l?.expires_on ?? '', status: l?.status ?? 'active', note: '' });
+  useEffect(() => setForm({ startsOn: l?.starts_on ?? '', expiresOn: l?.expires_on ?? '', status: l?.status ?? 'active', note: '' }), [l?.starts_on, l?.expires_on, l?.status]);
+  const save = useMutation({
+    mutationFn: () => api(`/v1/businesses/${b.id}/licence`, { method: 'PUT', body: { ...form, note: form.note || undefined } }),
+    onSuccess: () => {
+      toast('Licence saved');
+      refresh();
+    },
+  });
+  const expired = l && l.expires_on < new Date().toISOString().slice(0, 10);
+
+  return (
+    <Panel title="Licence">
+      <div className="stack">
+        {l ? (
+          <dl className="kv">
+            <dt>Status</dt><dd><Status value={expired ? 'expired' : l.status} /></dd>
+            <dt>Valid</dt><dd>{date(l.starts_on)} to {date(l.expires_on)}</dd>
+          </dl>
+        ) : (
+          <p className="muted">No licence yet. The client can view their workspace but can’t make changes until a licence is active.</p>
+        )}
+        {editable && (
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+            <div className="grid-form">
+              <Field label="Starts"><Input type="date" required value={form.startsOn} onChange={(e) => setForm({ ...form, startsOn: e.target.value })} /></Field>
+              <Field label="Expires"><Input type="date" required value={form.expiresOn} onChange={(e) => setForm({ ...form, expiresOn: e.target.value })} /></Field>
+              <Field label="Status">
+                <Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                  <option value="active">Active</option><option value="suspended">Suspended</option><option value="expired">Expired</option>
+                </Select>
+              </Field>
+            </div>
+            <Field label="Note for the history"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="e.g. Renewed for 12 months" /></Field>
+            <div><Button type="submit" variant="secondary" busy={save.isPending}>{l ? 'Update licence' : 'Create licence'}</Button></div>
+            {save.error && <ErrorBanner error={save.error} />}
+          </form>
+        )}
+        {l && l.history.length > 0 && (
+          <details>
+            <summary className="small">History ({l.history.length})</summary>
+            <ul className="small" style={{ paddingLeft: 18 }}>
+              {[...l.history].reverse().map((h, i) => (
+                <li key={i}>{dateTime(h.at)}: {humanize(h.status)}, {date(h.startsOn)} to {date(h.expiresOn)}{h.note ? `. ${h.note}` : ''}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function ExportData({ b }: { b: Business }) {
+  const [jobId, setJobId] = useState<string | null>(null);
+  const start = useMutation({ mutationFn: () => api<{ id: string }>(`/v1/businesses/${b.id}/export`, { method: 'POST' }), onSuccess: (j) => setJobId(j.id) });
+  const job = useQuery({
+    queryKey: ['export', jobId],
+    enabled: !!jobId,
+    queryFn: () => api<{ status: string; url: string | null; error: string | null }>(`/v1/exports/${jobId}`),
+    refetchInterval: (q) => (q.state.data?.status === 'done' || q.state.data?.status === 'failed' ? false : 1500),
+  });
+  return (
+    <Panel title="Export business data">
+      <div className="row-between">
+        <p className="muted">A complete JSON copy of this business’s records, including internal notes and every approved version.</p>
+        <Button variant="secondary" busy={start.isPending || (!!jobId && !job.data?.url && job.data?.status !== 'failed')} onClick={() => start.mutate()}>Prepare export</Button>
+      </div>
+      {job.data?.status === 'done' && job.data.url && <Banner tone="ok">Ready. <a href={job.data.url}>Download the export</a>. The link works for 10 minutes.</Banner>}
+      {job.data?.status === 'failed' && <Banner tone="error">The export failed: {job.data.error}. Try again.</Banner>}
+      {start.error && <ErrorBanner error={start.error} />}
+    </Panel>
+  );
+}
+
+function DeleteBusiness({ b }: { b: Business }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const del = useMutation({
+    mutationFn: () => api(`/v1/businesses/${b.id}`, { method: 'DELETE', body: { confirmBusinessName: typed } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: businessesKey });
+      toast(`${b.business_name} permanently deleted`);
+      navigate('/staff', { replace: true });
+    },
+  });
+  return (
+    <Panel title="Permanently delete">
+      <div className="row-between">
+        <p className="muted">Removes this business and all its data for good. The activity log keeps a record that it happened. This cannot be undone.</p>
+        <Button variant="danger" onClick={() => setOpen(true)}>Delete permanently</Button>
+      </div>
+      <Modal open={open} onClose={() => setOpen(false)} title={`Delete ${b.business_name}?`}
+        footer={<><Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button><Button variant="danger" disabled={typed !== b.business_name} busy={del.isPending} onClick={() => del.mutate()}>Delete permanently</Button></>}>
+        <div className="stack">
+          <p>Export the data first if anyone may need it. Type <strong>{b.business_name}</strong> to confirm.</p>
+          <Input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Business name" />
+          {del.error && <ErrorBanner error={del.error} />}
+        </div>
+      </Modal>
+    </Panel>
+  );
+}

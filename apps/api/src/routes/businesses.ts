@@ -1,0 +1,261 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { FastifyInstance } from 'fastify';
+import type { AppDeps } from '../app';
+import { requireStaff, route } from '../guard';
+import { audit } from '../lib/audit';
+import { randomToken, sha256 } from '../lib/crypto';
+import { isoDate, paging, parse, rowVersion, uuid } from '../lib/validate';
+import { patchRow } from '../lib/rows';
+import { createPasswordToken } from './auth';
+import { badRequest, conflict, forbidden, notFound } from '../errors';
+
+// TODO(spec 1.8): confirm the twelve engagement statuses (mirrored in 002_phase1.sql).
+export const ENGAGEMENT_STATUSES = [
+  'enquiry', 'proposal_sent', 'contracted', 'onboarding_sent', 'onboarding_in_progress', 'submitted',
+  'under_review', 'correction_requested', 'validated', 'costing_in_progress', 'report_released', 'completed',
+] as const;
+
+const ONBOARDING_LINK_DAYS = 14;
+const BIZ = { param: 'id' };
+
+export function businessRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
+  // RLS returns only the businesses this staff member may see.
+  route(app, 'GET', '/v1/businesses', { auth: 'staff' }, async (req) => {
+    const query = parse(paging.extend({ search: z.string().max(100).optional() }), req.query);
+    return req.tx(async (q) => {
+      const where = query.search ? `WHERE business_name ILIKE $3 OR client_name ILIKE $3` : '';
+      const params: unknown[] = [query.limit, query.offset];
+      if (query.search) params.push(`%${query.search}%`);
+      const items = (
+        await q.query(
+          `SELECT id, client_name, business_name, engagement_status, workspace_status, licence_status,
+                  assigned_consultant_id, updated_at, row_version
+           FROM businesses ${where} ORDER BY business_name LIMIT $1 OFFSET $2`,
+          params,
+        )
+      ).rows;
+      const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM businesses ${where.replaceAll('$3', '$1')}`,
+        query.search ? [`%${query.search}%`] : [])).rows[0]!.n;
+      return { items, total, limit: query.limit, offset: query.offset };
+    });
+  });
+
+  route(app, 'POST', '/v1/businesses', { auth: 'staff', roles: ['super_admin', 'admin'] }, async (req, reply) => {
+    const staff = requireStaff(req);
+    const body = parse(
+      z.object({
+        clientName: z.string().min(1).max(200),
+        businessName: z.string().min(1).max(200),
+        regNumber: z.string().max(100).optional(),
+        contactEmail: z.string().email(),
+        contactPhone: z.string().max(50).optional(),
+        internalNotes: z.string().max(5000).optional(),
+      }),
+      req.body,
+    );
+    const newId = randomUUID();
+    const row = await req.tx(async (q) => {
+      // Scope the transaction to the new tenant first: INSERT ... RETURNING must also
+      // satisfy the SELECT policy, and an Admin has no access grant yet.
+      await q.query(`SELECT set_config('app.business_id', $1, true)`, [newId]);
+      const b = (
+        await q.query(
+          `INSERT INTO businesses (id, client_name, business_name, reg_number, contact_email, contact_phone, internal_notes, created_by)
+           VALUES ($8, $1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+          [body.clientName, body.businessName, body.regNumber ?? null, body.contactEmail, body.contactPhone ?? null,
+           body.internalNotes ?? null, staff.id, newId],
+        )
+      ).rows[0];
+      if (staff.role === 'admin') {
+        await q.query('INSERT INTO business_access (business_id, staff_id, granted_by) VALUES ($1, $2, $2)', [b.id, staff.id]);
+      }
+      await q.query(
+        `INSERT INTO client_accounts (business_id, email, created_by) VALUES ($1, $2, $3)`,
+        [b.id, body.contactEmail, staff.id],
+      );
+      await audit(q, { ...req.auditActor(), businessId: b.id, action: 'business.create', entity: 'businesses', entityId: b.id, after: b });
+      return b;
+    });
+    return reply.code(201).send(row);
+  });
+
+  route(app, 'GET', '/v1/businesses/:id', { auth: 'staff', business: BIZ }, async (req) =>
+    req.tx(async (q) => {
+      const b = (await q.query('SELECT * FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      if (!b) throw notFound('Business');
+      const licence = (await q.query('SELECT * FROM licences WHERE business_id = $1', [req.businessId])).rows[0] ?? null;
+      const client = (await q.query('SELECT id, email, status, last_login_at FROM client_accounts WHERE business_id = $1', [req.businessId])).rows[0] ?? null;
+      const admins = (await q.query('SELECT staff_id FROM business_access WHERE business_id = $1', [req.businessId])).rows.map((r) => r.staff_id);
+      return { ...b, licence, clientAccount: client, adminIds: admins };
+    }),
+  );
+
+  route(app, 'PATCH', '/v1/businesses/:id', { auth: 'staff', roles: ['super_admin', 'admin'], business: BIZ }, async (req) => {
+    const body = parse(
+      z.object({
+        rowVersion,
+        clientName: z.string().min(1).max(200).optional(),
+        businessName: z.string().min(1).max(200).optional(),
+        regNumber: z.string().max(100).nullable().optional(),
+        contactEmail: z.string().email().optional(),
+        contactPhone: z.string().max(50).nullable().optional(),
+        engagementStatus: z.enum(ENGAGEMENT_STATUSES).optional(),
+        internalNotes: z.string().max(5000).nullable().optional(),
+      }),
+      req.body,
+    );
+    return req.tx(async (q) => {
+      const { before, after } = await patchRow(q, 'businesses', req.businessId!, body.rowVersion, {
+        client_name: body.clientName, business_name: body.businessName, reg_number: body.regNumber,
+        contact_email: body.contactEmail, contact_phone: body.contactPhone,
+        engagement_status: body.engagementStatus, internal_notes: body.internalNotes,
+      }, ['client_name', 'business_name', 'reg_number', 'contact_email', 'contact_phone', 'engagement_status', 'internal_notes']);
+      if (body.contactEmail) {
+        await q.query('UPDATE client_accounts SET email = $2 WHERE business_id = $1', [req.businessId, body.contactEmail]);
+      }
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.update', entity: 'businesses', entityId: req.businessId, before, after });
+      return after;
+    });
+  });
+
+  route(app, 'PUT', '/v1/businesses/:id/assignment',
+    { auth: 'staff', roles: ['super_admin', 'admin'], perm: 'can_assign_consultants', business: BIZ },
+    async (req) => {
+      const staff = requireStaff(req);
+      const body = parse(z.object({ consultantId: uuid.nullable(), adminIds: z.array(uuid).max(20).optional() }), req.body);
+      if (body.adminIds && staff.role !== 'super_admin') throw forbidden('Only the SuperAdmin can authorise Admins for a business');
+      return req.tx(async (q) => {
+        if (body.consultantId) {
+          const c = (await q.query(`SELECT role, status FROM staff_accounts WHERE id = $1`, [body.consultantId])).rows[0];
+          if (!c || c.role !== 'consultant' || c.status !== 'active') throw badRequest('Not an active consultant', { consultantId: 'Not an active consultant' });
+        }
+        const before = (await q.query('SELECT assigned_consultant_id FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+        await q.query('UPDATE businesses SET assigned_consultant_id = $2 WHERE id = $1', [req.businessId, body.consultantId]);
+        if (body.adminIds) {
+          const admins = (await q.query(`SELECT id FROM staff_accounts WHERE id = ANY($1::uuid[]) AND role = 'admin' AND status = 'active'`, [body.adminIds])).rows;
+          if (admins.length !== body.adminIds.length) throw badRequest('Every adminId must be an active Admin', { adminIds: 'invalid' });
+          // business_access has no DELETE grant; replace by re-inserting is impossible, so rows are only added.
+          for (const a of body.adminIds) {
+            await q.query('INSERT INTO business_access (business_id, staff_id, granted_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [req.businessId, a, staff.id]);
+          }
+        }
+        const after = { assigned_consultant_id: body.consultantId, adminIds: body.adminIds };
+        await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.assign', entity: 'businesses', entityId: req.businessId, before, after });
+        return after;
+      });
+    });
+
+  // ── Onboarding link ──────────────────────────────────────────────────
+  route(app, 'POST', '/v1/businesses/:id/onboarding-link', { auth: 'staff', business: BIZ }, async (req, reply) => {
+    const token = randomToken();
+    const result = await req.tx(async (q) => {
+      const b = (await q.query('SELECT business_name, contact_email, workspace_status FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      if (!b) throw notFound('Business');
+      if (b.workspace_status !== 'pending') throw conflict('This workspace is already activated; onboarding is closed');
+      await q.query('UPDATE onboarding_links SET revoked_at = now() WHERE business_id = $1 AND revoked_at IS NULL AND used_at IS NULL', [req.businessId]);
+      const link = (
+        await q.query(
+          `INSERT INTO onboarding_links (business_id, token_hash, expires_at, created_by)
+           VALUES ($1, $2, now() + make_interval(days => $3), $4) RETURNING id, expires_at`,
+          [req.businessId, sha256(token), ONBOARDING_LINK_DAYS, req.auditActor().actorId],
+        )
+      ).rows[0];
+      await q.query(`UPDATE businesses SET engagement_status = 'onboarding_sent' WHERE id = $1 AND engagement_status IN ('enquiry','proposal_sent','contracted')`, [req.businessId]);
+      const url = `${config.APP_BASE_URL}/onboarding?token=${token}`;
+      await q.query(
+        `INSERT INTO notifications (recipient_type, recipient, business_id, template, payload, status, sent_at)
+         VALUES ('email', $1, $2, 'onboarding_link', $3, 'sent', now())`,
+        [b.contact_email, req.businessId, JSON.stringify({ businessName: b.business_name, expiresAt: link.expires_at })],
+      );
+      await mailer.send({ to: b.contact_email, template: 'onboarding_link', subject: `Onboarding for ${b.business_name}`, text: `Start onboarding: ${url}` });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'onboarding.link', entity: 'onboarding_links', entityId: link.id });
+      return { url, expiresAt: link.expires_at };
+    });
+    return reply.code(201).send(result);
+  });
+
+  // ── Workspace lifecycle ──────────────────────────────────────────────
+  const lifecycle = (
+    action: string,
+    from: string[],
+    to: string,
+    access: { roles: ('super_admin' | 'admin')[]; perm?: 'can_manage_workspaces' },
+    extra?: (q: import('../db/types').Queryable, b: any) => Promise<void>,
+  ) =>
+    route(app, 'POST', `/v1/businesses/:id/${action}`, { auth: 'staff', business: BIZ, ...access }, async (req) =>
+      req.tx(async (q) => {
+        const b = (await q.query('SELECT * FROM businesses WHERE id = $1 FOR UPDATE', [req.businessId])).rows[0];
+        if (!b) throw notFound('Business');
+        if (!from.includes(b.workspace_status)) {
+          throw conflict(`Cannot ${action} a workspace that is ${b.workspace_status}`, 'INVALID_TRANSITION');
+        }
+        if (extra) await extra(q, b);
+        const after = (
+          await q.query(
+            `UPDATE businesses SET workspace_status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE NULL END
+             WHERE id = $1 RETURNING *`,
+            [req.businessId, to],
+          )
+        ).rows[0];
+        await audit(q, { ...req.auditActor(), businessId: req.businessId, action: `workspace.${action}`, entity: 'businesses', entityId: req.businessId, before: { workspace_status: b.workspace_status }, after: { workspace_status: to } });
+        return after;
+      }),
+    );
+
+  const manage = { roles: ['super_admin', 'admin'] as ('super_admin' | 'admin')[], perm: 'can_manage_workspaces' as const };
+  lifecycle('activate', ['pending'], 'active', manage, async (q, b) => {
+    const open = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM submissions WHERE business_id = $1 AND status <> 'validated'`, [b.id])).rows[0]!.n;
+    const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM submissions WHERE business_id = $1`, [b.id])).rows[0]!.n;
+    if (total === 0 || open > 0) throw conflict('Every onboarding submission must be validated before activation', 'ONBOARDING_INCOMPLETE');
+    await q.query('UPDATE onboarding_links SET used_at = now() WHERE business_id = $1 AND used_at IS NULL AND revoked_at IS NULL', [b.id]);
+    const client = (await q.query('SELECT id, email FROM client_accounts WHERE business_id = $1', [b.id])).rows[0];
+    if (client) {
+      const token = await createPasswordToken(q, 'client', client.id, 24 * 7);
+      await mailer.send({ to: client.email, template: 'workspace_activated', subject: 'Your workspace is ready',
+        text: `Set your password to sign in: ${config.APP_BASE_URL}/reset-password?token=${token} (valid for 7 days)` });
+    }
+  });
+  lifecycle('suspend', ['active'], 'suspended', manage);
+  lifecycle('reactivate', ['suspended'], 'active', manage);
+  // Matrix: archive/restore/permanent delete are SuperAdmin only.
+  lifecycle('archive', ['active', 'suspended', 'pending'], 'archived', { roles: ['super_admin'] });
+  lifecycle('restore', ['archived'], 'suspended', { roles: ['super_admin'] });
+
+  route(app, 'DELETE', '/v1/businesses/:id', { auth: 'staff', roles: ['super_admin'], business: BIZ }, async (req, reply) => {
+    const body = parse(z.object({ confirmBusinessName: z.string() }), req.body);
+    await req.tx(async (q) => {
+      const b = (await q.query('SELECT business_name, workspace_status FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      if (!b) throw notFound('Business');
+      if (b.workspace_status !== 'archived') throw conflict('Archive the workspace before deleting it permanently', 'NOT_ARCHIVED');
+      if (body.confirmBusinessName !== b.business_name) throw badRequest('Type the business name exactly to confirm', { confirmBusinessName: 'Does not match' });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.purge', entity: 'businesses', entityId: req.businessId, before: b });
+      await q.query('SELECT app.purge_business($1)', [req.businessId]);
+    });
+    return reply.code(204).send();
+  });
+
+  // ── Licence (SuperAdmin) ─────────────────────────────────────────────
+  route(app, 'PUT', '/v1/businesses/:id/licence', { auth: 'staff', roles: ['super_admin'], business: BIZ }, async (req) => {
+    const body = parse(
+      z.object({ startsOn: isoDate, expiresOn: isoDate, status: z.enum(['active', 'suspended', 'expired']), note: z.string().max(500).optional() }),
+      req.body,
+    );
+    if (body.expiresOn < body.startsOn) throw badRequest('Expiry must be on or after the start date', { expiresOn: 'Before start date' });
+    return req.tx(async (q) => {
+      const before = (await q.query('SELECT * FROM licences WHERE business_id = $1 FOR UPDATE', [req.businessId])).rows[0] ?? null;
+      const event = JSON.stringify([{ at: new Date().toISOString(), by: req.auditActor().actorId, startsOn: body.startsOn, expiresOn: body.expiresOn, status: body.status, note: body.note ?? null }]);
+      const after = before
+        ? (await q.query(
+            `UPDATE licences SET starts_on = $2, expires_on = $3, status = $4, history = history || $5::jsonb WHERE business_id = $1 RETURNING *`,
+            [req.businessId, body.startsOn, body.expiresOn, body.status, event])).rows[0]
+        : (await q.query(
+            `INSERT INTO licences (business_id, starts_on, expires_on, status, history, created_by) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING *`,
+            [req.businessId, body.startsOn, body.expiresOn, body.status, event, req.auditActor().actorId])).rows[0];
+      await q.query('UPDATE businesses SET licence_status = $2 WHERE id = $1', [req.businessId, body.status]);
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'licence.set', entity: 'licences', entityId: after.id, before, after });
+      return after;
+    });
+  });
+}
+

@@ -1,0 +1,82 @@
+import { D, type Dec, type EngineError, type Num, type Result, guard, num, ok, sum } from './result';
+
+const NON_POSITIVE: EngineError = {
+  code: 'NON_POSITIVE_CONTRIBUTION',
+  message: 'Contribution per unit is zero or negative; every sale adds to the loss',
+};
+
+/** §3.3.2 Per unit = price − variable direct cost; total = per unit × qty. */
+export function contribution(price: Num, variableCost: Num, qty: Num): Result<{ perUnit: Dec; total: Dec }> {
+  return guard(() => {
+    const p = num(price, 'price', { min: 'zero' });
+    const v = num(variableCost, 'variableCost', { min: 'zero' });
+    const q = num(qty, 'qty', { min: 'zero' });
+    const perUnit = p.minus(v);
+    return ok({ perUnit, total: perUnit.times(q) }, perUnit.lte(0) ? [NON_POSITIVE] : undefined);
+  });
+}
+
+/** §3.4.4, §3.4.6 Quantity = fixed ÷ contribution, rounded up; revenue = quantity × price. */
+export type BreakEvenResult = { contributionPerUnit: Dec; quantity: Dec | null; revenue: Dec | null };
+
+export function breakEven(fixedCosts: Num, price: Num, variableCost: Num): Result<BreakEvenResult> {
+  return guard<BreakEvenResult>(() => {
+    const f = num(fixedCosts, 'fixedCosts', { min: 'zero' });
+    const p = num(price, 'price', { min: 'zero' });
+    const v = num(variableCost, 'variableCost', { min: 'zero' });
+    const contributionPerUnit = p.minus(v);
+    if (contributionPerUnit.lte(0)) {
+      return ok({ contributionPerUnit, quantity: null, revenue: null }, [NON_POSITIVE]);
+    }
+    const quantity = f.div(contributionPerUnit).toDecimalPlaces(0, D.ROUND_CEIL);
+    return ok({ contributionPerUnit, quantity, revenue: quantity.times(p) });
+  });
+}
+
+export type MenuClass = 'star' | 'plowhorse' | 'puzzle' | 'dog';
+export type MenuItemResult = {
+  id: string;
+  popularity: 'high' | 'low';
+  profitability: 'high' | 'low';
+  class: MenuClass;
+};
+
+/** §3.5.4 Popularity vs average quantity; contribution vs average contribution; skip unreliable sales. */
+export type MenuEngineeringResult = {
+  averageQty: Dec | null;
+  averageContribution: Dec | null;
+  items: MenuItemResult[];
+  skipped: string[];
+};
+
+export function menuEngineering(
+  items: { id: string; qtySold: Num; contributionPerUnit: Num; salesReliable: boolean }[],
+): Result<MenuEngineeringResult> {
+  return guard<MenuEngineeringResult>(() => {
+    const skipped = items.filter((i) => !i.salesReliable).map((i) => i.id);
+    const included = items
+      .filter((i) => i.salesReliable)
+      .map((i) => ({
+        id: i.id,
+        qty: num(i.qtySold, `items.${i.id}.qtySold`, { min: 'zero' }),
+        cm: num(i.contributionPerUnit, `items.${i.id}.contributionPerUnit`),
+      }));
+    if (included.length === 0) return ok({ averageQty: null, averageContribution: null, items: [], skipped });
+    const averageQty = sum(included.map((i) => i.qty)).div(included.length);
+    const averageContribution = sum(included.map((i) => i.cm)).div(included.length);
+    return ok({
+      averageQty,
+      averageContribution,
+      skipped,
+      items: included.map((i): MenuItemResult => {
+        const popularity = i.qty.gte(averageQty) ? 'high' : 'low';
+        const profitability = i.cm.gte(averageContribution) ? 'high' : 'low';
+        const cls: MenuClass =
+          popularity === 'high'
+            ? profitability === 'high' ? 'star' : 'plowhorse'
+            : profitability === 'high' ? 'puzzle' : 'dog';
+        return { id: i.id, popularity, profitability, class: cls };
+      }),
+    });
+  });
+}

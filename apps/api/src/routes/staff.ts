@@ -1,0 +1,135 @@
+import { z } from 'zod';
+import type { FastifyInstance } from 'fastify';
+import type { AppDeps } from '../app';
+import { route } from '../guard';
+import { hashPassword } from '../auth/passwords';
+import { audit } from '../lib/audit';
+import { randomToken } from '../lib/crypto';
+import { paging, parse, rowVersion } from '../lib/validate';
+import { patchRow } from '../lib/rows';
+import { createPasswordToken } from './auth';
+import { forbidden, notFound } from '../errors';
+
+const SUPER = { auth: 'staff', roles: ['super_admin'] } as const;
+const PUBLIC_COLS = `id, email, full_name, role, can_approve_reports, can_assign_consultants,
+  can_manage_workspaces, totp_enabled, status, last_login_at, created_at, updated_at, row_version`;
+
+export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
+  route(app, 'GET', '/v1/staff', SUPER, async (req) => {
+    const { limit, offset } = parse(paging, req.query);
+    return req.tx(async (q) => {
+      const items = (await q.query(`SELECT ${PUBLIC_COLS} FROM staff_accounts ORDER BY full_name LIMIT $1 OFFSET $2`, [limit, offset])).rows;
+      const total = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM staff_accounts')).rows[0]!.n;
+      return { items, total, limit, offset };
+    });
+  });
+
+  // Names and roles of active staff, for assignment pickers. No permission flags or security fields.
+  route(app, 'GET', '/v1/staff/directory', { auth: 'staff' }, async (req) =>
+    req.tx(async (q) => ({
+      items: (await q.query(`SELECT id, full_name, role FROM staff_accounts WHERE status = 'active' ORDER BY full_name`)).rows,
+    })),
+  );
+
+  route(app, 'POST', '/v1/staff', SUPER, async (req, reply) => {
+    const body = parse(
+      z.object({
+        email: z.string().email(),
+        fullName: z.string().min(1).max(200),
+        role: z.enum(['admin', 'consultant']), // a second SuperAdmin is never created
+      }),
+      req.body,
+    );
+    // Random unusable password until the invitee sets their own via the emailed link.
+    const placeholder = await hashPassword(randomToken());
+    const row = await req.tx(async (q) => {
+      const s = (
+        await q.query(
+          `INSERT INTO staff_accounts (email, full_name, password_hash, role, created_by)
+           VALUES ($1, $2, $3, $4, $5) RETURNING ${PUBLIC_COLS}`,
+          [body.email, body.fullName, placeholder, body.role, req.auditActor().actorId],
+        )
+      ).rows[0];
+      const token = await createPasswordToken(q, 'staff', s.id, 72);
+      await audit(q, { ...req.auditActor(), action: 'staff.create', entity: 'staff_accounts', entityId: s.id, after: s });
+      await mailer.send({
+        to: body.email,
+        template: 'staff_invite',
+        subject: 'Your staff account',
+        text: `Set your password: ${config.APP_BASE_URL}/reset-password?token=${token} (valid for 72 hours)`,
+      });
+      return s;
+    });
+    return reply.code(201).send(row);
+  });
+
+  route(app, 'PATCH', '/v1/staff/:id', SUPER, async (req) => {
+    const { id } = req.params as { id: string };
+    const body = parse(
+      z.object({
+        rowVersion,
+        email: z.string().email().optional(),
+        fullName: z.string().min(1).max(200).optional(),
+        role: z.enum(['admin', 'consultant']).optional(),
+      }),
+      req.body,
+    );
+    return req.tx(async (q) => {
+      const target = (await q.query('SELECT role FROM staff_accounts WHERE id = $1', [id])).rows[0];
+      if (!target) throw notFound('Staff account');
+      if (target.role === 'super_admin' && (body.role || body.email)) {
+        throw forbidden('The SuperAdmin role and email cannot be changed through the application');
+      }
+      const { before, after } = await patchRow(
+        q, 'staff_accounts', id, body.rowVersion,
+        { email: body.email, full_name: body.fullName, role: body.role },
+        ['email', 'full_name', 'role'],
+      );
+      await audit(q, { ...req.auditActor(), action: 'staff.update', entity: 'staff_accounts', entityId: id, before, after });
+      const { password_hash, totp_secret, ...safe } = after;
+      return safe;
+    });
+  });
+
+  route(app, 'POST', '/v1/staff/:id/deactivate', SUPER, async (req) => {
+    const { id } = req.params as { id: string };
+    return req.tx(async (q) => {
+      const target = (await q.query('SELECT role FROM staff_accounts WHERE id = $1', [id])).rows[0];
+      if (!target) throw notFound('Staff account');
+      if (target.role === 'super_admin') throw forbidden('The SuperAdmin cannot be deactivated');
+      const row = (await q.query(`UPDATE staff_accounts SET status = 'deactivated' WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])).rows[0];
+      await q.query('UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [id]);
+      await audit(q, { ...req.auditActor(), action: 'staff.deactivate', entity: 'staff_accounts', entityId: id, after: row });
+      return row;
+    });
+  });
+
+  route(app, 'PUT', '/v1/staff/:id/permissions', SUPER, async (req) => {
+    const { id } = req.params as { id: string };
+    const body = parse(
+      z.object({
+        canApproveReports: z.boolean(),
+        canAssignConsultants: z.boolean(),
+        canManageWorkspaces: z.boolean(),
+      }),
+      req.body,
+    );
+    return req.tx(async (q) => {
+      const before = (await q.query(`SELECT ${PUBLIC_COLS} FROM staff_accounts WHERE id = $1`, [id])).rows[0];
+      if (!before) throw notFound('Staff account');
+      if (before.role === 'super_admin') throw forbidden('The SuperAdmin already holds every permission');
+      if (before.role === 'consultant' && (body.canAssignConsultants || body.canManageWorkspaces)) {
+        throw forbidden('Consultants can only be granted report approval');
+      }
+      const after = (
+        await q.query(
+          `UPDATE staff_accounts SET can_approve_reports = $2, can_assign_consultants = $3, can_manage_workspaces = $4
+           WHERE id = $1 RETURNING ${PUBLIC_COLS}`,
+          [id, body.canApproveReports, body.canAssignConsultants, body.canManageWorkspaces],
+        )
+      ).rows[0];
+      await audit(q, { ...req.auditActor(), action: 'staff.permissions', entity: 'staff_accounts', entityId: id, before, after });
+      return after;
+    });
+  });
+}

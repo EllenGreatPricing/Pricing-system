@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+*.log
+storage/
+coverage/
+.pgdata/
+apps/api/.pgdata/
+.pgdata-demo/
+storage-demo/
+apps/api/.pgdata-demo/
+apps/api/storage-demo/
+.playwright-mcp/
+.api-dev.log
+.web-dev.log
+apps/web/dist/

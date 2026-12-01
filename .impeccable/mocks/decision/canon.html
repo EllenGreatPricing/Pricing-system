@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1440px;height:900px;overflow:hidden;background:#F7F7F4;font:13px/1.5 'DM Mono',monospace;color:#1A1A14;display:grid;grid-template-columns:240px 1fr}
+.side{background:#fff;border-right:1px solid #E5E5DF;padding:20px 14px}
+.brand{display:flex;gap:10px;align-items:center;font:600 19px 'Cormorant Garamond',serif;color:#1A2E1A;margin-bottom:24px}
+.mark{width:20px;height:28px;background:#0C4129}
+.side a{display:block;padding:8px 10px;border-radius:6px;color:#4A4A42;margin-bottom:2px}
+.side a.on{background:#E8EFE4;color:#1A2E1A;font-weight:500}
+main{padding:24px 32px}
+h1{font:600 30px 'Cormorant Garamond',serif;color:#1A2E1A}
+.sub{color:#6B6B60;margin-bottom:18px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+.card{background:#fff;border:1px solid #E5E5DF;border-radius:10px;padding:14px 16px}
+.card small{color:#6B6B60;font-size:11.5px}
+.card b{display:block;font:600 26px 'Cormorant Garamond',serif;color:#1A2E1A}
+.panel{background:#fff;border:1px solid #E5E5DF;border-radius:10px}
+.ph{display:flex;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #E5E5DF}
+.ph b{font-weight:500}
+.btn{background:#3D5C2E;color:#fff;padding:7px 12px;border-radius:6px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-weight:500;color:#6B6B60;font-size:11.5px;padding:10px 16px;background:#FAFAF7;border-bottom:1px solid #E5E5DF}
+td{padding:12px 16px;border-bottom:1px solid #F0F0EA}
+.n{text-align:right}
+.pill{padding:2px 9px;border-radius:99px;font-size:11px}
+.bad{background:#F8E4DF;color:#9C3B22}.good{background:#E3EFE4;color:#2F6B4F}
+</style></head><body>
+<aside class="side"><div class="brand"><span class="mark"></span>Ellen Great</div>
+<a>Dashboard</a><a class="on">Recipes</a><a>Ingredients</a><a>Overhead</a><a>Sales</a><a>Reports</a><a>Team</a><a>Settings</a></aside>
+<main><h1>Recipes</h1><p class="sub">Mama Put Kitchen</p>
+<div class="cards"><div class="card"><small>Recipes</small><b>3</b></div><div class="card"><small>Loss-making</small><b style="color:#9C3B22">2</b></div><div class="card"><small>Overhead rate</small><b>22.3%</b></div><div class="card"><small>Avg margin</small><b>−0.5%</b></div></div>
+<div class="panel"><div class="ph"><b>All recipes</b><span class="btn">New recipe</span></div>
+<table><tr><th>Recipe</th><th class="n">Cost / unit</th><th class="n">Price</th><th class="n">Margin</th><th>Status</th></tr>
+<tr><td>Goat meat pepper soup</td><td class="n">₦4,393.59</td><td class="n">₦3,500.00</td><td class="n">−25.5%</td><td><span class="pill bad">Loss</span></td></tr>
+<tr><td>Jollof rice with chicken</td><td class="n">₦4,719.14</td><td class="n">₦6,300.00</td><td class="n">25.1%</td><td><span class="pill good">Profit</span></td></tr>
+<tr><td>Suya platter</td><td class="n">₦6,066.67</td><td class="n">₦6,000.00</td><td class="n">−1.1%</td><td><span class="pill bad">Loss</span></td></tr></table></div>
+</main></body></html>

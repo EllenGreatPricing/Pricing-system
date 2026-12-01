@@ -1,0 +1,92 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1440px;height:900px;overflow:hidden;background:#EDE6D6;font:13px/1.5 'DM Mono',monospace;color:#1A1A14;display:grid;grid-template-columns:232px 1fr}
+.rail{background:#1A2E1A;color:#D8E4D2;padding:22px 16px;display:flex;flex-direction:column;gap:22px}
+.brand{display:flex;gap:10px;align-items:center;font:600 19px 'Cormorant Garamond',serif;color:#F5F0E8}
+.mark{width:22px;height:31px;background:#0C4129;outline:1px solid #C9A84C}
+.nav a{display:block;padding:7px 10px;color:#B5C9A8;text-decoration:none;font-size:12.5px}
+.nav a.on{color:#F5F0E8;border-left:2px solid #C9A84C;background:rgba(201,168,76,.08)}
+.nav h6{font:500 11px 'DM Mono';color:#7A9E6E;padding:10px 10px 4px;letter-spacing:.06em}
+main{padding:20px 28px 0;display:flex;flex-direction:column;min-width:0}
+.top{display:flex;justify-content:space-between;align-items:flex-end}
+.top h1{font:500 34px 'Cormorant Garamond',serif;color:#1A2E1A}
+.top small{color:#5C3D1E}
+.chips span{border:1px solid #B5C9A8;padding:3px 9px;margin-left:6px;font-size:11.5px;color:#3D5C2E}
+.tabs{display:flex;gap:2px;margin-top:16px}
+.tabs a{padding:9px 15px;color:#3D5C2E;text-decoration:none;font-size:12.5px}
+.tabs a.on{background:#F5F0E8;color:#1A2E1A;font-weight:500;border:1px solid #D8CDB5;border-bottom-color:#F5F0E8;margin-bottom:-1px}
+.sheet{flex:1;background:#F5F0E8;border:1px solid #D8CDB5;padding:26px 30px;display:grid;grid-template-columns:1fr 300px;gap:30px}
+.label{border:1px solid #C9A84C;padding:16px 18px;background:#FBF8F2;display:grid;grid-template-columns:1fr auto;gap:4px 20px;align-items:end}
+.acc{font-size:11px;color:#7A9E6E;letter-spacing:.05em}
+.label h2{font:500 30px 'Cormorant Garamond',serif;color:#1A2E1A}
+.verdict{font:italic 500 27px 'Cormorant Garamond',serif;color:#9C3B22;text-align:right}
+.sec{margin-top:26px}
+.sec h3{font:500 12px 'DM Mono';color:#3D5C2E;border-bottom:1px solid #D8CDB5;padding-bottom:6px;margin-bottom:12px}
+.xs{position:relative;height:150px}
+.bar{position:absolute;top:56px;left:0;right:0;height:38px;display:flex}
+.bar i{display:block;height:100%}
+.price{position:absolute;top:44px;bottom:42px;width:2px;background:#1A2E1A;left:79.7%}
+.lab{position:absolute;font-size:11.5px;line-height:1.35}
+.lab b{display:block;font:600 17px 'Cormorant Garamond',serif}
+.lead{position:absolute;width:1px;background:#3D5C2E}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;font-weight:500;color:#5C3D1E;font-size:11.5px;padding:6px 8px;border-bottom:1px solid #C9BFA6}
+td{padding:7px 8px;border-bottom:1px solid #E4DCC9}
+td.n,th.n{text-align:right}
+.side .box{border:1px solid #D8CDB5;padding:14px 16px;margin-bottom:14px;background:#FBF8F2}
+.side h4{font:500 12px 'DM Mono';color:#3D5C2E;margin-bottom:8px}
+.big{font:600 30px 'Cormorant Garamond',serif;color:#1A2E1A}
+.btn{display:inline-block;background:#1A2E1A;color:#F5F0E8;padding:9px 14px;font-size:12px;margin-top:10px}
+.btn.o{background:none;color:#1A2E1A;border:1px solid #1A2E1A;margin-left:6px}
+.state{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed #D8CDB5;font-size:12px}
+.st{border:1px solid;padding:1px 7px;font-size:11px}
+</style></head><body>
+<aside class="rail">
+  <div class="brand"><span class="mark"></span>Ellen Great</div>
+  <nav class="nav"><a class="on">Businesses</a><a>Team</a><a>Activity log</a>
+  <h6>Assigned to you</h6><a class="on">Mama Put Kitchen</a><a>Chidi Bakery</a></nav>
+  <div style="margin-top:auto;font-size:11.5px;color:#7A9E6E">Ellen Okafor<br>SuperAdmin</div>
+</aside>
+<main>
+  <div class="top"><div><small>Mama Put Kitchen / Recipes & pricing</small><h1>Mama Put Kitchen</h1></div>
+  <div class="chips"><span>Workspace active</span><span>Licence to 30 Nov 2027</span><span>Report released</span></div></div>
+  <nav class="tabs"><a>Overview</a><a>Onboarding</a><a>Ingredients</a><a class="on">Recipes & pricing</a><a>Overhead</a><a>Sales</a><a>Analysis</a><a>Reports</a></nav>
+  <section class="sheet">
+    <div>
+      <div class="label">
+        <div><div class="acc">MPK-014 &nbsp; Soups &nbsp; 1 bowl &nbsp; batch of 12</div><h2>Goat meat pepper soup</h2></div>
+        <div class="verdict">Loses ₦893.59 a bowl</div>
+      </div>
+      <div class="sec"><h3>Price build-up at the current price, ₦3,500.00</h3>
+        <div class="xs">
+          <div class="bar"><i style="width:65.5%;background:#6B7A69"></i><i style="width:14.2%;background:#C9A84C"></i><i style="width:20.3%;background:repeating-linear-gradient(135deg,#9C3B22 0 7px,#B5543A 7px 14px)"></i></div>
+          <div class="price"></div>
+          <div class="lead" style="left:20%;top:30px;height:26px"></div><div class="lab" style="left:20%;top:0;padding-left:6px"><b>₦3,614.38</b>Direct cost per bowl</div>
+          <div class="lead" style="left:72%;top:94px;height:22px"></div><div class="lab" style="left:72%;top:112px;padding-left:6px"><b>₦779.21</b>Overhead, 22.3% of price</div>
+          <div class="lab" style="left:80.6%;top:0;padding-left:6px;color:#1A2E1A"><b>₦3,500.00</b>Selling price</div>
+          <div class="lead" style="left:90%;top:94px;height:22px;background:#9C3B22"></div><div class="lab" style="left:90%;top:112px;padding-left:6px;color:#9C3B22"><b>−₦893.59</b>Loss</div>
+        </div>
+      </div>
+      <div class="sec"><h3>Parts of the specimen, per batch</h3>
+      <table><tr><th>Part</th><th class="n">Quantity</th><th class="n">Usable cost</th><th class="n">Batch cost</th></tr>
+      <tr><td>Goat meat <span style="color:#7A9E6E">75% yield, estimated</span></td><td class="n">2.5 kg</td><td class="n">₦14.00 / g</td><td class="n">₦35,000.00</td></tr>
+      <tr><td>Onions</td><td class="n">400 g</td><td class="n">₦1.76 / g</td><td class="n">₦705.88</td></tr>
+      <tr><td>Scotch bonnet pepper</td><td class="n">200 g</td><td class="n">₦3.33 / g</td><td class="n">₦666.67</td></tr>
+      <tr><td>Cook time <span style="color:#7A9E6E">labour</span></td><td class="n">2</td><td class="n">₦2,500.00</td><td class="n">₦5,000.00</td></tr>
+      <tr><td>Gas <span style="color:#7A9E6E">other</span></td><td class="n">1</td><td class="n">₦2,000.00</td><td class="n">₦2,000.00</td></tr></table></div>
+    </div>
+    <div class="side">
+      <div class="box"><h4>To earn the 20% target margin</h4><div class="big">₦6,250.00</div><div style="color:#5C3D1E;font-size:12px">Suggested ₦6,260.10, rounded to the nearest ₦50</div><span class="btn">Set as proposed price</span><span class="btn o">Edit recipe</span></div>
+      <div class="box"><h4>Record</h4>
+        <div class="state"><span>Costing</span><span class="st" style="color:#5C3D1E">Draft v1</span></div>
+        <div class="state"><span>Ingredients</span><span class="st" style="color:#3D5C2E">Up to date</span></div>
+        <div class="state"><span>Overhead rate</span><span>22.3%, approved</span></div>
+        <div class="state"><span>Food cost</span><span>86.6% of price</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+</body></html>

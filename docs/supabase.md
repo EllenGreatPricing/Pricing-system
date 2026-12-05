@@ -37,7 +37,7 @@ Use the **session pooler** string (port 5432). Migrations run several statements
 
 ```bash
 export DATABASE_URL='postgresql://postgres.<project-ref>:<db-password>@<pooler-host>:5432/postgres'
-export DATABASE_CA_CERT="$(cat prod-ca-2021.crt)"
+export DATABASE_CA_CERT_FILE=./prod-ca-2021.crt   # or DATABASE_CA_CERT with the file's contents
 npm run migrate
 ```
 

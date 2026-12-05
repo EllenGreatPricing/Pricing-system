@@ -12,6 +12,8 @@ const schema = z.object({
   API_BASE_URL: z.string().default('http://localhost:4000'),
   // TLS for a hosted database: the provider's CA certificate as PEM text, on one line with \n between the lines if the host needs that.
   DATABASE_CA_CERT: z.string().optional(),
+  // Or the path to that certificate file, such as the one downloaded from the Supabase dashboard.
+  DATABASE_CA_CERT_FILE: z.string().optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).default(10),
   // Where uploaded documents and exports are kept: the local disk, or a private Supabase Storage bucket.
   STORAGE_DRIVER: z.enum(['local', 'supabase']).default('local'),

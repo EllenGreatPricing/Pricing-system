@@ -18,6 +18,7 @@ import { reportRoutes } from './routes/reports';
 import { auditRoutes } from './routes/audit';
 import { meRoutes } from './routes/me';
 import { costingRoutes } from './routes/costing';
+import { webAppServer } from './web';
 import { analysisRoutes } from './routes/analysis';
 
 export type AppDeps = {
@@ -84,7 +85,11 @@ export async function buildApp(opts: {
     return reply.code(500).send({ code: 'INTERNAL', message: 'Something went wrong' });
   });
 
-  app.setNotFoundHandler((_req, reply) => reply.code(404).send({ code: 'NOT_FOUND', message: 'Not found' }));
+  const web = opts.config.WEB_DIST ? webAppServer(opts.config.WEB_DIST) : null;
+  app.setNotFoundHandler(async (req, reply) => {
+    if (web && (await web(req, reply))) return reply;
+    return reply.code(404).send({ code: 'NOT_FOUND', message: 'Not found' });
+  });
 
   registerGuard(app, deps.db, deps.tokens, opts.config);
   route(app, 'GET', '/health', { auth: 'public' }, async () => ({ ok: true }));

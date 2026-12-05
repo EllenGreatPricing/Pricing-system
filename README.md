@@ -2,7 +2,7 @@
 
 Implementation of the PrimeHive developer blueprint (30 Nov 2026) against Ellen Great Consulting's Master Software Development Specification v1.0 (26 Nov 2026).
 
-Further reading: [architecture and database](docs/architecture.md), [permissions](docs/permissions.md), [recovery and backup](docs/recovery-and-backup.md), [running the backend on Supabase](docs/supabase.md).
+Further reading: [architecture and database](docs/architecture.md), [permissions](docs/permissions.md), [recovery and backup](docs/recovery-and-backup.md), [running the backend on Supabase](docs/supabase.md), [hosting on Render](docs/render.md).
 
 ```
 packages/engine   Pure calculation engine (decimal.js, no I/O, never throws). ENGINE_VERSION is stored on every snapshot.
@@ -125,7 +125,7 @@ Test suites:
 - **Money** is formatted from the API's decimal strings, never through floats ([format.ts](apps/web/src/lib/format.ts)).
 - **Shared costing screens:** the same screens serve staff and clients through a `Scope` ([scope.ts](apps/web/src/lib/scope.ts)). Clients only see the fields they may edit, and the API enforces this anyway.
 - **Sessions:** the access token is kept in memory and the refresh token in localStorage, shared by every tab; tabs take turns to rotate it. A dropped connection no longer signs anyone out. **TODO(security):** move the refresh token to an httpOnly SameSite cookie set by the API.
-- **Hosting:** in production, serve the web build and the API from one origin, with `/v1` going to the API.
+- **Hosting:** in production the API serves the web build itself when `WEB_DIST` is set, so pages and `/v1` share one origin ([render.md](docs/render.md)).
 - **Known gaps:**
   - Clients have no list of their own documents after activation.
   - There are no UI tests; the API suites cover the rules.

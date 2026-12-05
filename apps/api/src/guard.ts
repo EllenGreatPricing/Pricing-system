@@ -188,6 +188,8 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
   }
 
   app.addHook('preHandler', async (req) => {
+    // No route matched: the not-found handler answers (a JSON 404, or a page of the web app).
+    if (req.is404) return;
     const access = req.routeOptions.config?.access;
     if (!access) throw new AppError(500, 'ROUTE_ACCESS_UNDECLARED', 'Route has no access declaration');
 

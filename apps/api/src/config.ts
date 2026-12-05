@@ -9,6 +9,8 @@ const schema = z.object({
   // Separate secret for signed file URLs.
   URL_SIGNING_SECRET: z.string().min(32).default('dev-only-url-signing-secret-change-me-0000'),
   APP_BASE_URL: z.string().default('http://localhost:3000'),
+  // The built web app (apps/web/dist) to serve from this origin. Unset in development, where Vite serves it.
+  WEB_DIST: z.string().optional(),
   API_BASE_URL: z.string().default('http://localhost:4000'),
   // TLS for a hosted database: the provider's CA certificate as PEM text, on one line with \n between the lines if the host needs that.
   DATABASE_CA_CERT: z.string().optional(),

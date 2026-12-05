@@ -1,0 +1,49 @@
+# Render Blueprint: one web service that serves the web app and the API (/v1)
+# from the same address. Supabase holds the database and the files.
+# Secrets marked "sync: false" are entered when the Blueprint is created, never committed.
+# Full setup: docs/render.md
+services:
+  - type: web
+    name: ellen-great-pricing
+    runtime: node
+    region: frankfurt # closest Render region to the Supabase database in Ireland
+    plan: starter # the free plan sleeps after 15 minutes idle and loses exports in progress
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci --include=dev && npm run build -w @egf/web
+    startCommand: npm run start -w @egf/api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: WEB_DIST
+        value: ../web/dist
+      - key: APP_TIMEZONE
+        value: Africa/Lagos
+      # Supabase transaction pooler, as the egf_api role (never the postgres owner).
+      - key: DATABASE_URL
+        sync: false
+      # Supabase's root CA certificate (PEM text), so the database is verified, not just encrypted.
+      - key: DATABASE_CA_CERT
+        sync: false
+      - key: DATABASE_POOL_MAX
+        value: "5"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: URL_SIGNING_SECRET
+        generateValue: true
+      # The service's public address, e.g. https://ellen-great-pricing.onrender.com or the custom domain.
+      - key: APP_BASE_URL
+        sync: false
+      - key: API_BASE_URL
+        sync: false
+      - key: STORAGE_DRIVER
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: egf-private

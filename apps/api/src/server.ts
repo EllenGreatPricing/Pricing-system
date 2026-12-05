@@ -5,8 +5,9 @@ import { buildApp } from './app';
 
 const config = loadConfig();
 const db = await openDatabase(config);
-// Local convenience only: staging/production run migrations as a separate deploy step.
-if (config.NODE_ENV !== 'production') await migrate(db, console.log);
+// Local convenience only, for the embedded database. A hosted database is migrated as its
+// owner in a separate step (npm run migrate), because the API's own login owns nothing.
+if (config.DATABASE_URL.startsWith('pglite:')) await migrate(db, console.log);
 
 const { app, deps } = await buildApp({ config, db, logger: true });
 

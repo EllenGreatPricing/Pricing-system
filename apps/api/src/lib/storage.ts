@@ -96,6 +96,8 @@ export class SupabaseStorage extends SignedStorage {
     super(secret, apiBaseUrl);
     this.base = `${opts.url.replace(/\/+$/, '')}/storage/v1`;
     this.bucket = opts.bucket;
+    // Sent both ways, as supabase-js does: the project gateway accepts a secret key (sb_secret_...)
+    // as the bearer token and swaps it for a short-lived service JWT before Storage sees it.
     this.headers = { apikey: opts.secretKey, authorization: `Bearer ${opts.secretKey}` };
   }
   private bucket: string;

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Colour blocks</title>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@300;400;500;600;700&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1440px;height:900px;overflow:hidden;background:#bfc4ba;font:400 13px/1.45 'Red Hat Text',sans-serif;color:#18201a;display:flex;gap:24px;padding:20px;font-variant-numeric:tabular-nums}
+h1,h2,b.big,.tile b{font-family:'Red Hat Display',sans-serif}
+.pc{width:986px;height:860px;overflow:hidden;background:#fff;display:grid;grid-template-columns:64px 1fr}
+.ph{width:390px;height:860px;overflow:hidden;border-radius:30px;background:#fff;display:flex;flex-direction:column}
+.rail{background:#1a2e1a;display:flex;flex-direction:column;align-items:center;gap:18px;padding:18px 0}
+.rail i{width:22px;height:22px;border:2px solid #7f9279;border-radius:6px}
+.rail i.on{border-color:#fff;background:#3d5c2e}
+main{padding:26px 32px}
+.crumb{color:#687268;font-weight:500}
+.head{display:flex;justify-content:space-between;align-items:flex-end;margin:2px 0 16px}
+h1{font-size:40px;font-weight:300;letter-spacing:-.03em;line-height:1.1}
+.btn{display:inline-block;padding:9px 16px;font-weight:600;background:#eef0ea;color:#18201a;margin-left:6px}
+.btn.p{background:#1a2e1a;color:#fff}
+.tabs{display:flex;gap:24px;font-family:'Red Hat Display';font-size:17px;font-weight:400;color:#9aa39a;margin-bottom:18px}
+.tabs .on{color:#18201a;font-weight:600}
+.tiles{display:flex;gap:4px;height:150px}
+.tile{padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;font-weight:500}
+.tile b{font-size:30px;font-weight:300;letter-spacing:-.02em}
+.price{background:#1a2e1a;width:260px;flex:none;margin-right:12px}
+.price b{font-size:44px}
+.d{background:#637064}.o{background:#c9a84c;color:#2b2205!important}.p{background:#3d5c2e}
+.today{display:flex;gap:4px;margin-top:16px;height:64px}
+.today .tile{flex-direction:row;align-items:center;gap:14px;justify-content:flex-start}
+.today .t1{background:#d8e4d2;color:#1a2e1a;width:260px;flex:none;margin-right:12px}
+.today b{font-size:22px}
+.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:32px;margin-top:26px}
+h2{font-size:20px;font-weight:400;letter-spacing:-.01em;margin-bottom:8px}
+table{width:100%;border-collapse:collapse}
+td{padding:9px 0;border-bottom:1px solid #e3e6df}
+td:nth-child(n+2){text-align:right}
+.field{display:grid;grid-template-columns:1fr 130px;align-items:center;padding:6px 0}
+.field span{font-weight:500}
+.field div{background:#eef0ea;padding:8px 10px;text-align:right;border-bottom:2px solid #1a2e1a}
+/* phone */
+.pt{padding:18px 18px 8px}
+.pt small{color:#687268;font-weight:500}
+.pt h1{font-size:34px;margin-top:4px}
+.pt h1 em{font-style:normal;color:#b42318;font-weight:500}
+.dishes{flex:1;display:flex;flex-direction:column;gap:4px;padding:10px 14px}
+.dish{color:#fff;padding:14px 16px}
+.dish.l{background:#b42318}.dish.g{background:#3d5c2e}
+.dish .a{display:flex;justify-content:space-between;font-weight:600;font-size:15px}
+.dish b.big{display:block;font-size:30px;font-weight:300;letter-spacing:-.02em;margin:6px 0 2px}
+.dish p{opacity:.9}
+.rep{background:#eef0ea;padding:14px 16px;color:#18201a}
+.rep b{display:block;font-size:15px}
+.nav{display:grid;grid-template-columns:repeat(5,1fr);background:#1a2e1a;color:#9fb399;text-align:center;font-size:11px;font-weight:600;padding:10px 0 16px}
+.nav i{display:block;width:20px;height:20px;border:2px solid currentColor;border-radius:5px;margin:0 auto 4px}
+.nav .on{color:#fff}
+</style></head><body>
+<div class="pc">
+  <aside class="rail"><svg width="18" height="26" viewBox="0 0 386 546"><g fill="#f5f0e8" stroke="#c9a84c" stroke-width="8"><path d="M0 0h386v81H0z"/><path d="M0 142h386v84H84v83h123v83H0z"/><path d="M258 309h128v237H0v-84h298v-71h-40z"/></g></svg><i class="on"></i><i></i><i></i></aside>
+  <main>
+    <div class="crumb">Mama Put Kitchen · Draft, version 1</div>
+    <div class="head"><h1>Jollof rice with chicken</h1><div><span class="btn">Scale batch</span><span class="btn">Edit recipe</span><span class="btn p">Approve costing</span></div></div>
+    <div class="tabs"><span>Overview</span><span>Onboarding</span><span>Ingredients</span><span class="on">Recipes &amp; pricing</span><span>Overhead</span><span>Sales</span><span>Analysis</span><span>Reports</span></div>
+    <div class="tiles">
+      <div class="tile price"><span>Rounded price per portion</span><b>₦6,300.00</b></div>
+      <div class="tile d" style="flex:52.6"><span>Direct cost</span><b>₦3,316.56</b></div>
+      <div class="tile o" style="flex:22.3"><span>Overhead</span><b>₦1,402.58</b></div>
+      <div class="tile p" style="flex:25.1"><span>Profit, 25.1%</span><b>₦1,580.86</b></div>
+    </div>
+    <div class="today">
+      <div class="tile t1"><span>Today's price</span><b>₦4,500.00</b></div>
+      <div class="tile d" style="flex:73.7"></div><div class="tile o" style="flex:22.3"></div><div class="tile p" style="flex:4;padding:0"></div>
+      <div class="tile" style="color:#3d5c2e;flex:none;width:170px">Earns ₦181.60 a portion, 4% margin</div>
+    </div>
+    <div class="grid">
+      <section><h2>Direct cost</h2><table>
+        <tr><td>Chicken (whole)</td><td>4 kg</td><td>₦37,142.86</td></tr>
+        <tr><td>Long grain rice</td><td>3 kg</td><td>₦5,520.00</td></tr>
+        <tr><td>Onions</td><td>800 g</td><td>₦1,411.76</td></tr>
+        <tr><td>Scotch bonnet pepper</td><td>300 g</td><td>₦1,000.00</td></tr>
+        <tr><td>Tomato paste</td><td>840 g</td><td>₦2,880.00</td></tr>
+        <tr><td>Vegetable oil</td><td>600 ml</td><td>₦1,560.00</td></tr></table></section>
+      <section><h2>Price settings</h2>
+        <div class="field"><span>Target margin (%)</span><div>25</div></div>
+        <div class="field"><span>Round to the nearest (₦)</span><div>100</div></div>
+        <div class="field"><span>Current selling price (₦)</span><div>4500</div></div>
+        <div class="field"><span>Proposed price (₦)</span><div>&nbsp;</div></div></section>
+    </div>
+  </main>
+</div>
+<div class="ph">
+  <div class="pt"><small>Mama Put Kitchen</small><h1><em>2 of 3 dishes</em> lose money</h1></div>
+  <div class="dishes">
+    <div class="dish l"><div class="a"><span>Goat meat pepper soup</span><span>›</span></div><b class="big">Loses ₦893.59</b><p>You charge ₦3,500. Charge ₦6,250</p></div>
+    <div class="dish l"><div class="a"><span>Suya platter</span><span>›</span></div><b class="big">Loses ₦66.67</b><p>You charge ₦6,000. Charge ₦9,000</p></div>
+    <div class="dish g"><div class="a"><span>Jollof rice with chicken</span><span>›</span></div><b class="big">Earns ₦181.60</b><p>You charge ₦4,500. Charge ₦6,300</p></div>
+    <div class="rep"><small>Latest report</small><b>Menu costing, December 2026</b>Version 1, released 30 Nov 2026</div>
+  </div>
+  <div class="nav"><span class="on"><i></i>Home</span><span><i></i>Dishes</span><span><i></i>Ingredients</span><span><i></i>Sales</span><span><i></i>Reports</span></div>
+</div>
+</body></html>

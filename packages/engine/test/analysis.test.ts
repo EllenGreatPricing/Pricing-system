@@ -4,7 +4,7 @@ import { v } from './helpers';
 
 
 describe('contribution (spec 3.3.2)', () => {
-  // TODO(spec): replace with spec §3.3.2 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('per unit = price − variable cost; total = per unit × qty', () => {
     const r = v(contribution(8000, 5000, 120));
     expect(r.perUnit.toString()).toBe('3000');
@@ -18,7 +18,7 @@ describe('contribution (spec 3.3.2)', () => {
 });
 
 describe('breakEven (spec 3.4.4, 3.4.6)', () => {
-  // TODO(spec): replace with spec §3.4.4 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('quantity = fixed ÷ contribution, rounded up', () => {
     const r = v(breakEven(1_000_000, 8000, 5000));
     expect(r.contributionPerUnit.toString()).toBe('3000');
@@ -40,7 +40,7 @@ describe('breakEven (spec 3.4.4, 3.4.6)', () => {
 });
 
 describe('menuEngineering (spec 3.5.4)', () => {
-  // TODO(spec): replace with spec §3.5.4 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('classifies into the four classes and skips unreliable sales', () => {
     const r = v(
       menuEngineering([

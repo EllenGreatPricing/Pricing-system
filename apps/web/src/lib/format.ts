@@ -104,16 +104,25 @@ export function dateTime(v: string | null | undefined): string {
   return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-export function monthLabel(period: string): string {
+export function monthLabel(period: string | null | undefined): string {
+  if (!isPeriod(period)) return '—';
   const [y, m] = period.split('-');
   const d = new Date(Number(y), Number(m) - 1, 1);
   return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 }
 
-export function currentPeriod(): string {
+/** The month `back` months before this one, as YYYY-MM. Counted on year and month only, so the 29th to 31st cannot skip a month. */
+export function periodAgo(back = 0): string {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const total = d.getFullYear() * 12 + d.getMonth() - back;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
 }
+
+export function currentPeriod(): string {
+  return periodAgo(0);
+}
+
+export const isPeriod = (v: string | null | undefined): v is string => !!v && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 
 export const humanize = (s: string | null | undefined) => (s ? s.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '—');
 

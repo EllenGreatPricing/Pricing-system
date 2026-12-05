@@ -1,6 +1,8 @@
 # Ellen Great Food Costing & Menu Pricing System
 
-Backend implementation of the PrimeHive developer blueprint (30 Nov 2026).
+Implementation of the PrimeHive developer blueprint (30 Nov 2026) against Ellen Great Consulting's Master Software Development Specification v1.0 (26 Nov 2026).
+
+Further reading: [architecture and database](docs/architecture.md), [permissions](docs/permissions.md), [recovery and backup](docs/recovery-and-backup.md), [running the backend on Supabase](docs/supabase.md).
 
 ```
 packages/engine   Pure calculation engine (decimal.js, no I/O, never throws). ENGINE_VERSION is stored on every snapshot.
@@ -73,46 +75,57 @@ The demo business, Mama Put Kitchen, has been through onboarding. It has 9 ingre
   - updating or deleting `versions` and `audit_log`
 - **No DELETE grant:** the application role has no DELETE except on recipe lines and cost items, so records are soft-deleted. Permanent delete goes through the SuperAdmin-only `app.purge_business()`.
 - **Files are private:** downloads use HMAC-signed links valid for 10 minutes ([storage.ts](apps/api/src/lib/storage.ts)).
-- **Lockout:** after 5 failed logins an account is locked for 15 minutes.
-- **Refresh tokens:** rotating and opaque. Reusing a rotated token revokes all of that account's sessions.
+- **Lockout:** after 5 failed logins an account is locked for 15 minutes. The count clears only when the second factor passes, so wrong codes cannot be retried by repeating the password step.
+- **Rate limits:** sign-in, password and onboarding-link routes are limited per address (`RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_ONBOARDING_PER_MINUTE`).
+- **Refresh tokens:** rotating and opaque. Reusing a rotated token revokes all of that account's sessions, and the revocation commits even though the request fails.
+- **Idle sessions:** a session ends after 60 minutes without activity for staff, 12 hours for clients, and after 30 days regardless.
+- **Recovery:** the SuperAdmin holds ten one-time recovery codes; the procedure is in [recovery-and-backup.md](docs/recovery-and-backup.md).
+- **Exports:** a client can fetch only exports prepared for clients. Staff exports, which include internal notes, are refused to them.
+- **Permanent delete** removes the tenant's stored files as well as its rows.
 
 Test suites:
 - [security.test.ts](apps/api/test/security.test.ts): the M3 cross-client demonstration through URLs, API calls and file links.
 - [db-protections.test.ts](apps/api/test/db-protections.test.ts): the same rules checked directly in SQL.
 - [workflow.test.ts](apps/api/test/workflow.test.ts): the M4 and M5 worked examples through the API.
+- [audit-fixes.test.ts](apps/api/test/audit-fixes.test.ts): a regression test for each defect found in the December 2026 audit, and for the behaviour added to meet the specification.
+- [spec-examples.test.ts](packages/engine/test/spec-examples.test.ts): every worked example in the specification, with its own numbers.
 
 ## Status against the build plan
 
 | Area | State |
 |---|---|
-| Engine: all 17 functions, blueprint examples as fixtures | Done. 54 tests |
+| Engine: the blueprint's 17 functions plus monthly equivalents, cost percentages, margin status, price comparison and sales performance | Done. 75 tests, including every worked example in the specification |
 | Schema for all three phases, RLS, triggers, grants | Done |
-| Phase 1 API: auth with 2FA, staff, businesses, assignment, onboarding, uploads, review, workspace and licence lifecycle, reports workflow, audit, exports | Done |
-| Phase 2 API: ingredients (CSV import, duplicates, price history), recipes (scale, approve, versions), overhead rate, pricing, competitors, recalculation | Done |
-| Phase 3 API: sales (CSV import, matching, review), contribution, break-even, menu engineering, dashboard | Done |
-| Web front end: staff console, client portal, onboarding forms | Done. Not yet reviewed against the M1 wireframes. No automated UI tests yet |
-| PDF report export, Excel import | Not started. CSV import works |
-| Production mailer, S3-compatible storage, durable job queue | Interfaces are in place. Only the dev implementations exist (`OutboxMailer`, `LocalStorage`, in-process `JobQueue`) |
-| Backup schedule, restore runbook, hosting | Not started |
+| Phase 1 API: auth with 2FA and recovery codes, staff, businesses, assignment, onboarding and import into the workspace, uploads, review, workspace and licence lifecycle, report workflow with versions, audit, exports | Done |
+| Phase 2 API: ingredients (three costing methods, yield and loss, import, duplicates, price history), recipes (scale, duplicate, approve, versions), packaging from purchases, expense frequencies, historical and projected overhead rate, pricing with cost percentages, competitor comparison, recalculation | Done |
+| Phase 3 API: sales (import without double counting, corrections), sales performance, contribution, break-even for a product or the business with what-if inputs, menu engineering with observations, dashboard, Phase 3 reports | Done |
+| Web front end: staff console, client portal, onboarding forms | Done, and loaded per area. Smoke-tested in a browser. No automated UI tests yet |
+| Excel import (ingredients, sales) | Done in the browser for `.xlsx`; the first sheet is read |
+| Report output | Print or save as PDF from the browser, and a CSV spreadsheet download. A server-generated PDF file is not built |
+| Hosted database and file storage | Ready for Supabase: hardening migration, verified TLS, a private-bucket storage driver and a setup check ([supabase.md](docs/supabase.md)). Tested locally; not yet run against a live project |
+| Production mailer, durable job queue | Interfaces are in place. Only the dev implementations exist (`OutboxMailer`, in-process `JobQueue`). Until a mailer is configured no email leaves the system |
+| Backup schedule, restore test, hosting | Procedure written ([recovery-and-backup.md](docs/recovery-and-backup.md)); not yet set up or run on a host |
+| In-app notifications, licence expiry reminders | Not started. An expired licence is shown as expired and enforced, but nobody is reminded |
 
-### Needs the specification document
+### Waiting on Ellen Great Consulting
 
-Search for `TODO(spec)`:
-- the twelve engagement statuses (spec 1.8), in [002_phase1.sql](db/migrations/002_phase1.sql) and [businesses.ts](apps/api/src/routes/businesses.ts)
-- the onboarding sections and fields, in [onboarding.ts](apps/api/src/routes/onboarding.ts)
-- the engine fixtures the blueprint calls only "spec example", which currently use placeholder numbers, in `packages/engine/test`
+- **Onboarding fields.** The specification leaves them to be "specified separately". The five working sections in [onboarding.ts](apps/api/src/routes/onboarding.ts) are provisional, and answers are not yet checked field by field.
+- **Client-editable fields.** Narrower than specification 1.5 in three places (ingredient name, units and yield; expenses; target margin). See [permissions.md](docs/permissions.md).
+- **Access when suspended or expired.** A suspended or lapsed client can still read and export.
+- **Hiding work in progress.** After activation a client sees draft recipes as well as approved ones.
 
 ## Front end notes
 
 - **Stack:** Vite, React 19, React Router 7 and TanStack Query, with one token-driven stylesheet ([styles.css](apps/web/src/styles.css)).
-- **Fonts:** Schibsted Grotesk for headings and IBM Plex Sans for body text and figures.
-- **Palette:** scent-leaf green for actions, egusi amber for overhead, slate for direct cost, red for loss.
-- **Price build-up bar** ([PriceBar.tsx](apps/web/src/components/PriceBar.tsx)): shows every price split into direct cost, overhead and profit. A loss is drawn as a hatched segment beyond the price.
+- **Look ("Sage Glass", 5 Dec 2026):** a sage ground, a floating deep-sage navigation rail and a sage band at the top of every page holding the title, status, actions and headline figures; frosted off-white sheets below, with tables ruled like accounts. Details are in [DESIGN.md](DESIGN.md).
+- **Screen sizes:** at 1024px and wider the navigation is a rail at the left. Below that it becomes a slim top bar and a floating bottom dock. On phones the ingredient, recipe and business lists turn each row into a labelled block, other tables scroll sideways, and dialogs open as bottom sheets. Touch screens get 44px controls.
+- **Fonts:** Newsreader for titles and Hanken Grotesk for everything else (both self-hosted through Fontsource), with tabular figures for money.
+- **Colour:** sage for chrome and off-white for sheets; tomato for primary actions; green for profit, gold for overhead, slate for direct cost and carmine for loss.
+- **Price build-up bar** ([PriceBar.tsx](apps/web/src/components/PriceBar.tsx)): shows every price split into direct cost, overhead and profit. A loss is drawn as a hatched segment beyond the price. On the recipe page a price statement sits beneath it: price, less direct cost, less overhead, profit, each as a share of the price, with today's price in a second column when it differs.
 - **Money** is formatted from the API's decimal strings, never through floats ([format.ts](apps/web/src/lib/format.ts)).
 - **Shared costing screens:** the same screens serve staff and clients through a `Scope` ([scope.ts](apps/web/src/lib/scope.ts)). Clients only see the fields they may edit, and the API enforces this anyway.
-- **Sessions:** the access token is kept in memory and the refresh token in sessionStorage. **TODO(security):** move the refresh token to an httpOnly SameSite cookie set by the API.
+- **Sessions:** the access token is kept in memory and the refresh token in localStorage, shared by every tab; tabs take turns to rotate it. A dropped connection no longer signs anyone out. **TODO(security):** move the refresh token to an httpOnly SameSite cookie set by the API.
 - **Hosting:** in production, serve the web build and the API from one origin, with `/v1` going to the API.
 - **Known gaps:**
-  - The JS bundle is about 500 kB with no code-splitting.
   - Clients have no list of their own documents after activation.
   - There are no UI tests; the API suites cover the rules.

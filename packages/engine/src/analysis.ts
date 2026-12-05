@@ -80,3 +80,30 @@ export function menuEngineering(
     });
   });
 }
+
+export type SalesPerformanceItem = { id: string; qty: Dec; revenue: Dec; averagePrice: Dec | null; revenueSharePct: Dec | null };
+
+/** §3.2.4 Average realised price = revenue ÷ quantity; revenue share = product revenue ÷ total × 100. */
+export function salesPerformance(
+  items: { id: string; qtySold: Num; revenue: Num }[],
+): Result<{ totalQty: Dec; totalRevenue: Dec; items: SalesPerformanceItem[] }> {
+  return guard(() => {
+    const parsed = items.map((i) => ({
+      id: i.id,
+      qty: num(i.qtySold, `items.${i.id}.qtySold`, { min: 'zero' }),
+      revenue: num(i.revenue, `items.${i.id}.revenue`, { min: 'zero' }),
+    }));
+    const totalQty = sum(parsed.map((i) => i.qty));
+    const totalRevenue = sum(parsed.map((i) => i.revenue));
+    return ok({
+      totalQty,
+      totalRevenue,
+      items: parsed.map((i) => ({
+        ...i,
+        // No average price without a quantity (§3.9); no share without revenue.
+        averagePrice: i.qty.gt(0) ? i.revenue.div(i.qty) : null,
+        revenueSharePct: totalRevenue.gt(0) ? i.revenue.div(totalRevenue).times(100) : null,
+      })),
+    });
+  });
+}

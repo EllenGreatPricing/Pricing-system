@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { Navigate, useNavigate } from 'react-router';
 import QRCode from 'qrcode';
-import { api, ApiError, errorMessage, startSession } from '../../lib/api';
+import { api, ApiError, errorMessage, startSession, useSessionKind } from '../../lib/api';
 import { Banner, Button, Field, Input } from '../../components/ui';
 import { BrandMark } from '../../components/Brand';
 
@@ -11,12 +11,16 @@ type Challenge = { twoFactor: 'enrol' | 'verify'; challengeToken: string; secret
 export function AuthFrame({ children }: { children: React.ReactNode }) {
   return (
     <main className="auth">
-      <div className="auth-brand">
-        <BrandMark />
-        <div><strong>Ellen Great Consulting</strong><span>Food costing and menu pricing</span></div>
+      <div className="auth-side">
+        <div className="auth-brand">
+          <BrandMark />
+          <div><strong>Ellen Great Consulting</strong><span>Food costing and menu pricing</span></div>
+        </div>
+        <p className="auth-line">Know what it costs.<br /> Know what to charge.<br /> Know what makes money.</p>
       </div>
-      <div className="auth-card">{children}</div>
-      <p className="auth-foot">Know what it costs. Know what to charge. Know what makes money.</p>
+      <div className="auth-main">
+        <div className="auth-card">{children}</div>
+      </div>
     </main>
   );
 }
@@ -33,6 +37,9 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
   const [sent, setSent] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [recovery, setRecovery] = useState('');
+  const signedIn = useSessionKind();
 
   useEffect(() => {
     if (challenge?.otpauthUrl) QRCode.toDataURL(challenge.otpauthUrl, { margin: 1, width: 360 }).then(setQr).catch(() => setQr(null));
@@ -66,9 +73,11 @@ export function Login() {
   const submitCode = (e: FormEvent) => {
     e.preventDefault();
     run(async () => {
-      const t = await api('/v1/auth/staff/2fa', { body: { challengeToken: challenge!.challengeToken, code: code.trim() }, auth: false });
+      const body = useRecovery ? { challengeToken: challenge!.challengeToken, recoveryCode: recovery.trim() } : { challengeToken: challenge!.challengeToken, code: code.trim() };
+      const t = await api('/v1/auth/staff/2fa', { body, auth: false });
       startSession('staff', t);
-      navigate('/staff', { replace: true });
+      // A recovery code means the authenticator is gone: go straight to where a new one is set up.
+      navigate(t.usedRecoveryCode ? '/staff/team?recovered=1' : '/staff', { replace: true });
     });
   };
 
@@ -79,6 +88,9 @@ export function Login() {
       setSent(true);
     });
   };
+
+  // Already signed in (for example after opening the wrong area): go to the right one.
+  if (signedIn && !busy) return <Navigate to={signedIn === 'staff' ? '/staff' : '/portal'} replace />;
 
   if (forgot) {
     return (
@@ -116,11 +128,22 @@ export function Login() {
           ) : (
             <p className="muted">Open your authenticator app and enter the 6-digit code for Ellen Great.</p>
           )}
-          <Field label="6-digit code">
-            <Input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
-          </Field>
+          {useRecovery ? (
+            <Field label="Recovery code" hint="One of the ten codes saved when recovery codes were created. Each works once.">
+              <Input autoComplete="off" required autoFocus value={recovery} onChange={(e) => setRecovery(e.target.value)} />
+            </Field>
+          ) : (
+            <Field label="6-digit code">
+              <Input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+            </Field>
+          )}
           {error && <Banner tone="error">{error}</Banner>}
-          <Button type="submit" busy={busy} disabled={code.length !== 6}>Verify and sign in</Button>
+          <Button type="submit" busy={busy} disabled={useRecovery ? recovery.trim().length < 8 : code.length !== 6}>Verify and sign in</Button>
+          {challenge.twoFactor === 'verify' && (
+            <Button variant="ghost" onClick={() => { setUseRecovery((v) => !v); setError(null); }}>
+              {useRecovery ? 'Use the authenticator app instead' : 'Lost your authenticator? Use a recovery code'}
+            </Button>
+          )}
           <Button variant="ghost" onClick={() => { setChallenge(null); setCode(''); setError(null); }}>Use a different account</Button>
         </form>
       </AuthFrame>

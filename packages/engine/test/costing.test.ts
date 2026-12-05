@@ -56,7 +56,7 @@ describe('scaleRecipe (spec 2.2.6)', () => {
 });
 
 describe('costPerSaleableUnit (spec 2.2.8)', () => {
-  // TODO(spec): replace with spec §2.2.8 worked batch example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('divides by saleable output, not produced output', () => {
     // batch ₦12,000 produces 50 pieces, 48 saleable
     expect(v(costPerSaleableUnit(12000, 48)).toString()).toBe('250');
@@ -67,7 +67,7 @@ describe('costPerSaleableUnit (spec 2.2.8)', () => {
 });
 
 describe('totalDirectCost (spec 2.3)', () => {
-  // TODO(spec): replace with spec §2.3 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('sums ingredients, packaging, labour and other', () => {
     const r = v(
       totalDirectCost({

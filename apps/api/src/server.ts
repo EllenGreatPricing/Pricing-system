@@ -1,10 +1,10 @@
 import { loadConfig } from './config';
-import { createDatabase } from './db/index';
+import { openDatabase } from './db/index';
 import { migrate } from './db/migrate';
 import { buildApp } from './app';
 
 const config = loadConfig();
-const db = await createDatabase(config.DATABASE_URL);
+const db = await openDatabase(config);
 // Local convenience only: staging/production run migrations as a separate deploy step.
 if (config.NODE_ENV !== 'production') await migrate(db, console.log);
 

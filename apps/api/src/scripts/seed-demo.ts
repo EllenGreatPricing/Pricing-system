@@ -4,7 +4,7 @@
  * Never run against staging or production.
  */
 import { loadConfig } from '../config';
-import { createDatabase } from '../db/index';
+import { openDatabase } from '../db/index';
 import { migrate } from '../db/migrate';
 import { seedSuperAdmin } from '../db/seed';
 import { buildApp } from '../app';
@@ -20,7 +20,7 @@ if (cfg.NODE_ENV === 'production' || !cfg.DATABASE_URL.startsWith('pglite:')) {
   console.error('seed:demo only runs against a local PGlite database.');
   process.exit(1);
 }
-const db = await createDatabase(cfg.DATABASE_URL);
+const db = await openDatabase(cfg);
 await migrate(db);
 const mailer = new OutboxMailer();
 const { app } = await buildApp({ config: cfg, db, mailer });

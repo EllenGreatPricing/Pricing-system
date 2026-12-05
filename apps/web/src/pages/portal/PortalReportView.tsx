@@ -1,8 +1,9 @@
 import { Link, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import { date, humanize } from '../../lib/format';
-import { Button, ErrorBanner, Loading } from '../../components/ui';
+import { date, monthLabel } from '../../lib/format';
+import { downloadCsv, reportToCsv, reportTypeLabel } from '../../lib/reports';
+import { Button, ErrorBanner, Loading, PageBand } from '../../components/ui';
 import { ReportContent } from '../../components/ReportContent';
 
 type ReleasedReport = {
@@ -10,6 +11,7 @@ type ReleasedReport = {
   type: string;
   title: string;
   version_no: number;
+  period: string | null;
   released_at: string;
   content: any;
   engine_version: string;
@@ -32,19 +34,18 @@ export function PortalReportView() {
 
   return (
     <div className="stack">
-      <header className="page-head">
-        <div>
-          <h1>{r.title}</h1>
-          <p className="sub">
-            {humanize(r.type)} report, version {r.version_no}, released {date(r.released_at)}
-          </p>
-        </div>
-        <div className="row">
-          <Link to="/portal/reports" className="btn secondary">All reports</Link>
-          <Button variant="secondary" onClick={() => window.print()}>Print or save as PDF</Button>
-        </div>
-      </header>
-      <ReportContent content={r.content} />
+      <PageBand
+        back={{ to: '/portal/reports', label: 'All reports' }}
+        title={r.title}
+        sub={`${reportTypeLabel(r.type)}${r.period ? `, ${monthLabel(r.period)}` : ''}, version ${r.version_no}, released ${date(r.released_at)}`}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => downloadCsv(`${r.title} v${r.version_no}.csv`, reportToCsv(r.title, r.content))}>Download spreadsheet</Button>
+            <Button variant="secondary" onClick={() => window.print()}>Print or save as PDF</Button>
+          </>
+        }
+      />
+      <ReportContent content={r.content} title={r.title} />
     </div>
   );
 }

@@ -13,7 +13,9 @@ type ChallengeClaims = { typ: '2fa'; sub: string };
 
 const ACCESS_TTL = '15m';
 const CHALLENGE_TTL = '5m';
-const REFRESH_DAYS = 30;
+/** A session ends after this long without activity, and in any case after SESSION_MAX_DAYS. */
+export const IDLE_MINUTES = { staff: 60, client: 12 * 60 } as const;
+export const SESSION_MAX_DAYS = 30;
 
 export class TokenService {
   private key: Uint8Array;
@@ -58,39 +60,47 @@ export class TokenService {
   }
 }
 
-/** Opaque, rotating refresh tokens; only the hash is stored. */
-export async function issueRefreshToken(q: Queryable, accountType: 'staff' | 'client', accountId: string) {
+/** Opaque, rotating refresh tokens; only the hash is stored. Each one lives for the idle window. */
+export async function issueRefreshToken(q: Queryable, accountType: 'staff' | 'client', accountId: string, sessionStartedAt?: Date | string) {
   const token = randomToken();
   await q.query(
-    `INSERT INTO refresh_tokens (account_type, account_id, token_hash, expires_at)
-     VALUES ($1, $2, $3, now() + make_interval(days => $4))`,
-    [accountType, accountId, sha256(token), REFRESH_DAYS],
+    `INSERT INTO refresh_tokens (account_type, account_id, token_hash, expires_at, session_started_at)
+     VALUES ($1, $2, $3, now() + make_interval(mins => $4), COALESCE($5::timestamptz, now()))`,
+    [accountType, accountId, sha256(token), IDLE_MINUTES[accountType], sessionStartedAt ?? null],
   );
   return token;
 }
 
-export async function consumeRefreshToken(q: Queryable, accountType: 'staff' | 'client', token: string) {
-  const { rows } = await q.query<{ id: string; account_id: string; expires_at: Date; revoked_at: Date | null }>(
-    `SELECT id, account_id, expires_at, revoked_at FROM refresh_tokens
-     WHERE token_hash = $1 AND account_type = $2 FOR UPDATE`,
-    [sha256(token), accountType],
+export type Consumed = { accountId: string; sessionStartedAt: Date | string } | { error: ReturnType<typeof unauthorized> };
+
+/**
+ * Returns the error instead of throwing it: revoking the token family on reuse must
+ * commit, and a throw inside the caller's transaction would roll it back.
+ */
+export async function consumeRefreshToken(q: Queryable, accountType: 'staff' | 'client', token: string): Promise<Consumed> {
+  const { rows } = await q.query<{ id: string; account_id: string; expires_at: Date; revoked_at: Date | null; session_started_at: Date; too_old: boolean }>(
+    `SELECT id, account_id, expires_at, revoked_at, session_started_at,
+            session_started_at < now() - make_interval(days => $3) AS too_old
+     FROM refresh_tokens WHERE token_hash = $1 AND account_type = $2 FOR UPDATE`,
+    [sha256(token), accountType, SESSION_MAX_DAYS],
   );
   const row = rows[0];
-  if (!row) throw unauthorized('Invalid refresh token');
+  if (!row) return { error: unauthorized('Invalid refresh token') };
   if (row.revoked_at) {
     // Reuse of a rotated token: revoke the whole family for this account.
-    await q.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL`, [
-      row.account_id,
-    ]);
-    throw unauthorized('Refresh token reuse detected; all sessions signed out');
+    await q.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL`, [row.account_id]);
+    return { error: unauthorized('Refresh token reuse detected; all sessions signed out') };
   }
-  if (new Date(row.expires_at) < new Date()) throw unauthorized('Refresh token expired');
   await q.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1`, [row.id]);
-  return row.account_id;
+  if (new Date(row.expires_at) < new Date()) return { error: unauthorized('Signed out after a period of inactivity') };
+  if (row.too_old) return { error: unauthorized('Session expired; sign in again') };
+  return { accountId: row.account_id, sessionStartedAt: row.session_started_at };
 }
 
 export async function revokeRefreshToken(q: Queryable, token: string) {
-  await q.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL`, [
-    sha256(token),
-  ]);
+  const r = await q.query<{ account_type: 'staff' | 'client'; account_id: string }>(
+    `UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL RETURNING account_type, account_id`,
+    [sha256(token)],
+  );
+  return r.rows[0] ?? null;
 }

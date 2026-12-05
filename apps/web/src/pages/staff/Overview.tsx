@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
@@ -8,11 +8,30 @@ import { Banner, Button, ErrorBanner, Field, Input, Modal, Panel, Select, Status
 import { businessKey, useWorkspace, type Business } from './BusinessWorkspace';
 import { businessesKey } from './StaffLayout';
 
-// Mirrors the API list. TODO(spec 1.8): confirm the twelve engagement statuses.
+// The twelve engagement statuses of spec 1.8, in order. Mirrors apps/api/src/lib/engagement.ts.
 const ENGAGEMENT = [
-  'enquiry', 'proposal_sent', 'contracted', 'onboarding_sent', 'onboarding_in_progress', 'submitted',
-  'under_review', 'correction_requested', 'validated', 'costing_in_progress', 'report_released', 'completed',
+  'new_client', 'onboarding_initiated', 'information_pending', 'information_submitted', 'under_internal_review',
+  'assessment_in_progress', 'internal_review_and_approval', 'ready_for_handover', 'client_workspace_activated',
+  'completed', 'suspended', 'archived',
 ];
+
+/**
+ * Form state that follows the server copy until the user starts typing. A refetch caused by
+ * another panel then no longer wipes what is being edited here.
+ */
+function useSyncedForm<T>(server: T): [T, (v: T) => void, boolean, () => void] {
+  const key = JSON.stringify(server);
+  const [form, setForm] = useState(server);
+  const synced = useRef(key);
+  const dirty = JSON.stringify(form) !== synced.current;
+  useEffect(() => {
+    if (key === synced.current) return;
+    const wasClean = JSON.stringify(form) === synced.current;
+    synced.current = key;
+    if (wasClean) setForm(server);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [form, setForm, dirty && JSON.stringify(form) !== key, () => setForm(server)];
+}
 
 type StaffDirectory = { items: { id: string; full_name: string; role: string }[] };
 export const useDirectory = () => useQuery({ queryKey: ['staff-directory'], queryFn: () => api<StaffDirectory>('/v1/staff/directory'), staleTime: 300_000 });
@@ -56,10 +75,8 @@ function Details({ b, editable }: { b: Business; editable: boolean }) {
     businessName: b.business_name, clientName: b.client_name, contactEmail: b.contact_email, contactPhone: b.contact_phone ?? '',
     regNumber: b.reg_number ?? '', engagementStatus: b.engagement_status, internalNotes: b.internal_notes ?? '',
   });
-  const [form, setForm] = useState(initial);
-  useEffect(() => setForm(initial()), [b.row_version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [form, setForm, dirty, discard] = useSyncedForm(initial());
   const set = (k: keyof ReturnType<typeof initial>) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial());
 
   const save = useMutation({
     mutationFn: () =>
@@ -79,7 +96,7 @@ function Details({ b, editable }: { b: Business; editable: boolean }) {
   });
 
   return (
-    <Panel title="Business details" actions={editable && dirty && <><Button variant="secondary" size="small" onClick={() => setForm(initial())}>Discard</Button><Button size="small" busy={save.isPending} onClick={() => save.mutate()}>Save changes</Button></>}>
+    <Panel title="Business details" actions={editable && dirty && <><Button variant="secondary" size="small" onClick={discard}>Discard</Button><Button size="small" busy={save.isPending} onClick={() => save.mutate()}>Save changes</Button></>}>
       <fieldset disabled={!editable} style={{ border: 0, margin: 0, padding: 0 }} className="stack">
         <div className="grid-form">
           <Field label="Business name"><Input value={form.businessName} onChange={set('businessName')} /></Field>
@@ -107,23 +124,32 @@ function People({ b }: { b: Business }) {
   const toast = useToast();
   const refresh = useRefresh(b.id);
   const dir = useDirectory();
-  const [consultant, setConsultant] = useState(b.assigned_consultant_id ?? '');
-  const [admins, setAdmins] = useState<string[]>(b.adminIds);
-  useEffect(() => { setConsultant(b.assigned_consultant_id ?? ''); setAdmins(b.adminIds); }, [b.assigned_consultant_id, b.adminIds]);
+  const [sel, setSel, dirty] = useSyncedForm({ consultant: b.assigned_consultant_id ?? '', admins: [...b.adminIds].sort() });
+  const consultant = sel.consultant;
+  const admins = sel.admins;
+  const setConsultant = (c: string) => setSel({ ...sel, consultant: c });
+  const setAdmins = (a: string[]) => setSel({ ...sel, admins: [...a].sort() });
 
   const mayAssign = can.assign(me);
   const superAdmin = can.superAdmin(me);
   const consultants = dir.data?.items.filter((s) => s.role === 'consultant') ?? [];
   const adminList = dir.data?.items.filter((s) => s.role === 'admin') ?? [];
   const name = (id: string | null) => dir.data?.items.find((s) => s.id === id)?.full_name ?? (id ? 'Unknown' : 'Not assigned');
-  const newAdmins = admins.filter((a) => !b.adminIds.includes(a));
-  const dirty = consultant !== (b.assigned_consultant_id ?? '') || newAdmins.length > 0;
+  const adminsChanged = admins.join() !== [...b.adminIds].sort().join();
+  const removed = b.adminIds.filter((a) => !admins.includes(a));
+  const manage = can.manageWorkspace(me);
+  const toggleClient = useMutation({
+    mutationFn: (action: 'disable' | 'enable') => api(`/v1/businesses/${b.id}/client-account/${action}`, { method: 'POST' }),
+    onSuccess: (_d, action) => { toast(action === 'disable' ? 'Client sign-in disabled and signed out' : 'Client sign-in enabled'); refresh(); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
 
   const save = useMutation({
     mutationFn: () =>
       api(`/v1/businesses/${b.id}/assignment`, {
         method: 'PUT',
-        body: { consultantId: consultant || null, ...(superAdmin && newAdmins.length ? { adminIds: newAdmins } : {}) },
+        // adminIds is the complete list: an Admin left out loses access to this business.
+        body: { consultantId: consultant || null, ...(superAdmin && adminsChanged ? { adminIds: admins } : {}) },
       }),
     onSuccess: () => {
       toast('Assignment saved');
@@ -153,13 +179,13 @@ function People({ b }: { b: Business }) {
                 <input
                   type="checkbox"
                   checked={admins.includes(a.id)}
-                  disabled={b.adminIds.includes(a.id)}
                   onChange={(e) => setAdmins(e.target.checked ? [...admins, a.id] : admins.filter((x) => x !== a.id))}
                 />
                 {a.full_name}
-                {b.adminIds.includes(a.id) && <span className="muted small">authorised</span>}
+                {b.adminIds.includes(a.id) && admins.includes(a.id) && <span className="muted small">authorised</span>}
               </label>
             ))}
+            {removed.length > 0 && <span className="small" style={{ color: 'var(--warn)' }}>{removed.map(name).join(', ')} will lose access to this business when you save.</span>}
           </fieldset>
         ) : (
           <dl className="kv"><dt>Admins</dt><dd>{b.adminIds.length ? b.adminIds.map(name).join(', ') : 'None'}</dd></dl>
@@ -169,6 +195,15 @@ function People({ b }: { b: Business }) {
             <dt>Client sign-in</dt><dd>{b.clientAccount.email} <Status value={b.clientAccount.status} /></dd>
             <dt>Last signed in</dt><dd>{dateTime(b.clientAccount.last_login_at)}</dd>
           </dl>
+        )}
+        {b.clientAccount && manage && (
+          <div>
+            {b.clientAccount.status === 'disabled' ? (
+              <Button variant="secondary" size="small" busy={toggleClient.isPending} onClick={() => toggleClient.mutate('enable')}>Enable client sign-in</Button>
+            ) : (
+              <Button variant="secondary" size="small" busy={toggleClient.isPending} onClick={() => { if (confirm('Disable this client’s sign-in? They are signed out now. Their records are kept.')) toggleClient.mutate('disable'); }}>Disable client sign-in</Button>
+            )}
+          </div>
         )}
         {save.error && <ErrorBanner error={save.error} />}
       </div>
@@ -293,7 +328,14 @@ function Licence({ b, editable }: { b: Business; editable: boolean }) {
       refresh();
     },
   });
-  const expired = l && l.expires_on < new Date().toISOString().slice(0, 10);
+  // The API reports an active licence past its end date as expired.
+  const expired = b.licence_status === 'expired';
+  const renew = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const from = l && l.expires_on > today ? l.expires_on : today;
+    const [y, m, d] = from.split('-');
+    setForm({ startsOn: l?.starts_on && l.expires_on > today ? l.starts_on : today, expiresOn: `${Number(y) + 1}-${m}-${d === '29' && m === '02' ? '28' : d}`, status: 'active', note: 'Renewed for 12 months' });
+  };
 
   return (
     <Panel title="Licence">
@@ -318,7 +360,7 @@ function Licence({ b, editable }: { b: Business; editable: boolean }) {
               </Field>
             </div>
             <Field label="Note for the history"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="e.g. Renewed for 12 months" /></Field>
-            <div><Button type="submit" variant="secondary" busy={save.isPending}>{l ? 'Update licence' : 'Create licence'}</Button></div>
+            <div className="row"><Button type="submit" variant="secondary" busy={save.isPending}>{l ? 'Update licence' : 'Create licence'}</Button>{l && <Button variant="ghost" onClick={renew}>Renew for 12 months</Button>}</div>
             {save.error && <ErrorBanner error={save.error} />}
           </form>
         )}
@@ -350,10 +392,11 @@ function ExportData({ b }: { b: Business }) {
     <Panel title="Export business data">
       <div className="row-between">
         <p className="muted">A complete JSON copy of this business’s records, including internal notes and every approved version.</p>
-        <Button variant="secondary" busy={start.isPending || (!!jobId && !job.data?.url && job.data?.status !== 'failed')} onClick={() => start.mutate()}>Prepare export</Button>
+        <Button variant="secondary" busy={start.isPending || (!!jobId && !job.error && !job.data?.url && job.data?.status !== 'failed')} onClick={() => start.mutate()}>Prepare export</Button>
       </div>
       {job.data?.status === 'done' && job.data.url && <Banner tone="ok">Ready. <a href={job.data.url}>Download the export</a>. The link works for 10 minutes.</Banner>}
       {job.data?.status === 'failed' && <Banner tone="error">The export failed: {job.data.error}. Try again.</Banner>}
+      {job.error && <Banner tone="error">The export status could not be checked: {errorMessage(job.error)} Prepare it again.</Banner>}
       {start.error && <ErrorBanner error={start.error} />}
     </Panel>
   );

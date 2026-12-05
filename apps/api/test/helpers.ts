@@ -17,18 +17,19 @@ export const SUPER_EMAIL = 'owner@example.test';
 
 export type Harness = Awaited<ReturnType<typeof setup>>;
 
-export async function setup() {
+export async function setup(opts: { rateLimit?: boolean; env?: Record<string, string> } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test',
     API_BASE_URL: 'http://api.test',
     STORAGE_DIR: mkdtempSync(path.join(tmpdir(), 'egf-storage-')),
+    ...opts.env,
   });
   const db: Database = createPgliteDatabase();
   await migrate(db);
   await seedSuperAdmin(db, SUPER_EMAIL, 'Owner', PASSWORD);
   const mailer = new OutboxMailer();
   const storage = new LocalStorage(config.STORAGE_DIR, config.URL_SIGNING_SECRET, config.API_BASE_URL);
-  const { app, deps } = await buildApp({ config, db, mailer, storage });
+  const { app, deps } = await buildApp({ config, db, mailer, storage, rateLimit: opts.rateLimit });
   await app.ready();
 
   const totpSecrets = new Map<string, string>();

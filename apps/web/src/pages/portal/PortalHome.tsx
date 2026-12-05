@@ -4,11 +4,12 @@ import { ChevronRight } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
 import { useMe, type ClientMe } from '../../lib/scope';
-import { date, humanize, naira } from '../../lib/format';
+import { date, humanize, monthLabel, naira } from '../../lib/format';
+import { reportTypeLabel } from '../../lib/reports';
 import { MiniBar } from '../../components/PriceBar';
-import { Banner, Button, Empty, ErrorBanner, Loading, Panel, Status } from '../../components/ui';
+import { Banner, Button, Empty, ErrorBanner, Loading, PageBand, Panel, Status, type BandFigure } from '../../components/ui';
 
-export type MyReport = { id: string; type: string; title: string; version_no: number; released_at: string };
+export type MyReport = { id: string; series_id: string; type: string; title: string; period: string | null; version_no: number; released_at: string; latest: boolean };
 type ExportJob = { id: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string | null; url: string | null };
 
 export function PortalHome() {
@@ -17,15 +18,34 @@ export function PortalHome() {
   const dishes = useQuery({ queryKey: ['recipes', '/v1/me'], queryFn: () => api<{ items: Dish[] }>('/v1/me/recipes') });
   if (!me.data) return <Loading />;
   const b = me.data.business;
+  const v = dishes.data ? summarise(dishes.data.items) : null;
+  const worst = v?.rows[0];
+  const best = v?.rows[v.rows.length - 1];
+
+  let figures: BandFigure[] | undefined;
+  if (v && worst && best) {
+    figures = [
+      v.losing.length
+        ? { label: 'Biggest loss on one sale', value: naira(worst.v.profit.slice(1)), note: worst.d.name, tone: 'loss' }
+        : { label: 'Best earner on one sale', value: naira(best.v.profit), note: best.d.name },
+      { label: 'Losing money', value: v.losing.length },
+      { label: 'Making money', value: v.rows.length - v.losing.length },
+      ...(v.unpriced > 0 ? [{ label: 'Still being costed', value: v.unpriced }] : []),
+    ];
+  }
 
   return (
     <div className="stack">
-      <header className="page-head">
-        <div>
-          <h1>{b.business_name}</h1>
-          <p className="sub">What each dish costs, what to charge, and what makes money.</p>
-        </div>
-      </header>
+      {v && v.rows.length > 0 ? (
+        <PageBand
+          title={v.losing.length ? `${v.losing.length} of ${v.rows.length} dishes lose money` : `All ${v.rows.length} priced dishes make money`}
+          loss={v.losing.length > 0}
+          sub={`${b.business_name}. ${v.allToday ? 'At the prices you charge today.' : 'At the prices you charge today, or your consultant’s assessed price where none is recorded.'}`}
+          figures={figures}
+        />
+      ) : (
+        <PageBand title={b.business_name} sub="What each dish costs, what to charge, and what makes money." />
+      )}
 
       <Verdicts dishes={dishes} />
 
@@ -86,6 +106,19 @@ function verdictOf(d: Dish) {
   };
 }
 
+/** Priced dishes with their verdicts, biggest loss first. */
+function summarise(items: Dish[]) {
+  const priced = items.filter((d) => d.pricing && !d.pricing.stale && (d.pricing.current_profit ?? d.pricing.profit) !== null);
+  const rows = priced.map((d) => ({ d, v: verdictOf(d) }));
+  rows.sort((x, y) => Number(x.v.profit) - Number(y.v.profit)); // ordering only; every figure shown is the API's own
+  return {
+    rows,
+    losing: rows.filter((r) => r.v.profit.startsWith('-')),
+    allToday: rows.every((r) => r.v.today),
+    unpriced: items.length - priced.length,
+  };
+}
+
 /** Verdict first (PRODUCT.md): which dishes lose money today, and what to charge. */
 function Verdicts({ dishes }: { dishes: ReturnType<typeof useQuery<{ items: Dish[] }>> }) {
   if (dishes.error) return <ErrorBanner error={dishes.error} />;
@@ -93,28 +126,10 @@ function Verdicts({ dishes }: { dishes: ReturnType<typeof useQuery<{ items: Dish
   if (dishes.data.items.length === 0) {
     return <Panel><Empty title="Your dishes will appear here">Your consultant is costing your menu. Each dish will show what it costs and what to charge.</Empty></Panel>;
   }
-  const priced = dishes.data.items.filter((d) => d.pricing && !d.pricing.stale && (d.pricing.current_profit ?? d.pricing.profit) !== null);
-  const rows = priced.map((d) => ({ d, v: verdictOf(d) }));
-  const losing = rows.filter((r) => r.v.profit.startsWith('-'));
-  const allToday = rows.every((r) => r.v.today);
-  const unpriced = dishes.data.items.length - priced.length;
-  rows.sort((x, y) => Number(x.v.profit) - Number(y.v.profit)); // biggest loss first (ordering only)
+  const { rows, unpriced } = summarise(dishes.data.items);
 
   return (
-    <Panel
-      title={
-        <div className="stack-sm" style={{ gap: 2 }}>
-          <span className={losing.length ? 'headline loss' : 'headline'}>
-            {losing.length ? `${losing.length} of ${rows.length} dishes lose money` : `All ${rows.length} priced dishes make money`}
-          </span>
-          <span className="muted small">
-            {allToday ? 'At the prices you charge today.' : 'At the prices you charge today, or your consultant’s assessed price where none is recorded.'} Open a dish to see where its money goes.
-          </span>
-        </div>
-      }
-      actions={<Link to="/portal/recipes">All dishes</Link>}
-      flush
-    >
+    <Panel title="Your dishes" actions={<Link to="/portal/recipes">All dishes</Link>} flush>
       <div className="verdicts">
         {rows.map(({ d, v }) => {
           const loss = v.profit.startsWith('-');
@@ -122,7 +137,7 @@ function Verdicts({ dishes }: { dishes: ReturnType<typeof useQuery<{ items: Dish
             <Link key={d.id} to={`/portal/recipes/${d.id}`} className="verdict-row">
               <strong>{d.name}</strong>
               <span className={loss ? 'amount loss' : 'amount profit'}>
-                {loss ? `Loses ${naira(v.profit.slice(1))}` : `Earns ${naira(v.profit)}`} each
+                {loss ? `Loses ${naira(v.profit.slice(1))}` : `Earns ${naira(v.profit)}`}
               </span>
               <span className="bar-line"><MiniBar wide price={v.price} direct={d.direct_cost_per_unit} overhead={v.overhead} profit={v.profit} /></span>
               <span className="what">
@@ -133,7 +148,8 @@ function Verdicts({ dishes }: { dishes: ReturnType<typeof useQuery<{ items: Dish
           );
         })}
       </div>
-      {unpriced > 0 && <p className="muted small" style={{ padding: '12px 18px', borderTop: '1px solid var(--line)' }}>{unpriced} more {unpriced === 1 ? 'dish is' : 'dishes are'} still being costed.</p>}
+      {rows.length === 0 && <p className="muted" style={{ padding: '16px 20px' }}>No dish has a price yet.</p>}
+      {unpriced > 0 && <p className="muted small" style={{ padding: '12px 20px', borderTop: '1px solid var(--line)' }}>{unpriced} more {unpriced === 1 ? 'dish is' : 'dishes are'} still being costed.</p>}
     </Panel>
   );
 }
@@ -145,7 +161,7 @@ export function ReportList({ items }: { items: MyReport[] }) {
         <Link key={r.id} to={`/portal/reports/${r.id}`} className="list-row">
           <span className="list-main">
             <strong>{r.title}</strong>
-            <span>{humanize(r.type)} report, version {r.version_no}, released {date(r.released_at)}</span>
+            <span>{reportTypeLabel(r.type)}{r.period ? `, ${monthLabel(r.period)}` : ''}, version {r.version_no}, released {date(r.released_at)}{r.latest ? '' : '. Replaced by a newer version'}</span>
           </span>
           <ChevronRight aria-hidden />
         </Link>
@@ -187,6 +203,8 @@ function ExportPanel() {
             <a className="btn" href={job.data.url}>Download file</a>
             <span className="muted small">The link works for 10 minutes.</span>
           </div>
+        ) : jobId && job.error ? (
+          <div className="stack-sm"><Banner tone="error">We could not check on your file: {errorMessage(job.error)}</Banner><div><Button variant="secondary" onClick={() => setJobId(null)}>Try again</Button></div></div>
         ) : jobId && status !== 'failed' ? (
           <p className="muted" role="status">Preparing your file…</p>
         ) : (

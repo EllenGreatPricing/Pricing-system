@@ -1,561 +1,831 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-01T09:04:46.977Z",
+  "generatedAt": "2026-12-04T23:16:41.471Z",
   "title": "Design System: Ellen Great Food Costing",
   "extensions": {
     "colorMeta": {
-      "forest": {
+      "sage-950": {
         "role": "primary",
-        "displayName": "Ellen Great Forest",
-        "canonical": "#1a2e1a",
+        "displayName": "Deep Sage",
+        "canonical": "#1b251f",
         "tonalRamp": [
-          "#0a120a",
-          "#101c10",
-          "#152515",
-          "#1a2e1a",
-          "#5f6d5f",
-          "#98a198",
-          "#c6cbc6",
-          "#e8eae8"
+          "#0b0f0c",
+          "#101613",
+          "#161e19",
+          "#1b251f",
+          "#5f6662",
+          "#989d9a",
+          "#c6c9c7",
+          "#e8e9e9"
         ]
       },
-      "forest-2": {
+      "sage-900": {
         "role": "primary",
-        "displayName": "Forest Hover",
-        "canonical": "#24402a",
+        "displayName": "Rail Sage",
+        "canonical": "#2f4136",
         "tonalRamp": [
-          "#0a120a",
-          "#101c10",
-          "#152515",
-          "#1a2e1a",
-          "#5f6d5f",
-          "#98a198",
-          "#c6cbc6",
-          "#e8eae8"
+          "#131a16",
+          "#1c2720",
+          "#26342b",
+          "#2f4136",
+          "#6d7a72",
+          "#a1aaa5",
+          "#cbd0cd",
+          "#eaeceb"
         ]
       },
-      "moss": {
+      "sage-700": {
         "role": "primary",
-        "displayName": "Working Moss",
-        "canonical": "#3d5c2e",
+        "displayName": "Band Sage",
+        "canonical": "#445c4b",
         "tonalRamp": [
-          "#182512",
-          "#25371c",
-          "#314a25",
-          "#3d5c2e",
-          "#778d6d",
-          "#a8b6a1",
-          "#cfd6cb",
-          "#ecefea"
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
         ]
       },
-      "mist": {
-        "role": "secondary",
-        "displayName": "Mist",
-        "canonical": "#d8e4d2",
+      "sage-600": {
+        "role": "primary",
+        "displayName": "Sage Lift",
+        "canonical": "#587260",
         "tonalRamp": [
-          "#565b54",
-          "#82897e",
-          "#adb6a8",
-          "#d8e4d2",
-          "#e4ece0",
-          "#edf3eb",
-          "#f5f8f4",
-          "#fbfcfb"
+          "#232e26",
+          "#35443a",
+          "#465b4d",
+          "#587260",
+          "#8a9c90",
+          "#b4c0b7",
+          "#d5dcd7",
+          "#eef1ef"
         ]
       },
-      "gold": {
-        "role": "secondary",
-        "displayName": "Overhead Gold",
-        "canonical": "#c9a84c",
+      "sage-400": {
+        "role": "primary",
+        "displayName": "Sage Mist",
+        "canonical": "#9cae99",
         "tonalRamp": [
-          "#50431e",
-          "#79652e",
-          "#a1863d",
-          "#c9a84c",
-          "#d9c282",
-          "#e7d8ae",
-          "#f2e9d2",
-          "#faf6ed"
-        ]
-      },
-      "slate": {
-        "role": "secondary",
-        "displayName": "Direct-Cost Slate",
-        "canonical": "#637064",
-        "tonalRamp": [
-          "#282d28",
-          "#3b433c",
-          "#4f5a50",
-          "#637064",
-          "#929b93",
-          "#b9bfb9",
-          "#d8dbd8",
-          "#eff1f0"
+          "#3e463d",
+          "#5e685c",
+          "#7d8b7a",
+          "#9cae99",
+          "#bac6b8",
+          "#d2dbd1",
+          "#e6ebe6",
+          "#f5f7f5"
         ]
       },
       "ground": {
         "role": "neutral",
         "displayName": "Sage Ground",
-        "canonical": "#f3f4f0",
+        "canonical": "#c9d4c1",
         "tonalRamp": [
-          "#616260",
-          "#929290",
-          "#c2c3c0",
-          "#f3f4f0",
-          "#f7f7f5",
-          "#fafaf8",
-          "#fcfcfb",
-          "#fefefe"
+          "#50554d",
+          "#797f74",
+          "#a1aa9a",
+          "#c9d4c1",
+          "#d9e1d4",
+          "#e7ece3",
+          "#f2f4f0",
+          "#fafbf9"
+        ]
+      },
+      "ground-light": {
+        "role": "neutral",
+        "displayName": "Ground Light",
+        "canonical": "#d6dfce",
+        "tonalRamp": [
+          "#50554d",
+          "#797f74",
+          "#a1aa9a",
+          "#c9d4c1",
+          "#d9e1d4",
+          "#e7ece3",
+          "#f2f4f0",
+          "#fafbf9"
+        ]
+      },
+      "ground-deep": {
+        "role": "neutral",
+        "displayName": "Ground Deep",
+        "canonical": "#bccab5",
+        "tonalRamp": [
+          "#50554d",
+          "#797f74",
+          "#a1aa9a",
+          "#c9d4c1",
+          "#d9e1d4",
+          "#e7ece3",
+          "#f2f4f0",
+          "#fafbf9"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#faf8f2",
+        "tonalRamp": [
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "#fffdf9",
+        "tonalRamp": [
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
+        ]
+      },
+      "cream": {
+        "role": "brand",
+        "displayName": "Cream",
+        "canonical": "#faf8f2",
+        "tonalRamp": [
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
+        ]
+      },
+      "tomato": {
+        "role": "secondary",
+        "displayName": "Tomato",
+        "canonical": "#d03a25",
+        "tonalRamp": [
+          "#53170f",
+          "#7d2316",
+          "#a62e1e",
+          "#d03a25",
+          "#de7566",
+          "#eaa69d",
+          "#f3cec9",
+          "#faebe9"
+        ]
+      },
+      "tomato-deep": {
+        "role": "secondary",
+        "displayName": "Tomato Deep",
+        "canonical": "#b5301d",
+        "tonalRamp": [
+          "#53170f",
+          "#7d2316",
+          "#a62e1e",
+          "#d03a25",
+          "#de7566",
+          "#eaa69d",
+          "#f3cec9",
+          "#faebe9"
+        ]
+      },
+      "tomato-on-sage": {
+        "role": "secondary",
+        "displayName": "Tomato on Sage",
+        "canonical": "#ff9c82",
+        "tonalRamp": [
+          "#53170f",
+          "#7d2316",
+          "#a62e1e",
+          "#d03a25",
+          "#de7566",
+          "#eaa69d",
+          "#f3cec9",
+          "#faebe9"
+        ]
+      },
+      "glass": {
+        "role": "neutral",
+        "displayName": "Sheet Glass",
+        "canonical": "color-mix(in srgb, #faf8f2 68%, transparent)",
+        "tonalRamp": [
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
+        ]
+      },
+      "glass-strong": {
+        "role": "neutral",
+        "displayName": "Strong Glass",
+        "canonical": "color-mix(in srgb, #faf8f2 92%, transparent)",
+        "tonalRamp": [
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
+        ]
+      },
+      "glass-edge": {
+        "role": "neutral",
+        "displayName": "Glass Edge",
+        "canonical": "color-mix(in srgb, #fffdf9 78%, transparent)",
+        "tonalRamp": [
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
+        ]
+      },
+      "glass-rail": {
+        "role": "primary",
+        "displayName": "Rail Glass",
+        "canonical": "color-mix(in srgb, #2f4136 90%, transparent)",
+        "tonalRamp": [
+          "#131a16",
+          "#1c2720",
+          "#26342b",
+          "#2f4136",
+          "#6d7a72",
+          "#a1aaa5",
+          "#cbd0cd",
+          "#eaeceb"
+        ]
+      },
+      "glass-band": {
+        "role": "primary",
+        "displayName": "Band Glass",
+        "canonical": "color-mix(in srgb, #445c4b 93%, transparent)",
+        "tonalRamp": [
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
+        ]
+      },
+      "scrim": {
+        "role": "neutral",
+        "displayName": "Scrim",
+        "canonical": "color-mix(in srgb, #1b251f 46%, transparent)",
+        "tonalRamp": [
+          "#0b0f0c",
+          "#101613",
+          "#161e19",
+          "#1b251f",
+          "#5f6662",
+          "#989d9a",
+          "#c6c9c7",
+          "#e8e9e9"
         ]
       },
       "surface": {
         "role": "neutral",
-        "displayName": "Card White",
-        "canonical": "#ffffff",
+        "displayName": "Input White",
+        "canonical": "#fffdf9",
         "tonalRamp": [
-          "#18201a",
-          "#4a544b",
-          "#687268",
-          "#cdd3c9",
-          "#e3e6df",
-          "#eef0ea",
-          "#f3f4f0",
-          "#ffffff"
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
         ]
       },
       "surface-2": {
         "role": "neutral",
         "displayName": "Quiet Fill",
-        "canonical": "#f8f9f6",
+        "canonical": "color-mix(in srgb, #445c4b 7%, transparent)",
         "tonalRamp": [
-          "#18201a",
-          "#4a544b",
-          "#687268",
-          "#cdd3c9",
-          "#e3e6df",
-          "#eef0ea",
-          "#f3f4f0",
-          "#ffffff"
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
         ]
       },
       "surface-3": {
         "role": "neutral",
         "displayName": "Well",
-        "canonical": "#eef0ea",
+        "canonical": "color-mix(in srgb, #445c4b 13%, transparent)",
         "tonalRamp": [
-          "#18201a",
-          "#4a544b",
-          "#687268",
-          "#cdd3c9",
-          "#e3e6df",
-          "#eef0ea",
-          "#f3f4f0",
-          "#ffffff"
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
         ]
       },
       "line": {
         "role": "neutral",
         "displayName": "Hairline",
-        "canonical": "#e3e6df",
+        "canonical": "color-mix(in srgb, #1b251f 12%, transparent)",
         "tonalRamp": [
-          "#18201a",
-          "#4a544b",
-          "#687268",
-          "#cdd3c9",
-          "#e3e6df",
-          "#eef0ea",
-          "#f3f4f0",
-          "#ffffff"
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
         ]
       },
       "line-strong": {
         "role": "neutral",
         "displayName": "Strong Hairline",
-        "canonical": "#cdd3c9",
+        "canonical": "color-mix(in srgb, #1b251f 24%, transparent)",
         "tonalRamp": [
-          "#18201a",
-          "#4a544b",
-          "#687268",
-          "#cdd3c9",
-          "#e3e6df",
-          "#eef0ea",
-          "#f3f4f0",
-          "#ffffff"
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
+        ]
+      },
+      "line-hover": {
+        "role": "neutral",
+        "displayName": "Hover Hairline",
+        "canonical": "color-mix(in srgb, #1b251f 42%, transparent)",
+        "tonalRamp": [
+          "#1b251f",
+          "#36413a",
+          "#434f47",
+          "#9cae99",
+          "#bccab5",
+          "#c9d4c1",
+          "#faf8f2",
+          "#fffdf9"
         ]
       },
       "ink": {
         "role": "neutral",
         "displayName": "Ink",
-        "canonical": "#18201a",
+        "canonical": "#1b251f",
         "tonalRamp": [
-          "#0a0d0a",
-          "#0e1310",
-          "#131a15",
-          "#18201a",
-          "#5d635f",
-          "#979b98",
-          "#c5c7c6",
-          "#e8e9e8"
+          "#0b0f0c",
+          "#101613",
+          "#161e19",
+          "#1b251f",
+          "#5f6662",
+          "#989d9a",
+          "#c6c9c7",
+          "#e8e9e9"
         ]
       },
       "ink-2": {
         "role": "neutral",
         "displayName": "Ink 2",
-        "canonical": "#4a544b",
+        "canonical": "#36413a",
         "tonalRamp": [
-          "#0a0d0a",
-          "#0e1310",
-          "#131a15",
-          "#18201a",
-          "#5d635f",
-          "#979b98",
-          "#c5c7c6",
-          "#e8e9e8"
+          "#161a17",
+          "#202723",
+          "#2b342e",
+          "#36413a",
+          "#727a75",
+          "#a5aaa6",
+          "#cdd0ce",
+          "#ebeceb"
         ]
       },
       "ink-3": {
         "role": "neutral",
         "displayName": "Ink 3",
-        "canonical": "#687268",
+        "canonical": "#434f47",
         "tonalRamp": [
-          "#0a0d0a",
-          "#0e1310",
-          "#131a15",
-          "#18201a",
-          "#5d635f",
-          "#979b98",
-          "#c5c7c6",
-          "#e8e9e8"
+          "#1b201c",
+          "#282f2b",
+          "#363f39",
+          "#434f47",
+          "#7b847e",
+          "#aab0ac",
+          "#d0d3d1",
+          "#eceded"
         ]
       },
-      "on-forest": {
-        "role": "neutral",
-        "displayName": "On Forest",
-        "canonical": "#f3f6ef",
+      "link": {
+        "role": "primary",
+        "displayName": "Link Sage",
+        "canonical": "#38503f",
         "tonalRamp": [
-          "#0a120a",
-          "#101c10",
-          "#152515",
-          "#1a2e1a",
-          "#5f6d5f",
-          "#98a198",
-          "#c6cbc6",
-          "#e8eae8"
+          "#162019",
+          "#223026",
+          "#2d4032",
+          "#38503f",
+          "#748579",
+          "#a5b0a9",
+          "#cdd3cf",
+          "#ebeeec"
         ]
       },
-      "on-forest-2": {
+      "on-sage": {
         "role": "neutral",
-        "displayName": "On Forest 2",
-        "canonical": "#b9c8b3",
+        "displayName": "On Sage",
+        "canonical": "#f7f5ee",
         "tonalRamp": [
-          "#0a120a",
-          "#101c10",
-          "#152515",
-          "#1a2e1a",
-          "#5f6d5f",
-          "#98a198",
-          "#c6cbc6",
-          "#e8eae8"
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
+        ]
+      },
+      "on-sage-2": {
+        "role": "neutral",
+        "displayName": "On Sage 2",
+        "canonical": "#d3dfd0",
+        "tonalRamp": [
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
+        ]
+      },
+      "on-sage-3": {
+        "role": "neutral",
+        "displayName": "On Sage 3",
+        "canonical": "#b7c8b5",
+        "tonalRamp": [
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
+        ]
+      },
+      "sage-wash": {
+        "role": "neutral",
+        "displayName": "Sage Wash",
+        "canonical": "color-mix(in srgb, #f7f5ee 9%, transparent)",
+        "tonalRamp": [
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
+        ]
+      },
+      "sage-wash-strong": {
+        "role": "neutral",
+        "displayName": "Strong Wash",
+        "canonical": "color-mix(in srgb, #f7f5ee 16%, transparent)",
+        "tonalRamp": [
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
+        ]
+      },
+      "sage-rule": {
+        "role": "neutral",
+        "displayName": "Sage Rule",
+        "canonical": "color-mix(in srgb, #f7f5ee 26%, transparent)",
+        "tonalRamp": [
+          "#1b251e",
+          "#29372d",
+          "#364a3c",
+          "#445c4b",
+          "#7c8d81",
+          "#abb6ae",
+          "#d0d6d2",
+          "#ecefed"
+        ]
+      },
+      "sage-well": {
+        "role": "neutral",
+        "displayName": "Sage Well",
+        "canonical": "color-mix(in srgb, #1b251f 30%, transparent)",
+        "tonalRamp": [
+          "#0b0f0c",
+          "#101613",
+          "#161e19",
+          "#1b251f",
+          "#5f6662",
+          "#989d9a",
+          "#c6c9c7",
+          "#e8e9e9"
         ]
       },
       "profit": {
         "role": "semantic",
-        "displayName": "Profit",
-        "canonical": "#3d5c2e",
+        "displayName": "Profit Green",
+        "canonical": "#39704a",
         "tonalRamp": [
-          "#182512",
-          "#25371c",
-          "#314a25",
-          "#3d5c2e",
-          "#778d6d",
-          "#a8b6a1",
-          "#cfd6cb",
-          "#ecefea"
+          "#172d1e",
+          "#22432c",
+          "#2e5a3b",
+          "#39704a",
+          "#749b80",
+          "#a6bfae",
+          "#cedbd2",
+          "#ebf1ed"
         ]
       },
       "ok-wash": {
         "role": "semantic",
         "displayName": "OK Wash",
-        "canonical": "#e9f1e4",
+        "canonical": "#e4efe2",
         "tonalRamp": [
-          "#182512",
-          "#25371c",
-          "#314a25",
-          "#3d5c2e",
-          "#778d6d",
-          "#a8b6a1",
-          "#cfd6cb",
-          "#ecefea"
+          "#172d1e",
+          "#22432c",
+          "#2e5a3b",
+          "#39704a",
+          "#749b80",
+          "#a6bfae",
+          "#cedbd2",
+          "#ebf1ed"
+        ]
+      },
+      "ok-border": {
+        "role": "semantic",
+        "displayName": "OK Border",
+        "canonical": "#c5dcc4",
+        "tonalRamp": [
+          "#172d1e",
+          "#22432c",
+          "#2e5a3b",
+          "#39704a",
+          "#749b80",
+          "#a6bfae",
+          "#cedbd2",
+          "#ebf1ed"
+        ]
+      },
+      "ok-text": {
+        "role": "semantic",
+        "displayName": "OK Text",
+        "canonical": "#234a2f",
+        "tonalRamp": [
+          "#172d1e",
+          "#22432c",
+          "#2e5a3b",
+          "#39704a",
+          "#749b80",
+          "#a6bfae",
+          "#cedbd2",
+          "#ebf1ed"
+        ]
+      },
+      "good-on-sage": {
+        "role": "semantic",
+        "displayName": "Good on Sage",
+        "canonical": "#b4e0a8",
+        "tonalRamp": [
+          "#485a43",
+          "#6c8665",
+          "#90b386",
+          "#b4e0a8",
+          "#cbe9c2",
+          "#ddf1d8",
+          "#ecf7e9",
+          "#f8fcf6"
         ]
       },
       "loss": {
         "role": "semantic",
-        "displayName": "Loss Red",
-        "canonical": "#b42318",
+        "displayName": "Loss Carmine",
+        "canonical": "#9f1239",
         "tonalRamp": [
-          "#480e0a",
-          "#6c150e",
-          "#901c13",
-          "#b42318",
-          "#cb655d",
-          "#dd9c97",
-          "#ecc8c5",
-          "#f8e9e8"
+          "#400717",
+          "#5f0b22",
+          "#7f0e2e",
+          "#9f1239",
+          "#bc5974",
+          "#d494a6",
+          "#e7c4ce",
+          "#f5e7eb"
+        ]
+      },
+      "loss-on-sage": {
+        "role": "semantic",
+        "displayName": "Loss on Sage",
+        "canonical": "#ffcfc6",
+        "tonalRamp": [
+          "#400717",
+          "#5f0b22",
+          "#7f0e2e",
+          "#9f1239",
+          "#bc5974",
+          "#d494a6",
+          "#e7c4ce",
+          "#f5e7eb"
         ]
       },
       "loss-wash": {
         "role": "semantic",
         "displayName": "Loss Wash",
-        "canonical": "#fdeceb",
+        "canonical": "#fbe9ec",
         "tonalRamp": [
-          "#480e0a",
-          "#6c150e",
-          "#901c13",
-          "#b42318",
-          "#cb655d",
-          "#dd9c97",
-          "#ecc8c5",
-          "#f8e9e8"
+          "#400717",
+          "#5f0b22",
+          "#7f0e2e",
+          "#9f1239",
+          "#bc5974",
+          "#d494a6",
+          "#e7c4ce",
+          "#f5e7eb"
+        ]
+      },
+      "loss-border": {
+        "role": "semantic",
+        "displayName": "Loss Border",
+        "canonical": "#ecc0c9",
+        "tonalRamp": [
+          "#400717",
+          "#5f0b22",
+          "#7f0e2e",
+          "#9f1239",
+          "#bc5974",
+          "#d494a6",
+          "#e7c4ce",
+          "#f5e7eb"
+        ]
+      },
+      "loss-text": {
+        "role": "semantic",
+        "displayName": "Loss Text",
+        "canonical": "#7a0f2c",
+        "tonalRamp": [
+          "#400717",
+          "#5f0b22",
+          "#7f0e2e",
+          "#9f1239",
+          "#bc5974",
+          "#d494a6",
+          "#e7c4ce",
+          "#f5e7eb"
         ]
       },
       "warn": {
         "role": "semantic",
-        "displayName": "Warning Amber-Brown",
-        "canonical": "#8a5a00",
+        "displayName": "Warning Brown",
+        "canonical": "#6b4500",
         "tonalRamp": [
-          "#372400",
-          "#533600",
-          "#6e4800",
-          "#8a5a00",
-          "#ad8c4d",
-          "#cab58c",
-          "#e2d6bf",
-          "#f3efe6"
+          "#2b1c00",
+          "#402900",
+          "#563700",
+          "#6b4500",
+          "#977d4d",
+          "#bcab8c",
+          "#dad1bf",
+          "#f0ece6"
         ]
       },
       "warn-wash": {
         "role": "semantic",
         "displayName": "Warn Wash",
-        "canonical": "#fcf3dc",
+        "canonical": "#fbf1d8",
         "tonalRamp": [
-          "#372400",
-          "#533600",
-          "#6e4800",
-          "#8a5a00",
-          "#ad8c4d",
-          "#cab58c",
-          "#e2d6bf",
-          "#f3efe6"
+          "#2b1c00",
+          "#402900",
+          "#563700",
+          "#6b4500",
+          "#977d4d",
+          "#bcab8c",
+          "#dad1bf",
+          "#f0ece6"
+        ]
+      },
+      "warn-border": {
+        "role": "semantic",
+        "displayName": "Warn Border",
+        "canonical": "#ecd7a0",
+        "tonalRamp": [
+          "#2b1c00",
+          "#402900",
+          "#563700",
+          "#6b4500",
+          "#977d4d",
+          "#bcab8c",
+          "#dad1bf",
+          "#f0ece6"
+        ]
+      },
+      "warn-text": {
+        "role": "semantic",
+        "displayName": "Warn Text",
+        "canonical": "#543600",
+        "tonalRamp": [
+          "#2b1c00",
+          "#402900",
+          "#563700",
+          "#6b4500",
+          "#977d4d",
+          "#bcab8c",
+          "#dad1bf",
+          "#f0ece6"
+        ]
+      },
+      "warn-on-sage": {
+        "role": "semantic",
+        "displayName": "Warn on Sage",
+        "canonical": "#eed488",
+        "tonalRamp": [
+          "#5f5536",
+          "#8f7f52",
+          "#beaa6d",
+          "#eed488",
+          "#f3e1ac",
+          "#f7ecc9",
+          "#fbf4e1",
+          "#fdfbf3"
         ]
       },
       "info": {
         "role": "semantic",
         "displayName": "Info Blue",
-        "canonical": "#2a5577",
+        "canonical": "#285477",
         "tonalRamp": [
-          "#112230",
-          "#193347",
-          "#22445f",
-          "#2a5577",
-          "#6a88a0",
-          "#9fb3c2",
-          "#cad5dd",
+          "#102230",
+          "#183247",
+          "#20435f",
+          "#285477",
+          "#6987a0",
+          "#9eb2c2",
+          "#c9d4dd",
           "#eaeef1"
         ]
       },
       "info-wash": {
         "role": "semantic",
         "displayName": "Info Wash",
-        "canonical": "#e9f1f8",
+        "canonical": "#e8f0f7",
         "tonalRamp": [
-          "#112230",
-          "#193347",
-          "#22445f",
-          "#2a5577",
-          "#6a88a0",
-          "#9fb3c2",
-          "#cad5dd",
+          "#102230",
+          "#183247",
+          "#20435f",
+          "#285477",
+          "#6987a0",
+          "#9eb2c2",
+          "#c9d4dd",
           "#eaeef1"
-        ]
-      },
-      "logo-fill": {
-        "role": "brand",
-        "displayName": "EG Logo Green",
-        "canonical": "#0C4129",
-        "tonalRamp": [
-          "#05190f",
-          "#082a1a",
-          "#0a3522",
-          "#0C4129",
-          "#557a69",
-          "#90a99d",
-          "#c2d0c9",
-          "#e7ecea"
-        ]
-      },
-      "logo-cream": {
-        "role": "brand",
-        "displayName": "Logo Cream",
-        "canonical": "#f5f0e8",
-        "tonalRamp": [
-          "#625f5d",
-          "#93908b",
-          "#c4c0ba",
-          "#f5f0e8",
-          "#f8f5ef",
-          "#faf8f5",
-          "#fcfbf9",
-          "#fefefd"
-        ]
-      },
-      "on-gold": {
-        "role": "secondary",
-        "displayName": "On Gold",
-        "canonical": "#2b2205",
-        "tonalRamp": [
-          "#50431e",
-          "#79652e",
-          "#a1863d",
-          "#c9a84c",
-          "#d9c282",
-          "#e7d8ae",
-          "#f2e9d2",
-          "#faf6ed"
-        ]
-      },
-      "line-hover": {
-        "role": "neutral",
-        "displayName": "Hover Hairline",
-        "canonical": "#b3bbae",
-        "tonalRamp": [
-          "#18201a",
-          "#4a544b",
-          "#687268",
-          "#cdd3c9",
-          "#e3e6df",
-          "#eef0ea",
-          "#f3f4f0",
-          "#ffffff"
-        ]
-      },
-      "press-shade": {
-        "role": "neutral",
-        "displayName": "Press Shade",
-        "canonical": "rgba(0, 0, 0, 0.25)",
-        "tonalRamp": [
-          "#0a0d0a",
-          "#0e1310",
-          "#131a15",
-          "#18201a",
-          "#5d635f",
-          "#979b98",
-          "#c5c7c6",
-          "#e8e9e8"
-        ]
-      },
-      "recalc-flash": {
-        "role": "secondary",
-        "displayName": "Recalc Flash",
-        "canonical": "rgba(232, 201, 106, 0.45)",
-        "tonalRamp": [
-          "#50431e",
-          "#79652e",
-          "#a1863d",
-          "#c9a84c",
-          "#d9c282",
-          "#e7d8ae",
-          "#f2e9d2",
-          "#faf6ed"
-        ]
-      },
-      "danger-border": {
-        "role": "semantic",
-        "displayName": "Danger Border",
-        "canonical": "#efc2bd",
-        "tonalRamp": [
-          "#480e0a",
-          "#6c150e",
-          "#901c13",
-          "#b42318",
-          "#cb655d",
-          "#dd9c97",
-          "#ecc8c5",
-          "#f8e9e8"
-        ]
-      },
-      "error-border": {
-        "role": "semantic",
-        "displayName": "Error Border",
-        "canonical": "#f3cbc6",
-        "tonalRamp": [
-          "#480e0a",
-          "#6c150e",
-          "#901c13",
-          "#b42318",
-          "#cb655d",
-          "#dd9c97",
-          "#ecc8c5",
-          "#f8e9e8"
-        ]
-      },
-      "error-text": {
-        "role": "semantic",
-        "displayName": "Error Text",
-        "canonical": "#7a1a12",
-        "tonalRamp": [
-          "#480e0a",
-          "#6c150e",
-          "#901c13",
-          "#b42318",
-          "#cb655d",
-          "#dd9c97",
-          "#ecc8c5",
-          "#f8e9e8"
-        ]
-      },
-      "warn-border": {
-        "role": "semantic",
-        "displayName": "Warn Border",
-        "canonical": "#efdca8",
-        "tonalRamp": [
-          "#372400",
-          "#533600",
-          "#6e4800",
-          "#8a5a00",
-          "#ad8c4d",
-          "#cab58c",
-          "#e2d6bf",
-          "#f3efe6"
-        ]
-      },
-      "warn-text": {
-        "role": "semantic",
-        "displayName": "Warn Text",
-        "canonical": "#5c3d00",
-        "tonalRamp": [
-          "#372400",
-          "#533600",
-          "#6e4800",
-          "#8a5a00",
-          "#ad8c4d",
-          "#cab58c",
-          "#e2d6bf",
-          "#f3efe6"
         ]
       },
       "info-border": {
         "role": "semantic",
         "displayName": "Info Border",
-        "canonical": "#cddcea",
+        "canonical": "#c9d9e8",
         "tonalRamp": [
-          "#112230",
-          "#193347",
-          "#22445f",
-          "#2a5577",
-          "#6a88a0",
-          "#9fb3c2",
-          "#cad5dd",
+          "#102230",
+          "#183247",
+          "#20435f",
+          "#285477",
+          "#6987a0",
+          "#9eb2c2",
+          "#c9d4dd",
           "#eaeef1"
         ]
       },
@@ -564,63 +834,150 @@
         "displayName": "Info Text",
         "canonical": "#1f4261",
         "tonalRamp": [
-          "#112230",
-          "#193347",
-          "#22445f",
-          "#2a5577",
-          "#6a88a0",
-          "#9fb3c2",
-          "#cad5dd",
+          "#102230",
+          "#183247",
+          "#20435f",
+          "#285477",
+          "#6987a0",
+          "#9eb2c2",
+          "#c9d4dd",
           "#eaeef1"
         ]
       },
-      "ok-border": {
+      "info-on-sage": {
         "role": "semantic",
-        "displayName": "OK Border",
-        "canonical": "#cfe0c6",
+        "displayName": "Info on Sage",
+        "canonical": "#b6d5ee",
         "tonalRamp": [
-          "#182512",
-          "#25371c",
-          "#314a25",
-          "#3d5c2e",
-          "#778d6d",
-          "#a8b6a1",
-          "#cfd6cb",
-          "#ecefea"
+          "#49555f",
+          "#6d808f",
+          "#92aabe",
+          "#b6d5ee",
+          "#cce2f3",
+          "#deecf7",
+          "#edf5fb",
+          "#f8fbfd"
         ]
       },
-      "ok-text": {
-        "role": "semantic",
-        "displayName": "OK Text",
-        "canonical": "#23401a",
+      "slate": {
+        "role": "tertiary",
+        "displayName": "Direct-Cost Slate",
+        "canonical": "#58645d",
         "tonalRamp": [
-          "#182512",
-          "#25371c",
-          "#314a25",
-          "#3d5c2e",
-          "#778d6d",
-          "#a8b6a1",
-          "#cfd6cb",
-          "#ecefea"
+          "#232825",
+          "#353c38",
+          "#46504a",
+          "#58645d",
+          "#8a938e",
+          "#b4b9b6",
+          "#d5d8d7",
+          "#eef0ef"
+        ]
+      },
+      "gold": {
+        "role": "tertiary",
+        "displayName": "Overhead Gold",
+        "canonical": "#d2b26a",
+        "tonalRamp": [
+          "#54472a",
+          "#7e6b40",
+          "#a88e55",
+          "#d2b26a",
+          "#e0c997",
+          "#ebdcbc",
+          "#f4ecda",
+          "#fbf7f0"
+        ]
+      },
+      "on-gold": {
+        "role": "tertiary",
+        "displayName": "On Gold",
+        "canonical": "#2b2205",
+        "tonalRamp": [
+          "#54472a",
+          "#7e6b40",
+          "#a88e55",
+          "#d2b26a",
+          "#e0c997",
+          "#ebdcbc",
+          "#f4ecda",
+          "#fbf7f0"
+        ]
+      },
+      "flash": {
+        "role": "tertiary",
+        "displayName": "Recalc Flash",
+        "canonical": "color-mix(in srgb, #d2b26a 50%, transparent)",
+        "tonalRamp": [
+          "#54472a",
+          "#7e6b40",
+          "#a88e55",
+          "#d2b26a",
+          "#e0c997",
+          "#ebdcbc",
+          "#f4ecda",
+          "#fbf7f0"
+        ]
+      },
+      "logo-fill": {
+        "role": "brand",
+        "displayName": "EG Logo Green",
+        "canonical": "#0C4129",
+        "tonalRamp": [
+          "#051a10",
+          "#072719",
+          "#0a3421",
+          "#0c4129",
+          "#557a69",
+          "#92aa9f",
+          "#c2d0ca",
+          "#e7ecea"
+        ]
+      },
+      "logo-edge": {
+        "role": "brand",
+        "displayName": "EG Logo Gold",
+        "canonical": "#C9A84C",
+        "tonalRamp": [
+          "#50431e",
+          "#79652e",
+          "#a1863d",
+          "#c9a84c",
+          "#d9c282",
+          "#e7d8ae",
+          "#f2e9d2",
+          "#faf6ed"
         ]
       }
     },
     "typographyMeta": {
       "display": {
         "displayName": "Display",
-        "purpose": "The price total above the build-up bar; 1.5rem below 900px."
+        "purpose": "The first band figure when it is a money headline; 2.074rem at 640px and below."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "The other band figures, and all of them when they are counts of one kind; 1.3125rem at 640px and below."
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "Page titles (h1); the owner verdict line at 700, loss red when dishes lose money."
+        "purpose": "The band title in Newsreader; 1.728rem at 640px and below, except an owner verdict or loss title, which stays 2.074rem with a 12ch measure."
+      },
+      "price": {
+        "displayName": "Price",
+        "purpose": "The price total above a build-up bar where the band does not already show it."
+      },
+      "page-title": {
+        "displayName": "Page Title",
+        "purpose": "An h1 outside the band; the sign-in card heading at weight 400."
       },
       "title": {
         "displayName": "Title",
-        "purpose": "Section titles (h2), sign-in title, key figure values."
+        "purpose": "Section headings (h2), dialog titles and empty-state titles in Newsreader."
       },
       "subtitle": {
         "displayName": "Subtitle",
-        "purpose": "h3, dialog and empty-state titles; card headers step to 0.875rem/650."
+        "purpose": "h3, verdict-row names and amounts, the statement total; sheet headings step to 0.9375rem/650."
       },
       "body": {
         "displayName": "Body",
@@ -628,56 +985,80 @@
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Field labels, table headers, badges, legends, hints."
+        "purpose": "Field labels, table headers, badges, legends, hints, figure labels."
       },
       "caption": {
         "displayName": "Caption",
-        "purpose": "Sidebar group headings, account role, build-up tick labels."
+        "purpose": "Rail group headings, account role, avatar initials, build-up tick labels."
+      },
+      "tab-label": {
+        "displayName": "Tab Label",
+        "purpose": "Labels under the icons in the bottom tab bar."
       },
       "wordmark": {
         "displayName": "Wordmark",
-        "purpose": "Ellen Great name beside the mark in the top bar."
+        "purpose": "Ellen Great name beside the mark in Newsreader; 1.3125rem on the sign-in panel."
       },
-      "wordmark-auth": {
-        "displayName": "Wordmark Auth",
-        "purpose": "Ellen Great name on the sign-in page."
+      "auth-line": {
+        "displayName": "Auth Line",
+        "purpose": "The three-line statement on the sign-in panel; 2.074rem at 1200px and wider."
       }
     },
     "shadows": [
       {
-        "name": "topbar-edge",
-        "value": "0 1px 0 rgba(0, 0, 0, 0.25)",
-        "purpose": "Single hairline under the forest top bar."
-      },
-      {
-        "name": "card",
-        "value": "0 1px 2px rgba(26,46,26,0.06), 0 0 0 1px rgba(26,46,26,0.07)",
-        "purpose": "Every card, figures strip, active nav item and segmented option; doubles as the border."
-      },
-      {
-        "name": "raised",
-        "value": "0 4px 12px rgba(26,46,26,0.08), 0 1px 3px rgba(26,46,26,0.08), 0 0 0 1px rgba(26,46,26,0.06)",
-        "purpose": "The sign-in card standing alone on the ground."
+        "name": "pane",
+        "value": "inset 0 1px 0 color-mix(in srgb, #fffdf9 78%, transparent), 0 14px 32px -18px color-mix(in srgb, #1b251f 16%, transparent), 0 2px 6px -2px color-mix(in srgb, #1b251f 8%, transparent)",
+        "purpose": "Sheets, standalone key-figure strips and the sign-in card."
       },
       {
         "name": "overlay",
-        "value": "0 24px 48px rgba(17,29,17,0.22), 0 4px 12px rgba(17,29,17,0.12)",
-        "purpose": "Dialogs, toasts, the open mobile drawer."
+        "value": "inset 0 1px 0 color-mix(in srgb, #fffdf9 78%, transparent), 0 28px 56px -16px color-mix(in srgb, #1b251f 34%, transparent), 0 6px 16px -6px color-mix(in srgb, #1b251f 16%, transparent)",
+        "purpose": "Dialogs and toasts."
       },
       {
-        "name": "button-bevel",
-        "value": "inset 0 1px 0 rgba(255,255,255,0.12), 0 1px 2px rgba(17,29,17,0.25)",
-        "purpose": "Primary buttons at rest; inset 0 1px 2px rgba(0,0,0,0.25) when pressed."
+        "name": "action",
+        "value": "0 8px 16px -10px color-mix(in srgb, #d03a25 70%, transparent)",
+        "purpose": "Under a primary button only; removed when disabled."
+      },
+      {
+        "name": "glass-blur",
+        "value": "backdrop-filter: blur(18px) saturate(1.35)",
+        "purpose": "The frost on sheets, the rail, the phone top bar, the tab bar and toasts. Sheets drop it at 640px and below and under prefers-reduced-transparency."
+      },
+      {
+        "name": "dialog-blur",
+        "value": "backdrop-filter: blur(28px) saturate(1.4)",
+        "purpose": "The heavier frost on dialogs. The scrim behind them adds blur(6px)."
       },
       {
         "name": "input-focus",
-        "value": "0 0 0 3px rgba(61,92,46,0.18)",
-        "purpose": "Moss halo on focused inputs; loss-red at 15% when invalid."
+        "value": "0 0 0 3px color-mix(in srgb, #445c4b 22%, transparent)",
+        "purpose": "Sage halo on focused inputs; loss carmine at 16% when invalid."
       },
       {
         "name": "focus-ring",
-        "value": "outline: 2px solid #3d5c2e; outline-offset: 2px; border-radius: 4px",
-        "purpose": "Global :focus-visible."
+        "value": "outline: 2px solid #1b251f; outline-offset: 2px; border-radius: 6px",
+        "purpose": "Global :focus-visible on light surfaces; the outline is on-sage (#f7f5ee) on the rail, band, top bars, tab bar and sign-in panel."
+      },
+      {
+        "name": "rail-edge",
+        "value": "inset -1px 0 0 color-mix(in srgb, #f7f5ee 16%, transparent)",
+        "purpose": "The rail's right edge; the same wash lines the phone top bar's bottom edge and the top of the active rail item."
+      },
+      {
+        "name": "tabbar-marker",
+        "value": "inset 0 2px 0 #ff9c82",
+        "purpose": "Tomato-on-sage line along the top of the active bottom-tab destination."
+      },
+      {
+        "name": "segment-gap",
+        "value": "inset -2px 0 0 #faf8f2",
+        "purpose": "Paper separator between build-up segments (1px in the MiniBar)."
+      },
+      {
+        "name": "dialog-scrim",
+        "value": "color-mix(in srgb, #1b251f 46%, transparent)",
+        "purpose": "Backdrop behind dialogs and bottom sheets, with blur(6px)."
       }
     ],
     "motion": [
@@ -687,14 +1068,19 @@
         "purpose": "The single easing curve for all transitions."
       },
       {
-        "name": "state",
+        "name": "micro",
         "value": "120ms",
-        "purpose": "Hover and focus colour/shadow changes on buttons, nav, tabs, inputs."
+        "purpose": "Hover and focus colour changes on buttons, navigation, tabs, inputs; the 1px press on buttons."
       },
       {
-        "name": "drawer",
+        "name": "dialog",
         "value": "220ms",
-        "purpose": "Mobile sidebar slide and dialog entrance (fade, 8px rise, 0.98 scale)."
+        "purpose": "Desktop dialog entrance: fade, 8px rise, 0.98 scale."
+      },
+      {
+        "name": "bottom-sheet",
+        "value": "260ms",
+        "purpose": "Phone dialog entrance: fade and 24px rise from the bottom edge."
       },
       {
         "name": "toast",
@@ -702,14 +1088,14 @@
         "purpose": "Toast rises 10px and fades in."
       },
       {
-        "name": "pricebar",
-        "value": "500ms",
-        "purpose": "Build-up segment width and position changes."
-      },
-      {
         "name": "recalc",
         "value": "1.8s",
-        "purpose": "One amber flash (rgba(232,201,106,0.45)) fading on recalculated figures."
+        "purpose": "One gold flash (overhead gold at 50%) fading on recalculated figures."
+      },
+      {
+        "name": "still",
+        "value": "none",
+        "purpose": "Build-up segments and the ground blooms do not animate."
       },
       {
         "name": "reduced-motion",
@@ -719,137 +1105,230 @@
     ],
     "breakpoints": [
       {
+        "name": "auth-line-large",
+        "value": "1200px"
+      },
+      {
+        "name": "rail",
+        "value": "1024px"
+      },
+      {
+        "name": "auth-split",
+        "value": "860px"
+      },
+      {
+        "name": "steps-row",
+        "value": "720px"
+      },
+      {
         "name": "phone",
-        "value": "900px"
+        "value": "640px"
+      },
+      {
+        "name": "touch",
+        "value": "(pointer: coarse)"
+      },
+      {
+        "name": "solid-sheets",
+        "value": "(max-width: 640px), (prefers-reduced-transparency: reduce)"
       }
     ]
   },
   "components": [
     {
+      "name": "Page Band",
+      "kind": "custom",
+      "refersTo": "band",
+      "description": "Signature: the deep sage band that opens every page, with a Newsreader title, status, actions, a pale rule, headline figures and the section tabs.",
+      "html": "<header class=\"ds-band\"><div class=\"ds-band-head\"><div><div class=\"ds-band-title\"><h1>Jollof rice with chicken</h1><span class=\"ds-band-badge\">Draft, version 1</span><span class=\"ds-band-badge ds-good\">Profit at the rounded price</span></div><p>A batch makes 20 portions, of which 19 can be sold.</p></div><div class=\"ds-band-actions\"><button class=\"ds-band-btn ds-quiet\">Edit recipe</button><button class=\"ds-band-btn\">Approve costing</button></div></div><dl class=\"ds-band-figures\"><div><dt>Rounded price per portion</dt><dd>₦6,300.00</dd></div><div><dt>Total cost</dt><dd>₦4,719.14</dd></div><div><dt>Profit</dt><dd>₦1,580.86</dd></div><div><dt>Margin</dt><dd>25.1%</dd></div></dl><nav class=\"ds-band-tabs\"><a href=\"#\">Overview</a><a href=\"#\">Ingredients</a><a href=\"#\" class=\"ds-active\">Recipes &amp; pricing</a><a href=\"#\">Overhead</a></nav></header>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-band{background:var(--sage-700);color:var(--on-sage);padding:24px 32px 0;} .ds-band-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px 24px;flex-wrap:wrap;padding-bottom:20px;} .ds-band-title{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;} .ds-band h1{margin:0;color:var(--on-sage);font-family:var(--font-display);font-optical-sizing:auto;font-weight:400;font-size:2.074rem;letter-spacing:-0.02em;line-height:1.1;} .ds-band p{margin:8px 0 0;color:var(--on-sage-2);} .ds-band-badge{display:inline-flex;align-items:center;font-size:0.8125rem;font-weight:550;line-height:1.2;padding:4px 12px;border-radius:999px;background:var(--sage-well);color:var(--on-sage-2);white-space:nowrap;} .ds-band-badge.ds-good{color:var(--good-on-sage);} .ds-band-actions{display:flex;gap:8px 12px;flex-wrap:wrap;} .ds-band-btn{font:inherit;font-family:var(--font);font-weight:600;font-size:0.9375rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:8px 16px;border-radius:var(--r-md);cursor:pointer;white-space:nowrap;transition:background-color 120ms var(--ease-out),border-color 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--tomato);background:var(--tomato);color:var(--white);box-shadow:var(--shadow-action);} .ds-band-btn:hover{background:var(--tomato-deep);border-color:var(--tomato-deep);} .ds-band-btn.ds-quiet{background:var(--sage-wash);border-color:var(--sage-rule);color:var(--on-sage);box-shadow:none;} .ds-band-btn.ds-quiet:hover{background:var(--sage-wash-strong);border-color:var(--on-sage-3);color:var(--white);} .ds-band-btn:active{transform:translateY(1px);} .ds-band :focus-visible{outline:2px solid var(--on-sage);outline-offset:2px;border-radius:var(--r-sm);} .ds-band-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 28px;margin:0;padding:16px 0 24px;border-top:1px solid var(--sage-rule);font-variant-numeric:tabular-nums;} .ds-band-figures dt{font-size:0.8125rem;color:var(--on-sage-2);} .ds-band-figures dd{margin:2px 0 0;font-size:1.728rem;font-weight:300;letter-spacing:-0.02em;line-height:1.15;} .ds-band-figures>div:first-child dd{font-size:2.488rem;line-height:1.05;} .ds-band-tabs{display:flex;gap:24px;overflow-x:auto;scrollbar-width:none;} .ds-band-tabs a{padding:12px 0;text-decoration:none;color:var(--on-sage-2);font-weight:500;white-space:nowrap;border-bottom:3px solid transparent;transition:color 120ms var(--ease-out),border-color 120ms var(--ease-out);} .ds-band-tabs a:hover{color:var(--white);} .ds-band-tabs a.ds-active{color:var(--white);font-weight:600;border-bottom-color:var(--tomato-on-sage);}"
+    },
+    {
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "The one primary action per page header or form; forest with a soft bevel.",
-      "html": "<button class=\"ds-btn-primary\">Approve costing</button>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-primary{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--forest);background:var(--forest);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 1px 2px rgba(17,29,17,0.25);} .ds-btn-primary:hover{background:var(--forest-2);} .ds-btn-primary:active{transform:translateY(1px);box-shadow:inset 0 1px 2px rgba(0,0,0,0.25);} .ds-btn-primary:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+      "description": "The main action: tomato, softly rounded, with a tomato shadow beneath. It keeps its tomato inside the band.",
+      "html": "<div class=\"ds-ground\"><button class=\"ds-btn-primary\">Save prices</button></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-btn-primary{font:inherit;font-family:var(--font);font-weight:600;font-size:0.9375rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:8px 16px;border-radius:var(--r-md);cursor:pointer;white-space:nowrap;transition:background-color 120ms var(--ease-out),border-color 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--tomato);background:var(--tomato);color:var(--white);box-shadow:var(--shadow-action);} .ds-btn-primary:hover{background:var(--tomato-deep);border-color:var(--tomato-deep);} .ds-btn-primary:active{transform:translateY(1px);} .ds-btn-primary:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}"
     },
     {
       "name": "Secondary Button",
       "kind": "button",
       "refersTo": "button-secondary",
-      "description": "Supporting actions beside the primary.",
-      "html": "<button class=\"ds-btn-secondary\">Edit recipe</button>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-secondary{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);box-shadow:0 1px 1px rgba(26,46,26,0.06);} .ds-btn-secondary:hover{background:var(--surface-2);} .ds-btn-secondary:active{transform:translateY(1px);} .ds-btn-secondary:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+      "description": "Supporting actions: strong glass with a strong hairline border, turning white on hover.",
+      "html": "<div class=\"ds-ground\"><button class=\"ds-btn-secondary\">Add competitor price</button></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-btn-secondary{font:inherit;font-family:var(--font);font-weight:600;font-size:0.9375rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:8px 16px;border-radius:var(--r-md);cursor:pointer;white-space:nowrap;transition:background-color 120ms var(--ease-out),border-color 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--line-strong);background:var(--glass-strong);color:var(--ink);} .ds-btn-secondary:hover{background:var(--white);border-color:var(--line-hover);} .ds-btn-secondary:active{transform:translateY(1px);} .ds-btn-secondary:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}"
     },
     {
       "name": "Danger Button",
       "kind": "button",
       "refersTo": "button-danger",
-      "description": "Destructive actions: white with loss-red text.",
-      "html": "<button class=\"ds-btn-danger\">Archive</button>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-danger{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid #efc2bd;background:var(--surface);color:var(--loss);box-shadow:0 1px 1px rgba(26,46,26,0.06);} .ds-btn-danger:hover{background:var(--loss-wash);} .ds-btn-danger:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+      "description": "Destructive actions: strong glass with loss-carmine text and a pale carmine border.",
+      "html": "<div class=\"ds-ground\"><button class=\"ds-btn-danger\">Archive</button></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-btn-danger{font:inherit;font-family:var(--font);font-weight:600;font-size:0.9375rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:8px 16px;border-radius:var(--r-md);cursor:pointer;white-space:nowrap;transition:background-color 120ms var(--ease-out),border-color 120ms var(--ease-out),transform 120ms var(--ease-out);border:1px solid var(--loss-border);background:var(--glass-strong);color:var(--loss);} .ds-btn-danger:hover{background:var(--loss-wash);border-color:var(--loss);} .ds-btn-danger:active{transform:translateY(1px);} .ds-btn-danger:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}"
     },
     {
       "name": "Ghost Button",
       "kind": "button",
       "refersTo": "button-ghost",
-      "description": "Low-emphasis inline actions in moss.",
-      "html": "<button class=\"ds-btn-ghost\">Back to recipes</button>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-btn-ghost{font:inherit;font-family:var(--font);font-weight:600;font-size:0.875rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:8px 14px;border-radius:var(--r-md);cursor:pointer;transition:background-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out),transform 120ms var(--ease-out);min-height:30px;padding:6px 8px;border:1px solid transparent;background:transparent;color:var(--moss);} .ds-btn-ghost:hover{background:rgba(26,46,26,0.06);color:var(--forest);} .ds-btn-ghost:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+      "description": "Low-emphasis inline actions in link sage.",
+      "html": "<div class=\"ds-ground\"><button class=\"ds-btn-ghost\">Forgot your password?</button></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-btn-ghost{font:inherit;font-family:var(--font);font-weight:600;font-size:0.9375rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:8px 16px;border-radius:var(--r-md);cursor:pointer;white-space:nowrap;transition:background-color 120ms var(--ease-out),border-color 120ms var(--ease-out),transform 120ms var(--ease-out);min-height:32px;padding:8px 8px;border:1px solid transparent;background:transparent;color:var(--link);} .ds-btn-ghost:hover{background:var(--surface-3);color:var(--ink);} .ds-btn-ghost:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}"
     },
     {
       "name": "Text Field",
       "kind": "input",
       "refersTo": "input",
-      "description": "Label above, hint below; numeric fields right-align with tabular figures.",
-      "html": "<label class=\"ds-field\"><span>Target margin (%)</span><input class=\"ds-input\" value=\"25\" inputmode=\"decimal\"><span class=\"ds-hint\">Profit as a share of the price</span></label>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-field{display:flex;flex-direction:column;gap:6px;max-width:240px;} .ds-field>span:first-child{font-size:0.8125rem;font-weight:600;color:var(--ink);} .ds-hint{font-size:0.8125rem;color:var(--ink-3);} .ds-input{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-md);padding:7px 10px;min-height:36px;text-align:right;font-variant-numeric:tabular-nums;box-shadow:inset 0 1px 1px rgba(26,46,26,0.04);transition:border-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out);} .ds-input:hover{border-color:#b3bbae;} .ds-input:focus{outline:none;border-color:var(--moss);box-shadow:0 0 0 3px rgba(61,92,46,0.18);}"
+      "description": "Label above, hint below; numeric fields right-align with tabular figures. The caret is tomato. 44px tall on coarse pointers.",
+      "html": "<div class=\"ds-ground\"><label class=\"ds-field\"><span>Round to the nearest (₦)</span><input class=\"ds-input\" value=\"100\" inputmode=\"decimal\"><span class=\"ds-hint\">Leave blank for kobo precision</span></label></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-field{display:flex;flex-direction:column;gap:8px;max-width:240px;} .ds-field>span:first-child{font-size:0.8125rem;font-weight:600;color:var(--ink);} .ds-hint{font-size:0.8125rem;color:var(--ink-3);} .ds-input{font:inherit;color:var(--ink);caret-color:var(--tomato);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-md);padding:8px 12px;min-height:38px;text-align:right;font-variant-numeric:tabular-nums;transition:border-color 120ms var(--ease-out),box-shadow 120ms var(--ease-out);} .ds-input:hover{border-color:var(--line-hover);} .ds-input:focus{outline:none;border-color:var(--sage-700);box-shadow:0 0 0 3px color-mix(in srgb,var(--sage-700) 22%,transparent);} @media (pointer:coarse){.ds-input{min-height:44px;font-size:1rem;}}"
     },
     {
-      "name": "Sidebar Navigation",
+      "name": "Rail Navigation",
       "kind": "nav",
       "refersTo": "nav-item",
-      "description": "Global navigation on the sage ground; active item is a white card.",
-      "html": "<nav class=\"ds-nav\"><div class=\"ds-nav-heading\">Recent businesses</div><a href=\"#\" class=\"ds-active\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 9h18l-2-5H5z\"/><path d=\"M5 9v11h14V9\"/></svg>Mama Put Kitchen</a><a href=\"#\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"9\" cy=\"8\" r=\"4\"/><path d=\"M2 21v-1a7 7 0 0 1 14 0v1\"/></svg>Team</a></nav>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-nav{display:flex;flex-direction:column;gap:2px;width:216px;padding:12px;background:var(--ground);} .ds-nav-heading{font-size:0.75rem;font-weight:600;color:var(--ink-3);padding:6px 10px 4px;} .ds-nav a{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px 10px;border-radius:var(--r-md);color:var(--ink-2);text-decoration:none;font-weight:550;transition:background-color 120ms var(--ease-out),color 120ms var(--ease-out);} .ds-nav a svg{width:18px;height:18px;color:var(--ink-3);} .ds-nav a:hover{background:rgba(26,46,26,0.06);color:var(--ink);} .ds-nav a.ds-active{background:var(--surface);color:var(--forest);box-shadow:var(--shadow-card);} .ds-nav a.ds-active svg{color:var(--moss);} .ds-nav a:focus-visible{outline:2px solid var(--moss);outline-offset:2px;}"
+      "description": "Global navigation on the frosted deep sage rail (232px, 1024px and wider); the active item is a strong-wash block with a tomato-on-sage icon.",
+      "html": "<nav class=\"ds-rail\"><a href=\"#\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><path d=\"M9 8h6M9 12h6M9 16h6\"/></svg>Businesses</a><a href=\"#\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"9\" cy=\"8\" r=\"4\"/><path d=\"M2 21v-1a7 7 0 0 1 14 0v1\"/></svg>Team</a><span class=\"ds-rail-heading\">Recent businesses</span><a href=\"#\" class=\"ds-active\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 9h18l-2-5H5z\"/><path d=\"M5 9v11h14V9\"/></svg>Mama Put Kitchen</a></nav>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-rail{display:flex;flex-direction:column;gap:2px;width:232px;box-sizing:border-box;padding:20px 12px 16px;background:var(--glass-rail);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:inset -1px 0 0 var(--sage-wash-strong);} .ds-rail-heading{font-size:0.75rem;font-weight:600;color:var(--on-sage-3);padding:24px 12px 8px;} .ds-rail a{display:flex;align-items:center;gap:12px;min-height:38px;padding:8px 12px;border-radius:var(--r-md);color:var(--on-sage-2);text-decoration:none;font-weight:500;transition:background-color 120ms var(--ease-out),color 120ms var(--ease-out);} .ds-rail a svg{width:18px;height:18px;flex:none;} .ds-rail a:hover{background:var(--sage-wash);color:var(--white);} .ds-rail a.ds-active{background:var(--sage-wash-strong);color:var(--white);font-weight:600;box-shadow:inset 0 1px 0 var(--sage-wash-strong);} .ds-rail a.ds-active svg{color:var(--tomato-on-sage);} .ds-rail a:focus-visible{outline:2px solid var(--on-sage);outline-offset:2px;}"
     },
     {
       "name": "Status Badges",
       "kind": "chip",
       "refersTo": "badge",
-      "description": "Pill with a leading dot; tone fixed per status.",
-      "html": "<span class=\"ds-badge ds-good\">Licence active</span> <span class=\"ds-badge ds-warn\">Correction requested</span> <span class=\"ds-badge ds-bad\">Loss</span> <span class=\"ds-badge\">Draft, version 1</span>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-badge{display:inline-flex;align-items:center;gap:6px;font-size:0.8125rem;font-weight:550;line-height:1.2;padding:3px 9px;border-radius:999px;background:var(--surface-3);color:var(--ink-2);} .ds-badge::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;} .ds-good{color:var(--profit);background:var(--ok-wash);} .ds-warn{color:var(--warn);background:var(--warn-wash);} .ds-bad{color:var(--loss);background:var(--loss-wash);}"
+      "description": "Plain pill with no dot; tone fixed per status. On sage the pill is a dark well and the text carries the tone.",
+      "html": "<div class=\"ds-ground\"><span class=\"ds-badge ds-good\">Profit at the rounded price</span> <span class=\"ds-badge ds-warn\">Correction requested</span> <span class=\"ds-badge ds-bad\">Loss</span> <span class=\"ds-badge ds-info\">Submitted</span> <span class=\"ds-badge\">Draft, version 1</span></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-badge{display:inline-flex;align-items:center;font-size:0.8125rem;font-weight:550;line-height:1.2;padding:4px 12px;border-radius:999px;background:var(--surface-3);color:var(--ink-2);white-space:nowrap;} .ds-good{color:var(--ok-text);background:var(--ok-wash);} .ds-warn{color:var(--warn);background:var(--warn-wash);} .ds-bad{color:var(--loss);background:var(--loss-wash);} .ds-info{color:var(--info);background:var(--info-wash);}"
     },
     {
-      "name": "Card",
+      "name": "Glass Sheet with Ruled Table",
       "kind": "card",
-      "refersTo": "card",
-      "description": "White panel on the sage ground with a hairline-ring lift; header divided by a hairline.",
-      "html": "<section class=\"ds-card\"><div class=\"ds-card-head\"><h3>Direct cost</h3></div><div class=\"ds-card-body\">Ingredients per batch <strong>₦49,514.62</strong></div></section>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-card{background:var(--surface);border-radius:var(--r-lg);box-shadow:var(--shadow-card);max-width:420px;} .ds-card-head{padding:14px 18px;border-bottom:1px solid var(--line);} .ds-card-head h3{margin:0;font-size:0.875rem;font-weight:650;} .ds-card-body{padding:18px;color:var(--ink-2);} .ds-card-body strong{display:block;margin-top:4px;font-size:1.25rem;font-weight:650;letter-spacing:-0.015em;color:var(--ink);font-variant-numeric:tabular-nums;}"
+      "refersTo": "sheet",
+      "description": "Frosted off-white sheet with 16px corners, a glass edge and the Pane shadow, on the sage ground; the table inside is ruled like accounts. Nearly opaque and unblurred on phones and under reduced transparency.",
+      "html": "<div class=\"ds-ground\"><section class=\"ds-sheet\"><div class=\"ds-sheet-head\"><h3>Direct cost</h3></div><div class=\"ds-sheet-body\"><table class=\"ds-table\"><thead><tr><th>Ingredient</th><th class=\"ds-num\">Quantity</th><th class=\"ds-num\">Line cost</th></tr></thead><tbody><tr><td>Chicken (whole)</td><td class=\"ds-num\">4 kg</td><td class=\"ds-num\">₦37,142.86</td></tr><tr><td>Long grain rice</td><td class=\"ds-num\">3 kg</td><td class=\"ds-num\">₦5,520.00</td></tr></tbody><tfoot><tr><td>Ingredients per batch</td><td></td><td class=\"ds-num\">₦42,662.86</td></tr></tfoot></table></div></section></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-sheet{background:var(--glass);border:1px solid var(--glass-edge);border-radius:var(--r-lg);box-shadow:var(--shadow-pane);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);max-width:520px;} @media (max-width:640px),(prefers-reduced-transparency:reduce){.ds-sheet{background:var(--glass-strong);-webkit-backdrop-filter:none;backdrop-filter:none;}} .ds-sheet-head{padding:16px 20px;border-bottom:1px solid var(--line);} .ds-sheet-head h3{margin:0;font-size:0.9375rem;font-weight:650;letter-spacing:-0.01em;} .ds-sheet-body{padding:20px;} .ds-table{width:100%;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums;} .ds-table th{text-align:left;font-weight:600;font-size:0.8125rem;color:var(--ink-2);padding:12px 20px;border-bottom:1px solid var(--ink);white-space:nowrap;} .ds-table td{padding:12px 20px;border-bottom:1px solid var(--line);} .ds-table tbody tr:last-child td{border-bottom:0;} .ds-table .ds-num{text-align:right;white-space:nowrap;} .ds-table th:first-child,.ds-table td:first-child{padding-left:0;} .ds-table th:last-child,.ds-table td:last-child{padding-right:0;} .ds-table tfoot td{font-weight:650;border-top:1px solid var(--ink);border-bottom:3px double var(--ink);}"
     },
     {
-      "name": "Price Build-Up Bar",
+      "name": "Price Statement",
       "kind": "custom",
       "refersTo": "pricebar-track",
-      "description": "Signature: direct cost, overhead and profit end to end against a price tick; past the tick, open loss stripes overlay the cost so it stays readable.",
-      "html": "<figure class=\"ds-pb\"><div class=\"ds-pb-total\"><strong>₦3,500.00</strong><span>Selling price</span></div><div class=\"ds-pb-track\"><i class=\"ds-direct\" style=\"left:0;width:62%\">₦2,710</i><i class=\"ds-overhead\" style=\"left:62%;width:38%\">₦1,684</i><i class=\"ds-loss\" style=\"left:79.7%;width:20.3%\"></i><span class=\"ds-tick\" style=\"left:79.7%\"><span>Price ₦3,500</span></span></div><figcaption class=\"ds-pb-legend\"><span><b style=\"background:var(--slate)\"></b>Direct cost</span><span><b style=\"background:var(--gold)\"></b>Overhead</span><span class=\"ds-loss-text\"><b style=\"background:var(--loss)\"></b>Loss ₦893.59 per unit</span></figcaption></figure>",
-      "css": ":host{--forest:#1a2e1a;--forest-2:#24402a;--moss:#3d5c2e;--mist:#d8e4d2;--gold:#c9a84c;--slate:#637064;--ground:#f3f4f0;--surface:#fff;--surface-2:#f8f9f6;--surface-3:#eef0ea;--line:#e3e6df;--line-strong:#cdd3c9;--ink:#18201a;--ink-2:#4a544b;--ink-3:#687268;--on-forest:#f3f6ef;--on-forest-2:#b9c8b3;--profit:#3d5c2e;--ok-wash:#e9f1e4;--loss:#b42318;--loss-wash:#fdeceb;--warn:#8a5a00;--warn-wash:#fcf3dc;--r-sm:6px;--r-md:8px;--r-lg:12px;--ease-out:cubic-bezier(0.16,1,0.3,1);--shadow-card:0 1px 2px rgba(26,46,26,0.06),0 0 0 1px rgba(26,46,26,0.07);--font:'Inter Variable',Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-family:var(--font);font-size:0.875rem;color:var(--ink);} .ds-pb{margin:0;display:flex;flex-direction:column;gap:12px;max-width:560px;} .ds-pb-total{display:flex;align-items:baseline;gap:10px;} .ds-pb-total strong{font-size:2rem;font-weight:700;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;} .ds-pb-total span{color:var(--ink-3);} .ds-pb-track{position:relative;height:40px;margin-top:22px;border-radius:var(--r-md);background:var(--surface-3);} .ds-pb-track i{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 10px;color:#fff;font-style:normal;font-weight:650;font-size:0.8125rem;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;box-shadow:inset -2px 0 0 var(--surface);transition:width 500ms var(--ease-out),left 500ms var(--ease-out);} .ds-pb-track i.ds-direct{background:var(--slate);border-radius:var(--r-md) 0 0 var(--r-md);} .ds-pb-track i.ds-overhead{background:var(--gold);color:#2b2205;} .ds-pb-track i.ds-loss{background:repeating-linear-gradient(135deg,var(--loss) 0 5px,transparent 5px 10px);border-radius:0 var(--r-md) var(--r-md) 0;box-shadow:inset 0 0 0 2px var(--loss);z-index:1;} .ds-tick{position:absolute;top:-22px;bottom:-6px;width:2px;margin-left:-1px;background:var(--ink);} .ds-tick>span{position:absolute;bottom:calc(100% - 18px);right:6px;font-size:0.75rem;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums;} .ds-pb-legend{display:flex;gap:8px 20px;flex-wrap:wrap;font-size:0.8125rem;color:var(--ink-2);} .ds-pb-legend span{display:inline-flex;align-items:center;gap:7px;} .ds-pb-legend b{width:10px;height:10px;border-radius:3px;display:inline-block;} .ds-pb-legend .ds-loss-text{color:var(--loss);font-weight:600;}"
+      "description": "Signature: direct cost, overhead and profit end to end against a price tick, with the same build-up set beneath as a ruled statement closed by a double rule. Segments do not animate.",
+      "html": "<div class=\"ds-ground\"><section class=\"ds-sheet\"><figure class=\"ds-pb\"><div class=\"ds-pb-track\"><i class=\"ds-direct\" style=\"left:0;width:52.6%\">₦3,317</i><i class=\"ds-overhead\" style=\"left:52.6%;width:22.3%\">₦1,403</i><i class=\"ds-profit\" style=\"left:74.9%;width:25.1%\">₦1,581</i><span class=\"ds-tick\" style=\"left:100%\"><span>Price ₦6,300</span></span></div><figcaption class=\"ds-pb-legend\"><span><b style=\"background:var(--slate)\"></b>Direct cost ₦3,316.56</span><span><b style=\"background:var(--gold)\"></b>Overhead ₦1,402.58</span><span><b style=\"background:var(--profit)\"></b>Profit ₦1,580.86</span></figcaption><table class=\"ds-statement\"><thead><tr><td></td><th scope=\"col\">At the rounded price</th><th scope=\"col\" class=\"ds-share\">Share of price</th></tr></thead><tbody><tr><th scope=\"row\">Price per portion</th><td>₦6,300.00</td><td class=\"ds-share\">100%</td></tr><tr class=\"ds-less\"><th scope=\"row\">Less direct cost</th><td>(₦3,316.56)</td><td class=\"ds-share\">52.6%</td></tr><tr class=\"ds-less\"><th scope=\"row\">Less overhead, 22.3% of the price</th><td>(₦1,402.58)</td><td class=\"ds-share\">22.3%</td></tr><tr class=\"ds-total\"><th scope=\"row\">Profit per portion</th><td>₦1,580.86</td><td class=\"ds-share\">25.1%</td></tr></tbody></table></figure></section></div>",
+      "css": ":host{--sage-950:#1b251f;--sage-900:#2f4136;--sage-700:#445c4b;--sage-600:#587260;--sage-400:#9cae99;--ground:#c9d4c1;--ground-light:#d6dfce;--ground-deep:#bccab5;--paper:#faf8f2;--white:#fffdf9;--tomato:#d03a25;--tomato-deep:#b5301d;--tomato-on-sage:#ff9c82;--glass:color-mix(in srgb,var(--paper) 68%,transparent);--glass-strong:color-mix(in srgb,var(--paper) 92%,transparent);--glass-edge:color-mix(in srgb,var(--white) 78%,transparent);--glass-blur:blur(18px) saturate(1.35);--glass-rail:color-mix(in srgb,var(--sage-900) 90%,transparent);--shadow-pane:inset 0 1px 0 var(--glass-edge),0 14px 32px -18px color-mix(in srgb,var(--sage-950) 16%,transparent),0 2px 6px -2px color-mix(in srgb,var(--sage-950) 8%,transparent);--shadow-action:0 8px 16px -10px color-mix(in srgb,var(--tomato) 70%,transparent);--surface:#fffdf9;--surface-2:color-mix(in srgb,var(--sage-700) 7%,transparent);--surface-3:color-mix(in srgb,var(--sage-700) 13%,transparent);--line:color-mix(in srgb,var(--sage-950) 12%,transparent);--line-strong:color-mix(in srgb,var(--sage-950) 24%,transparent);--line-hover:color-mix(in srgb,var(--sage-950) 42%,transparent);--ink:#1b251f;--ink-2:#36413a;--ink-3:#434f47;--link:#38503f;--on-sage:#f7f5ee;--on-sage-2:#d3dfd0;--on-sage-3:#b7c8b5;--sage-wash:color-mix(in srgb,var(--on-sage) 9%,transparent);--sage-wash-strong:color-mix(in srgb,var(--on-sage) 16%,transparent);--sage-rule:color-mix(in srgb,var(--on-sage) 26%,transparent);--sage-well:color-mix(in srgb,var(--sage-950) 30%,transparent);--profit:#39704a;--loss:#9f1239;--loss-on-sage:#ffcfc6;--loss-wash:#fbe9ec;--loss-border:#ecc0c9;--warn:#6b4500;--warn-wash:#fbf1d8;--info:#285477;--info-wash:#e8f0f7;--ok-wash:#e4efe2;--ok-text:#234a2f;--good-on-sage:#b4e0a8;--slate:#58645d;--gold:#d2b26a;--on-gold:#2b2205;--r-sm:6px;--r-md:10px;--r-lg:16px;--r-xl:22px;--ease-out:cubic-bezier(0.16,1,0.3,1);--font:'Hanken Grotesk Variable','Hanken Grotesk',ui-sans-serif,system-ui,sans-serif;--font-display:'Newsreader Variable','Newsreader',ui-serif,Georgia,serif;font-family:var(--font);font-size:0.9375rem;line-height:1.45;color:var(--ink);} .ds-ground{padding:24px;border-radius:var(--r-sm);background:radial-gradient(58vmax 58vmax at 100% 0%,var(--ground-light),transparent 72%),radial-gradient(52vmax 52vmax at 0% 100%,var(--ground-deep),transparent 72%),var(--ground);} .ds-sheet{background:var(--glass);border:1px solid var(--glass-edge);border-radius:var(--r-lg);box-shadow:var(--shadow-pane);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);max-width:680px;padding:20px;} .ds-pb{margin:0;display:flex;flex-direction:column;gap:12px;} .ds-pb-track{position:relative;height:40px;margin-top:24px;border-radius:var(--r-sm);background:var(--surface-3);} .ds-pb-track i{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 12px;box-sizing:border-box;color:var(--white);font-style:normal;font-weight:650;font-size:0.8125rem;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;box-shadow:inset -2px 0 0 var(--paper);} .ds-pb-track i.ds-direct{background:var(--slate);border-radius:var(--r-sm) 0 0 var(--r-sm);} .ds-pb-track i.ds-overhead{background:var(--gold);color:var(--on-gold);} .ds-pb-track i.ds-profit{background:var(--profit);border-radius:0 var(--r-sm) var(--r-sm) 0;box-shadow:none;} .ds-pb-track i.ds-loss{background:repeating-linear-gradient(135deg,var(--loss) 0 5px,transparent 5px 10px);border-radius:0 var(--r-sm) var(--r-sm) 0;box-shadow:inset 0 0 0 2px var(--loss);z-index:1;} .ds-tick{position:absolute;top:-22px;bottom:-6px;width:2px;margin-left:-1px;background:var(--ink);z-index:2;} .ds-tick>span{position:absolute;bottom:calc(100% - 18px);right:6px;font-size:0.75rem;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums;} .ds-pb-legend{display:flex;gap:8px 20px;flex-wrap:wrap;font-size:0.8125rem;color:var(--ink-2);font-variant-numeric:tabular-nums;} .ds-pb-legend span{display:inline-flex;align-items:center;gap:8px;} .ds-pb-legend b{width:10px;height:10px;border-radius:2px;display:inline-block;} .ds-statement{width:100%;margin-top:8px;border-collapse:collapse;font-variant-numeric:tabular-nums;} .ds-statement th{font-weight:400;text-align:left;padding:8px 0;border-bottom:1px solid var(--line);} .ds-statement td{text-align:right;white-space:nowrap;padding:8px 0 8px 16px;border-bottom:1px solid var(--line);} .ds-statement thead th{font-size:0.8125rem;font-weight:600;color:var(--ink-2);text-align:right;padding:8px 0 8px 16px;border-bottom:1px solid var(--ink);} .ds-statement thead td{border-bottom:1px solid var(--ink);} .ds-statement .ds-less th,.ds-statement .ds-less td,.ds-statement .ds-share{color:var(--ink-2);} .ds-statement .ds-total th,.ds-statement .ds-total td{font-weight:650;font-size:1.0625rem;border-top:1px solid var(--ink);border-bottom:3px double var(--ink);} .ds-statement .ds-total td.ds-share{font-weight:400;font-size:0.9375rem;}"
     }
   ],
   "narrative": {
-    "northStar": "The Canon, in Forest and Gold",
-    "overview": "This is category-standard business software, built to the craft of Shopify admin and Stripe Dashboard, wearing Ellen Great's own colours and EG monogram. It carries no theme or metaphor. The structure is the familiar one: a forest top bar, a light sidebar for global navigation, horizontal tabs for the sections of one business, a page header with its primary action at the right, a strip of key figures, then cards and tables. The brand shows up in three places: the forest chrome, the moss and forest that carry every action and every profit, and gold reserved for overhead.\n\nDensity follows the user. Consultants at desks get compact 0.875rem body text, 34px controls and tables with 11px cell padding. Owners on Android phones get the same components restacked at a 900px breakpoint, with verdicts written as sentences (\"2 of 3 dishes lose money\") in the headline style. Every figure is set in Inter with tabular numerals so columns of naira line up.\n\nThe one signature is the price build-up bar. It turns each priced item into direct cost, overhead and profit laid end to end against a price tick, with any loss hatched in red past the tick. It appears wherever an item has a price, from the recipe page down to a 10px bar in a list row.",
+    "northStar": "Sage Glass",
+    "overview": "Every screen opens on a deep sage band of headline figures and then reads down like a set of accounts kept under glass. The ground is a light sage with two fixed blooms of the same hue, a deep sage rail holds the navigation at the left, and the band spans the main column with the page title, status, actions and three or four figures over a pale rule. Below it, frosted off-white sheets carry tables ruled like accounts. Tomato marks the primary action and the current tab. The EG monogram is Ellen Great's own, from ellengreat.com, and is unchanged.\n\nDensity follows the user. Consultants at laptops get 0.9375rem body text, 38px controls and tables with 12px cell padding. Owners on Android phones get the same parts restacked: the rail gives way to a slim top bar and a bottom tab bar, lists turn into labelled blocks, dialogs rise as bottom sheets, controls grow to 44px, and the sheets drop their blur and become nearly opaque. The owner's verdict is written as a sentence in the band (\"2 of 3 dishes lose money\"). Titles are set in Newsreader; everything worked with, and every figure, is set in Hanken Grotesk with tabular numerals so columns of naira line up.\n\nThe signature is the price statement. A build-up bar lays direct cost, overhead and profit end to end against a price tick, with any loss hatched in carmine past the tick, and beneath it the same figures are set as a ruled statement: the price, less direct cost, less overhead, and the profit closed with a double rule.\n\nThe stylesheet (`apps/web/src/styles.css`) is the single source of these values. It opens with a Hallmark stamp (the usehallmark.com design skill, v2.0.0; a restyle at app scope, with the navigation and the price statement kept) and one recorded waiver: the two ground blooms, kept to one hue and never animated, because frosted sheets need a ground with tone to pick up.",
     "keyCharacteristics": [
-      "Forest top bar (56px) with the cream-filled, gold-edged EG mark; light sage-tinted ground; white cards.",
-      "Inter only, tabular figures everywhere money appears, semibold (600–650) headings with slight negative tracking.",
-      "Cards lift by a hairline ring plus a one-pixel shadow, not by a border colour or a heavy drop shadow.",
-      "Meaning colours are fixed: moss is profit, red is loss, amber-brown is warning, blue is informational.",
-      "The price build-up bar is the one custom visual and it uses the same scale everywhere."
+      "A deep sage band opens every page: a Newsreader title, a pale rule, then large light tabular figures.",
+      "Frosted off-white sheets with 16px corners, a light edge and a soft shadow, on a sage ground. On phones the sheets are nearly opaque and unblurred.",
+      "Tables ruled like accounts: an ink rule under the headers, hairlines between rows, a single rule above and a double rule below totals.",
+      "Newsreader for titles, Hanken Grotesk for everything worked with. Weight 300 for large figures, 600 to 650 for headings and labels.",
+      "Tomato is the primary button, the current tab and the caret. Carmine is loss.",
+      "Slate, gold and green are direct cost, overhead and profit.",
+      "Rail at 1024px and wider; top bar and bottom tab bar below that."
     ],
     "rules": [
       {
-        "name": "The Gold Means Overhead Rule",
-        "body": "Gold is a data colour for overhead. It is not a button colour, link colour or decorative accent. The only other gold in the build is the EG mark's edge and the brief amber flash on recalculated figures.",
+        "name": "The Tomato Rule",
+        "body": "Tomato is the action colour: the primary button, the current tab, the caret. On sage it is tomato-on-sage and is only ever a line or an icon. Tomato never reports a loss, an error or a destructive action; those are carmine.",
         "section": "colors"
       },
       {
-        "name": "The Fixed Meanings Rule",
-        "body": "Moss means profit and red means loss on every surface. A figure, badge or bar segment cannot use either colour for any other purpose.",
+        "name": "The Gold Remainder Rule",
+        "body": "Gold has three places: the overhead series, the recalculated flash and the edge of the EG mark. It is no longer a rule, a marker or a focus colour, and it never fills a button or sets a word.",
         "section": "colors"
+      },
+      {
+        "name": "The Fixed Series Rule",
+        "body": "In bars, legends and statements, slate is direct cost, gold is overhead, green is profit and carmine is loss. An amount set in carmine is a loss; an amount set in green is a profit.",
+        "section": "colors"
+      },
+      {
+        "name": "The Loss on Sage Rule",
+        "body": "A loss shown inside the band uses loss-on-sage, for the title and for any figure. Loss carmine is for light surfaces.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Faces Rule",
+        "body": "Newsreader names things: h1, h2, band titles, dialog titles, empty-state titles, the wordmark and the sign-in line. Hanken Grotesk does the work: body, labels, tables, buttons, sheet headings and every figure. A number is never set in Newsreader on its own.",
+        "section": "typography"
+      },
+      {
+        "name": "The Fixed Step Rule",
+        "body": "Band titles and band figures use fixed sizes that step down once, at 640px. They do not scale fluidly with the viewport.",
+        "section": "typography"
+      },
+      {
+        "name": "The Light Figures Rule",
+        "body": "Weight 300 belongs to large figures on their own line: band figures and the price total. Nothing under 1.3125rem is set light.",
+        "section": "typography"
       },
       {
         "name": "The Tabular Figures Rule",
-        "body": "Every money amount, quantity and percentage uses tabular numerals and right-aligns in tables and numeric inputs.",
+        "body": "Every money amount, quantity and percentage uses tabular numerals and right-aligns in tables, statements and numeric inputs.",
         "section": "typography"
       },
       {
         "name": "The Sentence-Case Rule",
-        "body": "Headings, nav headings and table headers are sentence case at normal tracking. Hierarchy is carried by size and weight.",
+        "body": "Headings, navigation, tab labels and table headers are sentence case at normal tracking.",
         "section": "typography"
       },
       {
-        "name": "The No Card-in-Card Rule",
-        "body": "A figures strip placed inside a card loses its shadow and radius and becomes a band with hairlines above and below. Inside it, cells sit on a gap grid (20px column gap, 128px minimum columns, 12px vertical padding) with no dividers between them, so wrapped rows stay aligned.",
+        "name": "The Band First Rule",
+        "body": "Every page opens with one band. A page nested in a business joins that business's band; it never draws a second one.",
+        "section": "layout"
+      },
+      {
+        "name": "The One Headline Rule",
+        "body": "Only the first band figure is enlarged, and only when it is a money headline. Counts of one kind are all set at the same size.",
+        "section": "layout"
+      },
+      {
+        "name": "The Glass Sheet Rule",
+        "body": "A sheet is sheet glass with a glass-edge border, 16px corners, the frost and the Pane shadow. All four go together; do not use one without the others.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Solid on Phones Rule",
+        "body": "At 640px and below, and under reduced transparency, a sheet is strong glass with no blur. Text on a sheet must stay readable in that state as well as the frosted one.",
+        "section": "elevation"
+      },
+      {
+        "name": "The No Sheet-in-Sheet Rule",
+        "body": "A figures strip placed inside a sheet loses its border, fill, radius, shadow and blur and becomes a band ruled with hairlines above and below, on a 128px minimum-column grid.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Still Ground Rule",
+        "body": "The ground has two blooms, both sage, both fixed to the viewport. They are never animated and no second hue is added.",
         "section": "elevation"
       }
     ],
     "dos": [
-      "**Do** use forest (#1a2e1a) for every primary button and for the top bar. There is one primary button per page header, at the right.",
-      "**Do** set every money amount in Inter with tabular figures, right-aligned in tables and numeric inputs.",
-      "**Do** show the price build-up bar (or its MiniBar) on every priced item, scaled to the larger of price and cost, with loss hatched past the price tick.",
-      "**Do** lift cards with the Card shadow (hairline ring plus 1px drop) on the sage ground, and turn a figures strip inside a card into a ruled band.",
-      "**Do** keep moss for profit and loss red (#b42318) for loss on every surface, paired with their washes for badges and banners.",
-      "**Do** focus with a 2px moss outline (inputs use a moss border plus a 3px 18% moss halo)."
+      "**Do** open every page with the sage band: a Newsreader title, the pale rule, headline figures.",
+      "**Do** put content on glass sheets with 16px corners, a glass-edge border, the frost and the Pane shadow, on the sage ground.",
+      "**Do** make sheets nearly opaque and unblurred at 640px and below and under reduced transparency.",
+      "**Do** fill the primary action with tomato, and mark the current tab with a tomato underline.",
+      "**Do** rule tables like accounts: an ink rule under the headers, hairlines between rows, a single rule above and a double rule below any total.",
+      "**Do** set every money amount in Hanken Grotesk with tabular figures, right-aligned in tables, statements and numeric inputs.",
+      "**Do** show the build-up bar or its MiniBar on every priced item, scaled to the larger of price and cost, with loss hatched past the price tick.",
+      "**Do** turn lists that owners read on a phone into labelled blocks at 640px and below, and let dialogs rise as bottom sheets.",
+      "**Do** keep controls at 44px on coarse pointers.",
+      "**Do** focus with a 2px ink outline on light surfaces and a 2px on-sage outline on sage."
     ],
     "donts": [
-      "**Don't** use gold for buttons, links, focus or decoration. In data, gold means overhead.",
-      "**Don't** introduce a blue primary or grey-only chrome. Info blue is for informational badges and banners only.",
-      "**Don't** bring the website's Cormorant Garamond or DM Mono into the app. Inter is the only face (monospace only for secrets).",
+      "**Don't** use tomato for a loss, an error or a destructive action. Those are carmine.",
+      "**Don't** use gold as a rule, a marker, a button fill or a text colour. It is overhead, the recalculated flash and the logo's edge.",
+      "**Don't** use loss carmine on sage. Use loss-on-sage there.",
+      "**Don't** set figures, labels, tables or buttons in Newsreader. It is for titles.",
+      "**Don't** set small text in the light weight. Weight 300 is for large figures on their own line.",
+      "**Don't** scale band titles or figures fluidly. They step once, at 640px.",
+      "**Don't** put a glass sheet inside a glass sheet, or give a table its own glass.",
+      "**Don't** animate the ground blooms or add a bloom in another hue.",
       "**Don't** draw a loss as a slice inside the price. It runs hatched beyond the price tick.",
-      "**Don't** nest a shadowed card inside another card.",
-      "**Don't** use themed or metaphorical visual concepts. The look is the category standard in Ellen Great's colours and mark."
+      "**Don't** fill table headers or stripe table rows. The rules carry the structure.",
+      "**Don't** introduce a blue primary. Info blue is for informational badges and banners only."
     ]
   }
 }

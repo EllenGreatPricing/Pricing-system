@@ -1,12 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { ENGINE_VERSION } from '@egf/engine';
 import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
-import { paging, parse, uuid } from '../lib/validate';
-import { buildCostingSnapshot } from '../services/snapshot';
-import { conflict, notFound } from '../errors';
+import { advanceEngagement } from '../lib/engagement';
+import { paging, parse, period, uuid } from '../lib/validate';
+import { ANALYSIS_REPORT_TYPES, REPORT_TYPES, buildReportContent } from '../services/snapshot';
+import { AppError, badRequest, conflict, notFound } from '../errors';
 import type { Queryable } from '../db/types';
 
 const REPORT = { auth: 'staff', business: { param: 'id', entity: 'reports' } } as const;
@@ -22,21 +24,31 @@ function expectStatus(r: { status: string }, allowed: string[], action: string) 
   if (!allowed.includes(r.status)) throw conflict(`Cannot ${action} a report that is ${r.status}`, 'INVALID_TRANSITION');
 }
 
+const needsPeriod = (type: string) => (ANALYSIS_REPORT_TYPES as readonly string[]).includes(type);
+
 export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
   route(app, 'POST', '/v1/reports', { auth: 'staff', business: { param: 'businessId', from: 'body' } }, async (req, reply) => {
     const body = parse(
       z.object({
         businessId: uuid,
-        type: z.enum(['costing', 'pricing', 'profitability', 'menu_engineering', 'summary']),
+        type: z.enum(REPORT_TYPES),
         title: z.string().min(1).max(200),
+        // The month a Phase 3 report covers (spec 3.7).
+        period: period.nullable().optional(),
+        // Consultant observations and recommendations shown to the client (spec 3.7). Never internal notes.
+        observations: z.string().max(10000).nullable().optional(),
       }),
       req.body,
     );
+    if (needsPeriod(body.type) && !body.period) throw badRequest('Choose the month this report covers', { period: 'Required' });
+    const id = randomUUID();
     const row = await req.tx(async (q) => {
       const r = (
-        await q.query(`INSERT INTO reports (business_id, type, title, created_by) VALUES ($1, $2, $3, $4) RETURNING *`, [
-          req.businessId, body.type, body.title, req.auditActor().actorId,
-        ])
+        await q.query(
+          `INSERT INTO reports (id, series_id, business_id, type, title, period, observations, created_by)
+           VALUES ($1, $1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+          [id, req.businessId, body.type, body.title, body.period ?? null, body.observations ?? null, req.auditActor().actorId],
+        )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.create', entity: 'reports', entityId: r.id, after: r });
       return r;
@@ -49,7 +61,7 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
     return req.tx(async (q) => ({
       items: (
         await q.query(
-          `SELECT id, type, title, version_no, status, created_by, approved_by, approved_at, released_at, updated_at
+          `SELECT id, series_id, supersedes_id, type, title, period, version_no, status, created_by, approved_by, approved_at, released_at, updated_at
            FROM reports WHERE business_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
           [req.businessId, limit, offset],
         )
@@ -65,13 +77,36 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
     }),
   );
 
+  // Title, month and observations can change until the report is submitted for review.
+  route(app, 'PATCH', '/v1/reports/:id', REPORT, async (req) => {
+    const body = parse(
+      z.object({ title: z.string().min(1).max(200).optional(), period: period.nullable().optional(), observations: z.string().max(10000).nullable().optional() }),
+      req.body,
+    );
+    return req.tx(async (q) => {
+      const id = (req.params as { id: string }).id;
+      const r = await lockReport(q, id);
+      expectStatus(r, ['draft', 'rejected'], 'edit');
+      const next = { title: body.title ?? r.title, period: body.period === undefined ? r.period : body.period, observations: body.observations === undefined ? r.observations : body.observations };
+      if (needsPeriod(r.type) && !next.period) throw badRequest('Choose the month this report covers', { period: 'Required' });
+      const after = (await q.query('UPDATE reports SET title = $2, period = $3, observations = $4 WHERE id = $1 RETURNING *', [id, next.title, next.period, next.observations])).rows[0];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.update', entity: 'reports', entityId: id, before: { title: r.title, period: r.period, observations: r.observations }, after: next });
+      return after;
+    });
+  });
+
   // Freeze the figures for review. A rejected report comes back as a new version.
   route(app, 'POST', '/v1/reports/:id/submit', REPORT, async (req) =>
     req.tx(async (q) => {
       const id = (req.params as { id: string }).id;
       const r = await lockReport(q, id);
       expectStatus(r, ['draft', 'rejected'], 'submit');
-      const content = await buildCostingSnapshot(q, req.businessId!);
+      const content = await buildReportContent(q, req.businessId!, r);
+      if (content.blockers.length) {
+        throw new AppError(409, 'REPORT_NOT_READY', 'This report cannot be submitted until every figure in it is calculated', {
+          blockers: content.blockers.slice(0, 10).join(' | '),
+        });
+      }
       const after = (
         await q.query(
           `UPDATE reports SET status = 'review', content = $2, rejection_reason = NULL,
@@ -80,6 +115,7 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
           [id, JSON.stringify(content)],
         )
       ).rows[0];
+      await advanceEngagement(q, req.businessId!, 'internal_review_and_approval');
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.submit', entity: 'reports', entityId: id, before: { status: r.status }, after: { status: 'review', version_no: after.version_no } });
       return after;
     }),
@@ -117,12 +153,13 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       const r = await lockReport(q, id);
       expectStatus(r, ['approved'], 'release');
       const after = (await q.query(`UPDATE reports SET status = 'released', released_at = now() WHERE id = $1 RETURNING *`, [id])).rows[0];
-      await q.query(`UPDATE businesses SET engagement_status = 'report_released' WHERE id = $1`, [req.businessId]);
+      // Forward only: a later engagement stage (activated, completed) is never pulled back.
+      await advanceEngagement(q, req.businessId!, 'ready_for_handover');
       const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
       await q.query(
         `INSERT INTO notifications (recipient_type, recipient, business_id, template, payload, status, sent_at)
          VALUES ('email', $1, $2, 'report_released', $3, 'sent', now())`,
-        [b.contact_email, req.businessId, JSON.stringify({ title: r.title })],
+        [b.contact_email, req.businessId, JSON.stringify({ title: r.title, version: r.version_no })],
       );
       await mailer.send({ to: b.contact_email, template: 'report_released', subject: `New report: ${r.title}`, text: `A new report, "${r.title}", is ready in your workspace.` });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.release', entity: 'reports', entityId: id });
@@ -144,12 +181,37 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
     });
   });
 
+  // An approved or released report never changes. An update is a new version in the same
+  // series, started as a draft; the earlier version stays as it was (spec 1.12).
+  route(app, 'POST', '/v1/reports/:id/revise', REPORT, async (req, reply) => {
+    const row = await req.tx(async (q) => {
+      const id = (req.params as { id: string }).id;
+      const r = await lockReport(q, id);
+      expectStatus(r, ['approved', 'released'], 'revise');
+      const series = r.series_id ?? r.id;
+      const latest = (await q.query('SELECT id, version_no, status FROM reports WHERE series_id = $1 ORDER BY version_no DESC LIMIT 1', [series])).rows[0];
+      if (latest.id !== r.id) throw conflict(`Version ${latest.version_no} of this report already exists (${latest.status})`, 'NEWER_VERSION_EXISTS');
+      const next = (
+        await q.query(
+          `INSERT INTO reports (id, series_id, supersedes_id, business_id, type, title, period, observations, version_no, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+          [randomUUID(), series, r.id, req.businessId, r.type, r.title, r.period, r.observations, r.version_no + 1, req.auditActor().actorId],
+        )
+      ).rows[0];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.revise', entity: 'reports', entityId: next.id, after: { supersedes: r.id, version_no: next.version_no } });
+      return next;
+    });
+    return reply.code(201).send(row);
+  });
+
+  // Every version in this report's series, oldest first. Each id opens with GET /v1/reports/:id.
   route(app, 'GET', '/v1/reports/:id/versions', REPORT, async (req) =>
     req.tx(async (q) => ({
       items: (
         await q.query(
-          `SELECT id, version_no, engine_version, approved_by, approved_at FROM versions
-           WHERE entity = 'reports' AND entity_id = $1 ORDER BY version_no`,
+          `SELECT r.id, r.version_no, r.status, r.approved_by, r.approved_at, r.released_at, r.snapshot_version_id, v.engine_version
+           FROM reports r LEFT JOIN versions v ON v.id = r.snapshot_version_id
+           WHERE r.series_id = (SELECT series_id FROM reports WHERE id = $1) ORDER BY r.version_no`,
           [(req.params as { id: string }).id],
         )
       ).rows,
@@ -157,10 +219,15 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
   );
 
   // ── Client: released reports only (also enforced by a restrictive RLS policy) ──
+  // Earlier released versions stay listed beside the latest one (spec 1.12).
   route(app, 'GET', '/v1/me/reports', { auth: 'client' }, async (req) =>
     req.tx(async (q) => ({
       items: (
-        await q.query(`SELECT id, type, title, version_no, released_at FROM reports WHERE status = 'released' ORDER BY released_at DESC`)
+        await q.query(
+          `SELECT r.id, r.series_id, r.type, r.title, r.period, r.version_no, r.released_at,
+                  NOT EXISTS (SELECT 1 FROM reports n WHERE n.series_id = r.series_id AND n.status = 'released' AND n.version_no > r.version_no) AS latest
+           FROM reports r WHERE r.status = 'released' ORDER BY r.released_at DESC`,
+        )
       ).rows,
     })),
   );
@@ -169,13 +236,15 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
     req.tx(async (q) => {
       const r = (
         await q.query(
-          `SELECT r.id, r.type, r.title, r.version_no, r.released_at, v.snapshot AS content, v.engine_version
+          `SELECT r.id, r.series_id, r.type, r.title, r.period, r.version_no, r.released_at, v.snapshot AS content, v.engine_version
            FROM reports r JOIN versions v ON v.id = r.snapshot_version_id
            WHERE r.id = $1 AND r.status = 'released'`,
           [(req.params as { id: string }).id],
         )
       ).rows[0];
       if (!r) throw notFound('Report');
+      // Spec 1.11: report views by the client are part of the audit trail.
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.view', entity: 'reports', entityId: r.id, after: { version_no: r.version_no } });
       return r;
     }),
   );

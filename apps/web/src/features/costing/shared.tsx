@@ -2,7 +2,28 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Banner, useToast } from '../../components/ui';
 import { canEdit, type Scope } from '../../lib/scope';
 
-export const UNITS = ['g', 'kg', 'mg', 'oz', 'lb', 'ml', 'l', 'cl', 'tsp', 'tbsp', 'cup', 'pc', 'each', 'dozen'];
+export const UNITS = ['g', 'kg', 'mg', 'oz', 'lb', 'ml', 'l', 'cl', 'tsp', 'tbsp', 'cup', 'pc', 'each', 'portion', 'item', 'dozen'];
+
+export const COSTING_METHODS = [
+  { value: 'standard', label: 'Standard purchase cost', hint: 'Price ÷ quantity bought. No trimming loss.' },
+  { value: 'yield_adjusted', label: 'Yield-adjusted cost', hint: 'Uses the yield % to cost only the usable part.' },
+  { value: 'direct_usable', label: 'Direct usable cost', hint: 'Price ÷ the usable quantity you measured.' },
+] as const;
+export type CostingMethod = (typeof COSTING_METHODS)[number]['value'];
+export const costingMethodLabel = (m: string | null | undefined) => COSTING_METHODS.find((x) => x.value === m)?.label ?? '—';
+
+export const FREQUENCIES = [
+  { value: 'monthly', label: 'This month only' },
+  { value: 'weekly', label: 'Every week' },
+  { value: 'quarterly', label: 'Every quarter' },
+  { value: 'annual', label: 'Every year' },
+] as const;
+
+export const MARGIN_STATUS: Record<string, string> = {
+  target_achieved: 'Target margin achieved',
+  above_target: 'Margin above target',
+  below_target: 'Margin below target',
+};
 
 export type Recalculated = { entity: 'ingredients' | 'recipes' | 'pricing'; id: string; ok: boolean; errors?: { code: string; message: string }[] }[];
 
@@ -24,6 +45,11 @@ export type Ingredient = {
   supplier: string | null;
   cost_per_standard_unit: string | null;
   usable_unit_cost: string | null;
+  costing_method: CostingMethod;
+  purchased_std_qty: string | null;
+  loss_pct: string | null;
+  notes: string | null;
+  calc_errors: { code: string; message: string }[] | null;
   stale: boolean;
   row_version: number;
 };
@@ -52,6 +78,11 @@ export type Pricing = {
   current_profit?: string | null;
   current_margin_pct?: string | null;
   current_status?: string | null;
+  packaging_cost_pct?: string | null;
+  overhead_pct?: string | null;
+  direct_cost_pct?: string | null;
+  total_cost_pct?: string | null;
+  margin_status?: string | null;
   calc_errors: { code: string; message: string }[] | null;
   stale: boolean;
   row_version: number;
@@ -66,6 +97,10 @@ export type Recipe = {
   expected_saleable_output: string;
   output_unit: string;
   portion_size: string | null;
+  description: string | null;
+  preparation: string | null;
+  notes: string | null;
+  changed_since_approval: boolean;
   version_no: number;
   status: 'draft' | 'approved';
   ingredient_cost: string | null;
@@ -82,7 +117,7 @@ export type Recipe = {
 
 export type RecipeFull = Recipe & {
   lines: { id: string; ingredient_id: string; ingredient_name: string; qty: string; unit: string; line_cost: string | null }[];
-  directCosts: { id: string; kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unit_cost: string }[];
+  directCosts: { id: string; kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unit_cost: string; purchase_qty: string | null; purchase_price: string | null }[];
   pricing: Pricing | null;
 };
 
@@ -131,4 +166,9 @@ export function ReadOnlyNotice({ scope }: { scope: Scope }) {
 export const opt = (v: string) => (v.trim() === '' ? null : v.trim());
 
 /** Decimal string for an input: '5000.0000' → '5000', '12.5000' → '12.5', '10' → '10'. */
-export const trimZeros = (v: string | null | undefined) => (v == null ? '' : v.includes('.') ? v.replace(/0+$/, '').replace(/.$/, '') : v);
+export const trimZeros = (v: string | null | undefined) => (v == null ? '' : v.includes('.') ? v.replace(/0+$/, '').replace(/\.$/, '') : v);
+
+/** A typed decimal that the API will accept: digits with at most one point. */
+export const isDecimal = (v: string) => /^\d+(\.\d+)?$/.test(v.trim());
+/** Strictly above zero. */
+export const isPositive = (v: string) => isDecimal(v) && !/^0+(\.0+)?$/.test(v.trim());

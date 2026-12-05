@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, NavLink, useLocation } from 'react-router';
+import { ArrowLeft } from 'lucide-react';
 import { errorMessage } from '../lib/api';
 import { humanize } from '../lib/format';
 
@@ -45,7 +47,8 @@ export function NumberInput({ value, onChange, ...rest }: Omit<React.InputHTMLAt
       className="input num"
       inputMode="decimal"
       value={value}
-      onChange={(e) => onChange(e.target.value.replace(/[^\d.\-]/g, ''))}
+      // Costs, quantities and prices are never negative: digits and a single decimal point only.
+      onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, '').replace(/^([^.]*\.)(.*)$/, (_m, a: string, b: string) => a + b.replace(/\./g, '')))}
     />
   );
 }
@@ -69,6 +72,11 @@ const TONES: Record<string, 'good' | 'warn' | 'bad' | 'info' | undefined> = {
   review: 'info', running: 'info', queued: 'info', pending: 'warn', draft: undefined, correction_requested: 'warn',
   suspended: 'warn', break_even: 'warn', stale: 'warn', invited: 'warn', expired: 'bad', rejected: 'bad', loss: 'bad',
   failed: 'bad', archived: undefined, deactivated: 'bad', disabled: 'bad', none: undefined,
+  // engagement statuses (spec 1.8)
+  new_client: undefined, onboarding_initiated: 'info', information_pending: 'warn', information_submitted: 'info',
+  under_internal_review: 'info', assessment_in_progress: 'info', internal_review_and_approval: 'info',
+  ready_for_handover: 'good', client_workspace_activated: 'good', completed: 'good',
+  target_achieved: 'good', above_target: 'good', below_target: 'warn',
 };
 
 export function Status({ value, label }: { value: string | null | undefined; label?: string }) {
@@ -112,8 +120,14 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
 }
 
 export function Tabs({ items }: { items: { to: string; label: string; end?: boolean }[] }) {
+  const ref = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  // On a phone the row scrolls sideways: keep the current section in view.
+  useEffect(() => {
+    ref.current?.querySelector('.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [pathname]);
   return (
-    <nav className="tabs" aria-label="Sections">
+    <nav className="tabs" aria-label="Sections" ref={ref}>
       {items.map((i) => (
         <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => (isActive ? 'active' : undefined)}>
           {i.label}
@@ -125,6 +139,7 @@ export function Tabs({ items }: { items: { to: string; label: string; end?: bool
 
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -132,11 +147,11 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} className={wide ? 'modal wide' : 'modal'} onClose={onClose} onCancel={onClose}>
+    <dialog ref={ref} className={wide ? 'modal wide' : 'modal'} aria-labelledby={titleId} onClose={onClose} onCancel={onClose}>
       {open && (
         <>
           <div className="modal-head">
-            <h3>{title}</h3>
+            <h3 id={titleId}>{title}</h3>
             <Button variant="ghost" onClick={onClose} aria-label="Close">Close</Button>
           </div>
           <div className="modal-body">{children}</div>
@@ -147,9 +162,9 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   );
 }
 
-export function Figures({ items }: { items: { label: string; value: ReactNode }[] }) {
+export function Figures({ items, nowrap }: { items: { label: string; value: ReactNode }[]; nowrap?: boolean }) {
   return (
-    <dl className="figures">
+    <dl className={nowrap ? 'figures wide' : 'figures'}>
       {items.map((i) => (
         <div key={i.label}>
           <dt>{i.label}</dt>
@@ -158,6 +173,84 @@ export function Figures({ items }: { items: { label: string; value: ReactNode }[
       ))}
     </dl>
   );
+}
+
+// ── Page band ─────────────────────────────────────────────────────────
+export type BandFigure = { label: string; value: ReactNode; note?: ReactNode; tone?: 'loss' };
+type BandContent = {
+  title: ReactNode;
+  /** Colours the title red: an owner verdict that reports a loss. */
+  loss?: boolean;
+  sub?: ReactNode;
+  back?: { to: string; label: string };
+  badges?: ReactNode;
+  actions?: ReactNode;
+  figures?: BandFigure[];
+  /** Counts of one kind, all set at the same size. */
+  evenFigures?: boolean;
+};
+
+/**
+ * undefined: no enclosing band, so a page draws its own.
+ * null: an enclosing band exists but has not mounted yet.
+ */
+const BandSlot = createContext<HTMLElement | null | undefined>(undefined);
+export const BandSlotProvider = BandSlot.Provider;
+
+function FigureList({ figures, even }: { figures: BandFigure[]; even?: boolean }) {
+  return (
+    <dl className={even ? 'band-figures even' : 'band-figures'}>
+      {figures.map((f) => (
+        <div key={f.label}>
+          <dt>{f.label}</dt>
+          <dd className={f.tone}>{f.value}{f.note && <small>{f.note}</small>}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function BandBody({ title, loss, sub, back, badges, actions, figures, evenFigures, level }: BandContent & { level: 1 | 2 }) {
+  const Heading = level === 1 ? 'h1' : 'h2';
+  return (
+    <>
+      {back && <Link to={back.to} className="band-back"><ArrowLeft aria-hidden />{back.label}</Link>}
+      <div className="band-head">
+        <div>
+          <div className="band-title"><Heading className={loss ? 'loss' : figures && typeof title === 'string' && !back ? 'verdict' : undefined}>{title}</Heading>{badges}</div>
+          {sub && <p className="sub">{sub}</p>}
+        </div>
+        {actions && <div className="row band-actions">{actions}</div>}
+      </div>
+      {figures && figures.length > 0 && <FigureList figures={figures} even={evenFigures} />}
+    </>
+  );
+}
+
+/** The forest band that opens every page: title, status, actions and the headline figures. */
+export function PageBand({ tabs, slotRef, ...content }: BandContent & { tabs?: { to: string; label: string; end?: boolean }[]; slotRef?: (el: HTMLElement | null) => void }) {
+  return (
+    <header className="band">
+      <BandBody {...content} level={1} />
+      {slotRef && <div className="band-slot" ref={slotRef} />}
+      {tabs && <Tabs items={tabs} />}
+    </header>
+  );
+}
+
+/** Headline counts a section adds to the band it sits under. Draws nothing where there is no band above it. */
+export function BandFigures({ figures }: { figures: BandFigure[] }) {
+  const slot = useContext(BandSlot);
+  if (!slot || figures.length === 0) return null;
+  return createPortal(<FigureList figures={figures} even />, slot);
+}
+
+/** A page's own heading and figures. Inside a business it joins that business's band; elsewhere it is the band. */
+export function BandDetail(content: BandContent) {
+  const slot = useContext(BandSlot);
+  if (slot === undefined) return <PageBand {...content} />;
+  if (slot === null) return null;
+  return createPortal(<div className="band-detail"><BandBody {...content} level={2} /></div>, slot);
 }
 
 // ── Toasts ────────────────────────────────────────────────────────────

@@ -1,34 +1,31 @@
 ## Scope
 
-`apps/web`: staff console (`/staff`), client portal (`/portal`), onboarding (`/onboarding`), sign-in and password pages. Mode: Operate. Build path: code-led.
+`apps/web`: staff console (`/staff`), client portal (`/portal`), onboarding (`/onboarding`), sign-in and password pages. Mode: Operate. Build path: code-led. Redesign of 2 Dec 2026: the user found the earlier canon look plain and chose "Statement".
 
-Cited adaptations:
-- **Navigation:** the sidebar carries global navigation (businesses, team, activity log, recent businesses). A business's own sections (overview, onboarding, ingredients, recipes and pricing, overhead, sales, analysis, reports) are horizontal tabs, because every section is scoped to the one business being worked on.
-- **Top bar:** the top bar names the current business as a plain label, not a switcher; switching happens through the sidebar's business list. A real switcher is deferred until staff hold more than a dozen businesses.
-- **Owner verdicts:** these use today's selling price where one is recorded (API `current_*` fields), and the assessed price, labelled as such, where none is.
+- **Navigation:** a forest rail at 1024px and wider (global navigation, recent businesses, account). Below that, a slim forest top bar and a bottom tab bar. A business's sections stay horizontal tabs, now inside the page band.
+- **Owner verdicts:** today's selling price where one is recorded, the assessed price (labelled) where none is.
 
 ## Audience and job
 
-- **Consultants:** on laptops; dense costing data entry and review.
-- **Owners:** on Android phones; for each dish they need to know whether it makes or loses money and what to charge.
+- **Consultants:** laptops; dense costing data entry and review.
+- **Owners:** Android phones; whether each dish makes or loses money and what to charge.
 
 ## Constraints
 
-- Brand colours and the EG logo come from ellengreat.com.
-- Fonts: Inter only (user's choice).
-- Quality bar: Shopify admin and Stripe Dashboard.
-- Must keep every route, feature, permission and API call already built.
+- Brand colours and the EG mark from ellengreat.com. No themed or metaphorical concept (standing preference).
+- Every route, feature, permission and API call stays as built.
+- The four pending client decisions are not touched.
 
 ## Direction contract
 
-THESIS: Category-standard business software (the canon), executed at Shopify-admin and Stripe-dashboard craft in Ellen Great's forest, moss and gold. It refuses the themed concepts the user rejected, and refuses the generic grey SaaS kit whose only brand is a blue button.
+THESIS: Every screen opens on a forest band, which carries the headline figures wherever the page has figures of its own, and then reads down like a set of accounts. It refuses the grey admin kit of white rounded cards on a pale ground with a coloured top bar.
 
-OWN-WORLD: Forest `#1A2E1A` top bar carrying the gold-edged EG mark and the current business as a label. Light sidebar on a `#F3F4F0` sage-tinted ground; white cards with 12px radius and a hairline border plus a soft one-pixel lift. Inter throughout with tabular figures. Primary buttons in forest; gold `#C9A84C` only for overhead data and the logo's edge (focus ring and selection use moss and mist); moss for profit, red for loss, amber for warnings.
+OWN-WORLD: Deep forest rail and forest page band; warm paper ground; white sheets with square-ish 6px corners and hairline borders, no drop shadows. Hanken Grotesk, with large light (300) tabular figures in the band over a gold hairline. Tables ruled like accounts: ink rule under headers, single rule above and double rule below totals. Slate, gold and moss for direct cost, overhead and profit; red for loss.
 
-STORY: Staff see each business's state and the figures that need attention, then edit inline. Owners open the portal and see which dishes lose money and what to charge, then act or read the released report.
+STORY: Staff see a business's state and headline figures first, then edit in the sheets below. Owners open the portal, read the verdict in the band, then open a dish or a released report.
 
-FIRST VIEWPORT: Forest top bar of 56px with the logo, business name and account menu. A 240px sidebar of global navigation (businesses, team, activity log, recent businesses); a business's sections are tabs. The page header holds the title and primary action at the right. Below it, a row of key figures, then the main card or table. The recipe page leads with the price build-up card. The portal home leads with "2 of 3 dishes lose money" and the dish verdict list.
+FIRST VIEWPORT: Rail 224px at the left with the EG mark, navigation and account. The band spans the main column: breadcrumb link, page title in light type, status badges, actions at the right, a gold hairline, then three or four headline figures and, inside a business, the section tabs along the band's bottom edge. White sheets follow. On a phone: slim top bar, band with the verdict sentence and counts, dish list, bottom tab bar.
 
-FORM: canon (standing exit), the category standard. User benchmarks: Shopify admin and Stripe Dashboard. Signature move: the price build-up bar. It is scaled to whichever is larger, the price or the cost. A price tick marks the price, and any loss runs hatched beyond the tick. Today's price, when it differs, gets its own compact bar built at that price, because overhead moves with price. It is shown on every priced item. seed: e46342d30cbce338
+FORM: annual report and audited accounts (highlights page and statement table), candidate 3 of 7. Signature move: the price statement, the build-up bar with the price, less direct cost, less overhead, and profit set as a ruled statement beneath it. seed:55d881fd0bd733af
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance

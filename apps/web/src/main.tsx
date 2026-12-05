@@ -1,45 +1,58 @@
-import { StrictMode } from 'react';
+import { StrictMode, Suspense, lazy, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, RouterProvider, useParams, useRouteError } from 'react-router';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ApiError, useSessionKind } from './lib/api';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ApiError, isStale, onSessionChange, useSessionKind } from './lib/api';
 import { useMe, type ClientMe, type Scope } from './lib/scope';
-import { Loading, ToastProvider } from './components/ui';
+import { BandSlotProvider, Loading, PageBand, ToastProvider } from './components/ui';
 import { BrandMark } from './components/Brand';
-import '@fontsource-variable/inter';
+import '@fontsource-variable/hanken-grotesk';
+import '@fontsource-variable/newsreader/opsz.css';
 import './styles.css';
 
 import { Login } from './pages/public/Login';
-import { ResetPassword } from './pages/public/ResetPassword';
-import { Onboarding } from './pages/public/Onboarding';
-import { StaffLayout } from './pages/staff/StaffLayout';
-import { Businesses } from './pages/staff/Businesses';
 import { BusinessWorkspace, useWorkspace } from './pages/staff/BusinessWorkspace';
-import { Overview } from './pages/staff/Overview';
-import { OnboardingReview } from './pages/staff/OnboardingReview';
-import { StaffReports } from './pages/staff/StaffReports';
-import { Team } from './pages/staff/Team';
-import { AuditPage } from './pages/staff/AuditPage';
-import { PortalLayout } from './pages/portal/PortalLayout';
-import { PortalHome } from './pages/portal/PortalHome';
-import { PortalReports } from './pages/portal/PortalReports';
-import { PortalReportView } from './pages/portal/PortalReportView';
-import { PortalSales } from './pages/portal/PortalSales';
-import { IngredientsView } from './features/costing/IngredientsView';
-import { RecipesView } from './features/costing/RecipesView';
-import { RecipeDetailView } from './features/costing/RecipeDetailView';
-import { OverheadView } from './features/costing/OverheadView';
-import { SalesView } from './features/costing/SalesView';
-import { AnalysisView } from './features/costing/AnalysisView';
 
-const queryClient = new QueryClient({
+// Each area loads when it is first opened, so an owner on a phone never downloads the staff console.
+const ResetPassword = lazy(() => import('./pages/public/ResetPassword').then((m) => ({ default: m.ResetPassword })));
+const Onboarding = lazy(() => import('./pages/public/Onboarding').then((m) => ({ default: m.Onboarding })));
+const StaffLayout = lazy(() => import('./pages/staff/StaffLayout').then((m) => ({ default: m.StaffLayout })));
+const Businesses = lazy(() => import('./pages/staff/Businesses').then((m) => ({ default: m.Businesses })));
+const Overview = lazy(() => import('./pages/staff/Overview').then((m) => ({ default: m.Overview })));
+const OnboardingReview = lazy(() => import('./pages/staff/OnboardingReview').then((m) => ({ default: m.OnboardingReview })));
+const StaffReports = lazy(() => import('./pages/staff/StaffReports').then((m) => ({ default: m.StaffReports })));
+const Team = lazy(() => import('./pages/staff/Team').then((m) => ({ default: m.Team })));
+const AuditPage = lazy(() => import('./pages/staff/AuditPage').then((m) => ({ default: m.AuditPage })));
+const PortalLayout = lazy(() => import('./pages/portal/PortalLayout').then((m) => ({ default: m.PortalLayout })));
+const PortalHome = lazy(() => import('./pages/portal/PortalHome').then((m) => ({ default: m.PortalHome })));
+const PortalReports = lazy(() => import('./pages/portal/PortalReports').then((m) => ({ default: m.PortalReports })));
+const PortalReportView = lazy(() => import('./pages/portal/PortalReportView').then((m) => ({ default: m.PortalReportView })));
+const PortalSales = lazy(() => import('./pages/portal/PortalSales').then((m) => ({ default: m.PortalSales })));
+const IngredientsView = lazy(() => import('./features/costing/IngredientsView').then((m) => ({ default: m.IngredientsView })));
+const RecipesView = lazy(() => import('./features/costing/RecipesView').then((m) => ({ default: m.RecipesView })));
+const RecipeDetailView = lazy(() => import('./features/costing/RecipeDetailView').then((m) => ({ default: m.RecipeDetailView })));
+const OverheadView = lazy(() => import('./features/costing/OverheadView').then((m) => ({ default: m.OverheadView })));
+const SalesView = lazy(() => import('./features/costing/SalesView').then((m) => ({ default: m.SalesView })));
+const AnalysisView = lazy(() => import('./features/costing/AnalysisView').then((m) => ({ default: m.AnalysisView })));
+
+const queryClient: QueryClient = new QueryClient({
+  // A save refused because someone else changed the record: load the latest version
+  // everywhere, so the next save carries the right row version instead of failing again.
+  mutationCache: new MutationCache({
+    onError: (err) => {
+      if (isStale(err)) void queryClient.invalidateQueries();
+    },
+  }),
   defaultOptions: {
     queries: {
-      retry: (n, err) => !(err instanceof ApiError && err.status < 500) && n < 2,
+      // Retry dropped connections and server errors; a 4xx answer is final.
+      retry: (n, err) => !(err instanceof ApiError && err.status !== 0 && err.status < 500) && n < 2,
       refetchOnWindowFocus: false,
     },
   },
 });
+// Nothing cached for one account is ever shown to the next one signed in on this browser.
+onSessionChange(() => queryClient.clear());
 
 function RouteError() {
   const err = useRouteError();
@@ -61,7 +74,7 @@ function PublicFrame({ children }: { children: React.ReactNode }) {
   return (
     <>
       <header className="public-top">
-        <span className="brand"><BrandMark /><span className="brand-name">Ellen Great</span><span className="brand-product">Client onboarding</span></span>
+        <span className="brand"><BrandMark /><span className="brand-text"><span className="brand-name">Ellen Great</span><span className="brand-product">Client onboarding</span></span></span>
       </header>
       {children}
     </>
@@ -81,11 +94,19 @@ function Staff({ view }: { view: (scope: Scope, params: Record<string, string | 
 }
 
 /** Mounts a costing view in the client portal, scoped to the client's own business. */
-function Client({ view }: { view: (scope: Scope, params: Record<string, string | undefined>) => React.ReactNode }) {
+function Client({ view, title, sub }: { view: (scope: Scope, params: Record<string, string | undefined>) => React.ReactNode; title?: string; sub?: string }) {
   const me = useMe<ClientMe>();
   const params = useParams();
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   if (!me.data) return <Loading />;
-  return <>{view({ kind: 'client', canEdit: me.data.canEdit }, params)}</>;
+  const page = view({ kind: 'client', canEdit: me.data.canEdit }, params);
+  if (!title) return <>{page}</>;
+  return (
+    <div className="stack">
+      <PageBand title={title} sub={sub} slotRef={setSlot} />
+      <BandSlotProvider value={slot}>{page}</BandSlotProvider>
+    </div>
+  );
 }
 
 const router = createBrowserRouter([{ errorElement: <RouteError />, children: [
@@ -122,8 +143,8 @@ const router = createBrowserRouter([{ errorElement: <RouteError />, children: [
     element: <PortalLayout />,
     children: [
       { index: true, element: <PortalHome /> },
-      { path: 'ingredients', element: <Client view={(s) => <IngredientsView scope={s} />} /> },
-      { path: 'recipes', element: <Client view={(s) => <RecipesView scope={s} />} /> },
+      { path: 'ingredients', element: <Client title="Ingredients" sub="What you buy and what each unit costs. Update prices from your latest purchases." view={(s) => <IngredientsView scope={s} />} /> },
+      { path: 'recipes', element: <Client title="Dishes and prices" sub="What each dish costs and what it should sell for." view={(s) => <RecipesView scope={s} />} /> },
       { path: 'recipes/:recipeId', element: <Client view={(s, p) => <RecipeDetailView scope={s} recipeId={p.recipeId!} />} /> },
       { path: 'sales', element: <PortalSales /> },
       { path: 'reports', element: <PortalReports /> },
@@ -137,7 +158,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <RouterProvider router={router} />
+        <Suspense fallback={<div className="main"><Loading /></div>}>
+          <RouterProvider router={router} />
+        </Suspense>
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,

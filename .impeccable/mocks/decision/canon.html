@@ -1,39 +1,56 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<html lang="en"><head><meta charset="utf-8"><title>Current look</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0}
-body{width:1440px;height:900px;overflow:hidden;background:#F7F7F4;font:13px/1.5 'DM Mono',monospace;color:#1A1A14;display:grid;grid-template-columns:240px 1fr}
-.side{background:#fff;border-right:1px solid #E5E5DF;padding:20px 14px}
-.brand{display:flex;gap:10px;align-items:center;font:600 19px 'Cormorant Garamond',serif;color:#1A2E1A;margin-bottom:24px}
-.mark{width:20px;height:28px;background:#0C4129}
-.side a{display:block;padding:8px 10px;border-radius:6px;color:#4A4A42;margin-bottom:2px}
-.side a.on{background:#E8EFE4;color:#1A2E1A;font-weight:500}
-main{padding:24px 32px}
-h1{font:600 30px 'Cormorant Garamond',serif;color:#1A2E1A}
-.sub{color:#6B6B60;margin-bottom:18px}
-.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
-.card{background:#fff;border:1px solid #E5E5DF;border-radius:10px;padding:14px 16px}
-.card small{color:#6B6B60;font-size:11.5px}
-.card b{display:block;font:600 26px 'Cormorant Garamond',serif;color:#1A2E1A}
-.panel{background:#fff;border:1px solid #E5E5DF;border-radius:10px}
-.ph{display:flex;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #E5E5DF}
-.ph b{font-weight:500}
-.btn{background:#3D5C2E;color:#fff;padding:7px 12px;border-radius:6px;font-size:12px}
-table{width:100%;border-collapse:collapse}
-th{text-align:left;font-weight:500;color:#6B6B60;font-size:11.5px;padding:10px 16px;background:#FAFAF7;border-bottom:1px solid #E5E5DF}
-td{padding:12px 16px;border-bottom:1px solid #F0F0EA}
-.n{text-align:right}
-.pill{padding:2px 9px;border-radius:99px;font-size:11px}
-.bad{background:#F8E4DF;color:#9C3B22}.good{background:#E3EFE4;color:#2F6B4F}
+body{width:1440px;height:900px;overflow:hidden;background:#c9cdc4;font:400 13px/1.45 Inter,sans-serif;color:#18201a;display:flex;gap:24px;padding:20px;font-variant-numeric:tabular-nums}
+.pc{width:986px;height:860px;overflow:hidden;border-radius:10px;background:#f3f4f0;display:flex;flex-direction:column}
+.ph{width:390px;height:860px;overflow:hidden;border-radius:30px;background:#f3f4f0;display:flex;flex-direction:column}
+.top{background:#1a2e1a;color:#f3f6ef;height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;font-weight:600;flex:none}
+.top span{color:#b9c8b3;font-weight:400;margin-left:auto}
+.wrap{display:grid;grid-template-columns:190px 1fr;flex:1}
+.side{padding:16px 12px;border-right:1px solid #e3e6df}
+.side a{display:block;padding:7px 10px;border-radius:8px;color:#4a544b;font-weight:500}
+.side a.on{background:#fff;color:#1a2e1a;box-shadow:0 0 0 1px rgba(26,46,26,.08)}
+main{padding:20px 26px}
+h1{font-size:22px;font-weight:650;letter-spacing:-.02em}
+.tabs{display:flex;gap:18px;border-bottom:1px solid #e3e6df;margin:14px 0 18px;color:#687268;font-weight:500}
+.tabs span{padding:9px 0}.tabs .on{color:#1a2e1a;box-shadow:0 2px 0 #1a2e1a}
+.card{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(26,46,26,.06),0 0 0 1px rgba(26,46,26,.07);padding:18px;margin-bottom:16px}
+.card h3{font-size:14px;margin-bottom:12px}
+.card b.big{font-size:30px;font-weight:700;letter-spacing:-.03em}
+.bar{display:flex;height:38px;border-radius:8px;overflow:hidden;color:#fff;font-weight:600;margin:12px 0}
+.bar i{font-style:normal;display:flex;align-items:center;padding-left:10px}
+.d{background:#637064}.o{background:#c9a84c;color:#2b2205}.p{background:#3d5c2e}
+.figs{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #e3e6df;padding-top:12px}
+.figs small{display:block;color:#687268}.figs b{font-size:18px}
+td{padding:9px 0;border-bottom:1px solid #e3e6df}table{width:100%;border-collapse:collapse}td:last-child{text-align:right}
+.pm{padding:16px;flex:1}
+.row{padding:12px 0;border-top:1px solid #e3e6df}
+.row b{display:block}.loss{color:#b42318;font-weight:600}.gain{color:#3d5c2e;font-weight:600}
 </style></head><body>
-<aside class="side"><div class="brand"><span class="mark"></span>Ellen Great</div>
-<a>Dashboard</a><a class="on">Recipes</a><a>Ingredients</a><a>Overhead</a><a>Sales</a><a>Reports</a><a>Team</a><a>Settings</a></aside>
-<main><h1>Recipes</h1><p class="sub">Mama Put Kitchen</p>
-<div class="cards"><div class="card"><small>Recipes</small><b>3</b></div><div class="card"><small>Loss-making</small><b style="color:#9C3B22">2</b></div><div class="card"><small>Overhead rate</small><b>22.3%</b></div><div class="card"><small>Avg margin</small><b>−0.5%</b></div></div>
-<div class="panel"><div class="ph"><b>All recipes</b><span class="btn">New recipe</span></div>
-<table><tr><th>Recipe</th><th class="n">Cost / unit</th><th class="n">Price</th><th class="n">Margin</th><th>Status</th></tr>
-<tr><td>Goat meat pepper soup</td><td class="n">₦4,393.59</td><td class="n">₦3,500.00</td><td class="n">−25.5%</td><td><span class="pill bad">Loss</span></td></tr>
-<tr><td>Jollof rice with chicken</td><td class="n">₦4,719.14</td><td class="n">₦6,300.00</td><td class="n">25.1%</td><td><span class="pill good">Profit</span></td></tr>
-<tr><td>Suya platter</td><td class="n">₦6,066.67</td><td class="n">₦6,000.00</td><td class="n">−1.1%</td><td><span class="pill bad">Loss</span></td></tr></table></div>
-</main></body></html>
+<div class="pc">
+  <div class="top">Ellen Great &nbsp;|&nbsp; Costing console<span>Ellen Okafor</span></div>
+  <div class="wrap">
+    <aside class="side"><a class="on">Businesses</a><a>Team</a><a>Activity log</a></aside>
+    <main>
+      <h1>Mama Put Kitchen</h1>
+      <div class="tabs"><span>Overview</span><span>Onboarding</span><span>Ingredients</span><span class="on">Recipes &amp; pricing</span><span>Overhead</span><span>Sales</span><span>Analysis</span><span>Reports</span></div>
+      <div class="card"><h3>Pricing</h3><b class="big">₦6,300.00</b> Rounded price per portion, 25.1% margin
+        <div class="bar"><i class="d" style="width:52.6%">₦3,317</i><i class="o" style="width:22.3%">₦1,403</i><i class="p" style="width:25.1%">₦1,581</i></div>
+        <div class="figs"><div><small>Suggested price</small><b>₦6,288.89</b></div><div><small>Today's price</small><b>₦4,500.00</b></div><div><small>Overhead rate</small><b>22.3%</b></div><div><small>Food cost</small><b>41.4%</b></div></div></div>
+      <div class="card"><h3>Direct cost</h3><table><tr><td>Chicken (whole)</td><td>₦37,142.86</td></tr><tr><td>Long grain rice</td><td>₦5,520.00</td></tr><tr><td>Onions</td><td>₦1,411.76</td></tr><tr><td>Scotch bonnet pepper</td><td>₦1,000.00</td></tr></table></div>
+    </main>
+  </div>
+</div>
+<div class="ph">
+  <div class="top">Ellen Great<span>AE</span></div>
+  <div class="pm"><h1>Mama Put Kitchen</h1>
+    <div class="card" style="margin-top:14px"><b class="big loss" style="font-size:22px">2 of 3 dishes lose money</b>
+      <div class="row"><b>Goat meat pepper soup</b><span class="loss">Loses ₦893.59 each</span><br>Charge ₦6,250.00</div>
+      <div class="row"><b>Suya platter</b><span class="loss">Loses ₦66.67 each</span><br>Charge ₦9,000.00</div>
+      <div class="row"><b>Jollof rice with chicken</b><span class="gain">Earns ₦181.60 each</span><br>Charge ₦6,300.00</div></div>
+    <div class="card"><h3>Latest reports</h3>Menu costing, December 2026</div>
+  </div>
+</div>
+</body></html>

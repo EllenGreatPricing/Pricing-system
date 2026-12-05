@@ -14,7 +14,7 @@ import { errCode, v } from './helpers';
 
 
 describe('overheadRecoveryRate (spec 2.4.4)', () => {
-  // TODO(spec): replace with the spec 2.4.4 three-month example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('is sum of overhead ÷ sum of revenue = 20%, not the mean of monthly %', () => {
     const months = [
       { overhead: 100, revenue: 1000 }, // 10%
@@ -67,7 +67,7 @@ describe('priceBreakdown (spec 2.4.7, 2.6.4)', () => {
 });
 
 describe('actualMargin (spec 2.8.4)', () => {
-  // TODO(spec): replace with spec §2.8.4 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('(price − cost) ÷ price × 100', () => {
     expect(v(actualMargin(8000, 6000)).toString()).toBe('25');
   });
@@ -77,14 +77,14 @@ describe('actualMargin (spec 2.8.4)', () => {
 });
 
 describe('foodCostPercent (spec 2.8.5)', () => {
-  // TODO(spec): replace with spec §2.8.5 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('ingredient cost ÷ price × 100', () => {
     expect(v(foodCostPercent(2500, 8000)).toString()).toBe('31.25');
   });
 });
 
 describe('profitability (spec 2.8.7)', () => {
-  // TODO(spec): replace with spec §2.8.7 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('flags profit, break-even and loss', () => {
     expect(v(profitability(8000, 6000))).toMatchObject({ status: 'profit', atOrBelowCost: false });
     expect(v(profitability(6000, 6000))).toMatchObject({ status: 'break_even', atOrBelowCost: true });
@@ -95,7 +95,7 @@ describe('profitability (spec 2.8.7)', () => {
 });
 
 describe('competitorStats (spec 2.7.3)', () => {
-  // TODO(spec): replace with spec §2.7.3 worked example
+  // Illustrative figures; the specification's own worked examples are in spec-examples.test.ts
   it('averages only included comparable records', () => {
     const r = v(
       competitorStats([

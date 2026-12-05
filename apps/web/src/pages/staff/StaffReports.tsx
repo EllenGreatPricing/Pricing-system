@@ -1,15 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
-import { dateTime, humanize } from '../../lib/format';
+import { api, ApiError } from '../../lib/api';
+import { dateTime, isPeriod, monthLabel, periodAgo } from '../../lib/format';
+import { downloadCsv, REPORT_TYPES, reportNeedsPeriod, reportToCsv, reportTypeLabel } from '../../lib/reports';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { ReportContent } from '../../components/ReportContent';
 import { useWorkspace } from './BusinessWorkspace';
 
-type ReportRow = { id: string; type: string; title: string; version_no: number; status: string; approved_at: string | null; released_at: string | null; updated_at: string };
-type Report = ReportRow & { content: any; rejection_reason: string | null; snapshot_version_id: string | null };
-
-const TYPES = ['costing', 'pricing', 'profitability', 'menu_engineering', 'summary'];
+type ReportRow = {
+  id: string; series_id: string; type: string; title: string; period: string | null; version_no: number; status: string;
+  approved_at: string | null; released_at: string | null; updated_at: string;
+};
+type Report = ReportRow & { content: any; rejection_reason: string | null; snapshot_version_id: string | null; observations: string | null };
+type Version = { id: string; version_no: number; status: string; approved_at: string | null; released_at: string | null; engine_version: string | null };
 
 const NEXT_STEP: Record<string, string> = {
   draft: 'Submit for review to freeze the current figures into this report.',
@@ -18,6 +21,9 @@ const NEXT_STEP: Record<string, string> = {
   released: 'The client can see this report in their portal.',
   rejected: 'Fix the figures, then submit again. The report comes back as a new version.',
 };
+
+const describe = (r: { type: string; period: string | null; version_no: number }) =>
+  `${reportTypeLabel(r.type)}${r.period ? `, ${monthLabel(r.period)}` : ''}, version ${r.version_no}`;
 
 export function StaffReports() {
   const { business: b, scope } = useWorkspace();
@@ -36,25 +42,28 @@ export function StaffReports() {
         <Button onClick={() => setCreating(true)}>New report</Button>
       </div>
       {list.data.items.length === 0 ? (
-        <Panel><Empty title="No reports yet" action={<Button onClick={() => setCreating(true)}>Start a report</Button>}>A report freezes this business’s costing and pricing at a point in time.</Empty></Panel>
+        <Panel><Empty title="No reports yet" action={<Button onClick={() => setCreating(true)}>Start a report</Button>}>A report freezes this business’s figures at a point in time.</Empty></Panel>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 320px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }} className="reports-grid">
           <Panel flush>
-            <table className="table">
-              <tbody>
-                {list.data.items.map((r) => (
-                  <tr key={r.id} className="clickable" onClick={() => setSelected(r.id)} aria-selected={r.id === current} style={r.id === current ? { background: 'var(--ok-wash)' } : undefined}>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{r.title}</div>
-                      <div className="row small muted" style={{ gap: 8 }}>{humanize(r.type)}, version {r.version_no}</div>
-                    </td>
-                    <td className="num"><Status value={r.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="list-rows">
+              {list.data.items.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className="list-row"
+                  aria-current={r.id === current ? 'true' : undefined}
+                  onClick={() => setSelected(r.id)}
+                  style={{ width: '100%', textAlign: 'left', border: 0, font: 'inherit', cursor: 'pointer', background: r.id === current ? 'var(--ok-wash)' : 'transparent' }}
+                >
+                  <span className="list-main"><strong>{r.title}</strong><span>{describe(r)}</span></span>
+                  <Status value={r.status} />
+                </button>
+              ))}
+            </div>
           </Panel>
-          {current && <ReportDetail id={current} businessId={b.id} canApprove={scope.canApproveReports} />}
+          {/* Keyed by report: nothing typed or shown for one report carries over to the next. */}
+          {current && <ReportDetail key={current} id={current} businessId={b.id} canApprove={scope.canApproveReports} onSelect={setSelected} />}
         </div>
       )}
       <CreateReport open={creating} onClose={() => setCreating(false)} businessId={b.id} onCreated={setSelected} />
@@ -62,38 +71,55 @@ export function StaffReports() {
   );
 }
 
-function ReportDetail({ id, businessId, canApprove }: { id: string; businessId: string; canApprove: boolean }) {
+function ReportDetail({ id, businessId, canApprove, onSelect }: { id: string; businessId: string; canApprove: boolean; onSelect: (id: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const r = useQuery({ queryKey: ['report', id], queryFn: () => api<Report>(`/v1/reports/${id}`) });
-  const versions = useQuery({ queryKey: ['report-versions', id], queryFn: () => api<{ items: { id: string; version_no: number; engine_version: string; approved_at: string }[] }>(`/v1/reports/${id}/versions`) });
+  const versions = useQuery({ queryKey: ['report-versions', id], queryFn: () => api<{ items: Version[] }>(`/v1/reports/${id}/versions`) });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['report', id] });
+    qc.invalidateQueries({ queryKey: ['report-versions'] });
+    qc.invalidateQueries({ queryKey: ['reports', businessId] });
+  };
 
   const act = useMutation({
-    mutationFn: ({ action, body }: { action: string; body?: unknown }) => api(`/v1/reports/${id}/${action}`, { method: 'POST', body }),
-    onSuccess: (_d, { action }) => {
-      toast(({ submit: 'Submitted for review', approve: 'Report approved', release: 'Report released to the client', reject: 'Report rejected' } as Record<string, string>)[action] ?? 'Done');
+    mutationFn: ({ action, body }: { action: string; body?: unknown }) => api<Report>(`/v1/reports/${id}/${action}`, { method: 'POST', body }),
+    onSuccess: (res, { action }) => {
+      toast(({ submit: 'Submitted for review', approve: 'Report approved', release: 'Report released to the client', reject: 'Report rejected', revise: `Version ${res.version_no} started as a draft` } as Record<string, string>)[action] ?? 'Done');
       setRejecting(false);
       setReason('');
-      qc.invalidateQueries({ queryKey: ['report', id] });
-      qc.invalidateQueries({ queryKey: ['report-versions', id] });
-      qc.invalidateQueries({ queryKey: ['reports', businessId] });
+      refresh();
+      if (action === 'revise') onSelect(res.id);
     },
+  });
+
+  const [observations, setObservations] = useState<string | null>(null);
+  const [period, setPeriod] = useState<string | null>(null);
+  useEffect(() => { setObservations(null); setPeriod(null); }, [r.data?.updated_at]);
+  const saveDraft = useMutation({
+    mutationFn: () => api(`/v1/reports/${id}`, { method: 'PATCH', body: { ...(observations !== null ? { observations: observations.trim() || null } : {}), ...(period !== null ? { period } : {}) } }),
+    onSuccess: () => { toast('Report details saved'); refresh(); },
   });
 
   if (r.error) return <ErrorBanner error={r.error} />;
   if (!r.data) return <Loading />;
   const rep = r.data;
   const hasContent = rep.content && Object.keys(rep.content).length > 0;
+  const editable = rep.status === 'draft' || rep.status === 'rejected';
+  const all = versions.data?.items ?? [];
+  const isLatest = all.length === 0 || all[all.length - 1]!.id === rep.id;
+  const blockers = act.error instanceof ApiError && act.error.code === 'REPORT_NOT_READY' ? (act.error.fields?.blockers ?? '').split(' | ').filter(Boolean) : null;
+  const dirty = (observations !== null && observations !== (rep.observations ?? '')) || (period !== null && period !== rep.period);
 
   return (
     <div className="stack">
       <Panel
-        title={<div className="stack-sm"><h3>{rep.title}</h3><span className="muted small">{humanize(rep.type)} report, version {rep.version_no}</span></div>}
+        title={<div className="stack-sm"><h3>{rep.title}</h3><span className="muted small">{describe(rep)}</span></div>}
         actions={
           <>
-            {(rep.status === 'draft' || rep.status === 'rejected') && <Button busy={act.isPending} onClick={() => act.mutate({ action: 'submit' })}>Submit for review</Button>}
+            {editable && <Button busy={act.isPending} disabled={dirty} onClick={() => act.mutate({ action: 'submit' })}>Submit for review</Button>}
             {rep.status === 'review' && canApprove && (
               <>
                 <Button variant="secondary" onClick={() => setRejecting(true)}>Reject</Button>
@@ -101,6 +127,9 @@ function ReportDetail({ id, businessId, canApprove }: { id: string; businessId: 
               </>
             )}
             {rep.status === 'approved' && canApprove && <Button busy={act.isPending} onClick={() => act.mutate({ action: 'release' })}>Release to client</Button>}
+            {(rep.status === 'approved' || rep.status === 'released') && isLatest && (
+              <Button variant="secondary" busy={act.isPending} onClick={() => act.mutate({ action: 'revise' })}>Start a new version</Button>
+            )}
           </>
         }
       >
@@ -108,18 +137,56 @@ function ReportDetail({ id, businessId, canApprove }: { id: string; businessId: 
           <div className="row"><Status value={rep.status} /><span className="muted">{NEXT_STEP[rep.status]}</span></div>
           {rep.status === 'review' && !canApprove && <Banner tone="info">Waiting for someone with report approval permission.</Banner>}
           {rep.status === 'rejected' && rep.rejection_reason && <Banner tone="warn">Rejected: {rep.rejection_reason}</Banner>}
-          {act.error && <ErrorBanner error={act.error} />}
-          {versions.data && versions.data.items.length > 0 && (
-            <p className="small muted">
-              Approved versions: {versions.data.items.map((v) => `v${v.version_no} on ${dateTime(v.approved_at)} (engine ${v.engine_version})`).join('; ')}
-            </p>
+          {!isLatest && <Banner tone="info">This is an earlier version, kept exactly as it was approved. A newer version exists below.</Banner>}
+          {blockers ? (
+            <Banner tone="error">
+              This report cannot be submitted until every figure in it is calculated:
+              <ul>{blockers.map((x, i) => <li key={i}>{x}</li>)}</ul>
+            </Banner>
+          ) : act.error ? <ErrorBanner error={act.error} /> : null}
+
+          {editable && (
+            <div className="stack-sm">
+              {reportNeedsPeriod(rep.type) && (
+                <Field label="Month covered"><Input type="month" style={{ maxWidth: 200 }} value={period ?? rep.period ?? ''} onChange={(e) => setPeriod(e.target.value)} /></Field>
+              )}
+              <Field label="Observations and recommendations" hint="Shown to the client in the report. Do not put internal notes here.">
+                <Textarea rows={4} value={observations ?? rep.observations ?? ''} onChange={(e) => setObservations(e.target.value)} />
+              </Field>
+              {dirty && (
+                <div className="row">
+                  <Button size="small" busy={saveDraft.isPending} disabled={period !== null && !isPeriod(period)} onClick={() => saveDraft.mutate()}>Save details</Button>
+                  <span className="small muted">Save before submitting.</span>
+                </div>
+              )}
+              <ErrorBanner error={saveDraft.error} />
+            </div>
+          )}
+
+          {all.length > 1 && (
+            <div className="stack-sm">
+              <strong className="small">Versions of this report</strong>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                {all.map((v) => (
+                  <Button key={v.id} size="small" variant={v.id === rep.id ? 'primary' : 'secondary'} aria-current={v.id === rep.id ? 'true' : undefined} onClick={() => onSelect(v.id)}>
+                    Version {v.version_no}: {v.status}{v.approved_at ? `, approved ${dateTime(v.approved_at)}` : ''}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+          {hasContent && (
+            <div className="row">
+              <Button variant="secondary" size="small" onClick={() => window.print()}>Print or save as PDF</Button>
+              <Button variant="secondary" size="small" onClick={() => downloadCsv(`${rep.title} v${rep.version_no}.csv`, reportToCsv(rep.title, rep.content))}>Download spreadsheet (CSV)</Button>
+            </div>
           )}
         </div>
       </Panel>
       {hasContent ? (
-        <ReportContent content={rep.content} />
+        <ReportContent content={rep.content} title={rep.title} />
       ) : (
-        <Panel><Empty title="No figures in this report yet">Submitting it for review takes a snapshot of the current costing and pricing.</Empty></Panel>
+        <Panel><Empty title="No figures in this report yet">Submitting it for review takes a snapshot of the current figures.</Empty></Panel>
       )}
       <Modal open={rejecting} onClose={() => setRejecting(false)} title="Reject this report"
         footer={<><Button variant="secondary" onClick={() => setRejecting(false)}>Cancel</Button><Button variant="danger" disabled={!reason.trim()} busy={act.isPending} onClick={() => act.mutate({ action: 'reject', body: { reason } })}>Reject report</Button></>}>
@@ -135,8 +202,10 @@ function CreateReport({ open, onClose, businessId, onCreated }: { open: boolean;
   const qc = useQueryClient();
   const [type, setType] = useState('costing');
   const [title, setTitle] = useState('');
+  const [period, setPeriod] = useState(periodAgo(1));
+  const needs = reportNeedsPeriod(type);
   const create = useMutation({
-    mutationFn: () => api<{ id: string }>('/v1/reports', { body: { businessId, type, title: title.trim() } }),
+    mutationFn: () => api<{ id: string }>('/v1/reports', { body: { businessId, type, title: title.trim(), period: needs ? period : null } }),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['reports', businessId] });
       onCreated(r.id);
@@ -146,12 +215,13 @@ function CreateReport({ open, onClose, businessId, onCreated }: { open: boolean;
   });
   return (
     <Modal open={open} onClose={onClose} title="New report"
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!title.trim()} busy={create.isPending} onClick={() => create.mutate()}>Create draft</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!title.trim() || (needs && !isPeriod(period))} busy={create.isPending} onClick={() => create.mutate()}>Create draft</Button></>}>
       <div className="stack">
         <Field label="Title" hint="The client sees this title once the report is released"><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Menu costing, December 2026" autoFocus /></Field>
         <Field label="Type">
-          <Select value={type} onChange={(e) => setType(e.target.value)}>{TYPES.map((t) => <option key={t} value={t}>{humanize(t)}</option>)}</Select>
+          <Select value={type} onChange={(e) => setType(e.target.value)}>{REPORT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</Select>
         </Field>
+        {needs && <Field label="Month covered" hint="Uses the sales recorded for this month"><Input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></Field>}
         {create.error && <ErrorBanner error={create.error} />}
       </div>
     </Modal>

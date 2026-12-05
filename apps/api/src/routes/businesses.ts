@@ -8,34 +8,30 @@ import { randomToken, sha256 } from '../lib/crypto';
 import { isoDate, paging, parse, rowVersion, uuid } from '../lib/validate';
 import { patchRow } from '../lib/rows';
 import { createPasswordToken } from './auth';
+import { ENGAGEMENT_STATUSES, advanceEngagement, effectiveLicenceSql } from '../lib/engagement';
 import { badRequest, conflict, forbidden, notFound } from '../errors';
-
-// TODO(spec 1.8): confirm the twelve engagement statuses (mirrored in 002_phase1.sql).
-export const ENGAGEMENT_STATUSES = [
-  'enquiry', 'proposal_sent', 'contracted', 'onboarding_sent', 'onboarding_in_progress', 'submitted',
-  'under_review', 'correction_requested', 'validated', 'costing_in_progress', 'report_released', 'completed',
-] as const;
 
 const ONBOARDING_LINK_DAYS = 14;
 const BIZ = { param: 'id' };
 
-export function businessRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
+export function businessRoutes(app: FastifyInstance, { mailer, config, storage }: AppDeps) {
   // RLS returns only the businesses this staff member may see.
   route(app, 'GET', '/v1/businesses', { auth: 'staff' }, async (req) => {
     const query = parse(paging.extend({ search: z.string().max(100).optional() }), req.query);
     return req.tx(async (q) => {
-      const where = query.search ? `WHERE business_name ILIKE $3 OR client_name ILIKE $3` : '';
-      const params: unknown[] = [query.limit, query.offset];
+      const where = query.search ? `WHERE business_name ILIKE $4 OR client_name ILIKE $4` : '';
+      const params: unknown[] = [query.limit, query.offset, config.APP_TIMEZONE];
       if (query.search) params.push(`%${query.search}%`);
       const items = (
         await q.query(
-          `SELECT id, client_name, business_name, engagement_status, workspace_status, licence_status,
-                  assigned_consultant_id, updated_at, row_version
-           FROM businesses ${where} ORDER BY business_name LIMIT $1 OFFSET $2`,
+          `SELECT b.id, b.client_name, b.business_name, b.engagement_status, b.workspace_status,
+                  ${effectiveLicenceSql('$3')} AS licence_status, l.expires_on AS licence_expires_on,
+                  b.assigned_consultant_id, b.updated_at, b.row_version
+           FROM businesses b LEFT JOIN licences l ON l.business_id = b.id ${where} ORDER BY b.business_name LIMIT $1 OFFSET $2`,
           params,
         )
       ).rows;
-      const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM businesses ${where.replaceAll('$3', '$1')}`,
+      const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM businesses ${where.replaceAll('$4', '$1')}`,
         query.search ? [`%${query.search}%`] : [])).rows[0]!.n;
       return { items, total, limit: query.limit, offset: query.offset };
     });
@@ -82,7 +78,13 @@ export function businessRoutes(app: FastifyInstance, { mailer, config }: AppDeps
 
   route(app, 'GET', '/v1/businesses/:id', { auth: 'staff', business: BIZ }, async (req) =>
     req.tx(async (q) => {
-      const b = (await q.query('SELECT * FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      const b = (
+        await q.query(
+          `SELECT b.*, ${effectiveLicenceSql('$2')} AS licence_status
+           FROM businesses b LEFT JOIN licences l ON l.business_id = b.id WHERE b.id = $1`,
+          [req.businessId, config.APP_TIMEZONE],
+        )
+      ).rows[0];
       if (!b) throw notFound('Business');
       const licence = (await q.query('SELECT * FROM licences WHERE business_id = $1', [req.businessId])).rows[0] ?? null;
       const client = (await q.query('SELECT id, email, status, last_login_at FROM client_accounts WHERE business_id = $1', [req.businessId])).rows[0] ?? null;
@@ -135,7 +137,8 @@ export function businessRoutes(app: FastifyInstance, { mailer, config }: AppDeps
         if (body.adminIds) {
           const admins = (await q.query(`SELECT id FROM staff_accounts WHERE id = ANY($1::uuid[]) AND role = 'admin' AND status = 'active'`, [body.adminIds])).rows;
           if (admins.length !== body.adminIds.length) throw badRequest('Every adminId must be an active Admin', { adminIds: 'invalid' });
-          // business_access has no DELETE grant; replace by re-inserting is impossible, so rows are only added.
+          // The list is the full set: an Admin left out loses access to this business.
+          await q.query('DELETE FROM business_access WHERE business_id = $1 AND NOT (staff_id = ANY($2::uuid[]))', [req.businessId, body.adminIds]);
           for (const a of body.adminIds) {
             await q.query('INSERT INTO business_access (business_id, staff_id, granted_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [req.businessId, a, staff.id]);
           }
@@ -161,7 +164,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config }: AppDeps
           [req.businessId, sha256(token), ONBOARDING_LINK_DAYS, req.auditActor().actorId],
         )
       ).rows[0];
-      await q.query(`UPDATE businesses SET engagement_status = 'onboarding_sent' WHERE id = $1 AND engagement_status IN ('enquiry','proposal_sent','contracted')`, [req.businessId]);
+      await advanceEngagement(q, req.businessId!, 'onboarding_initiated');
       const url = `${config.APP_BASE_URL}/onboarding?token=${token}`;
       await q.query(
         `INSERT INTO notifications (recipient_type, recipient, business_id, template, payload, status, sent_at)
@@ -210,6 +213,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config }: AppDeps
     if (total === 0 || open > 0) throw conflict('Every onboarding submission must be validated before activation', 'ONBOARDING_INCOMPLETE');
     await q.query('UPDATE onboarding_links SET used_at = now() WHERE business_id = $1 AND used_at IS NULL AND revoked_at IS NULL', [b.id]);
     const client = (await q.query('SELECT id, email FROM client_accounts WHERE business_id = $1', [b.id])).rows[0];
+    await advanceEngagement(q, b.id, 'client_workspace_activated');
     if (client) {
       const token = await createPasswordToken(q, 'client', client.id, 24 * 7);
       await mailer.send({ to: client.email, template: 'workspace_activated', subject: 'Your workspace is ready',
@@ -232,8 +236,31 @@ export function businessRoutes(app: FastifyInstance, { mailer, config }: AppDeps
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.purge', entity: 'businesses', entityId: req.businessId, before: b });
       await q.query('SELECT app.purge_business($1)', [req.businessId]);
     });
+    // Rows are gone; now the tenant's documents and export files. Done after commit so a
+    // failed purge never leaves records pointing at deleted files.
+    await storage.deletePrefix(`businesses/${req.businessId}`);
     return reply.code(204).send();
   });
+
+  // ── Client account access (spec 1.10: activation and deactivation) ───
+  for (const action of ['disable', 'enable'] as const) {
+    route(app, 'POST', `/v1/businesses/:id/client-account/${action}`,
+      { auth: 'staff', roles: ['super_admin', 'admin'], perm: 'can_manage_workspaces', business: BIZ },
+      async (req) =>
+        req.tx(async (q) => {
+          const c = (await q.query('SELECT id, status, password_hash IS NOT NULL AS has_password FROM client_accounts WHERE business_id = $1 FOR UPDATE', [req.businessId])).rows[0];
+          if (!c) throw notFound('Client account');
+          const to = action === 'disable' ? 'disabled' : c.has_password ? 'active' : 'invited';
+          if (action === 'disable' ? c.status === 'disabled' : c.status !== 'disabled') {
+            throw conflict(`The client account is already ${c.status}`, 'INVALID_TRANSITION');
+          }
+          const after = (await q.query('UPDATE client_accounts SET status = $2, failed_logins = 0, locked_until = NULL WHERE id = $1 RETURNING id, email, status, last_login_at', [c.id, to])).rows[0];
+          // Records are kept; only access changes. Open sessions end now.
+          if (action === 'disable') await q.query('UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [c.id]);
+          await audit(q, { ...req.auditActor(), businessId: req.businessId, action: `client_account.${action}`, entity: 'client_accounts', entityId: c.id, before: { status: c.status }, after: { status: to } });
+          return after;
+        }));
+  }
 
   // ── Licence (SuperAdmin) ─────────────────────────────────────────────
   route(app, 'PUT', '/v1/businesses/:id/licence', { auth: 'staff', roles: ['super_admin'], business: BIZ }, async (req) => {

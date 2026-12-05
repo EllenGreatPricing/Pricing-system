@@ -1,6 +1,7 @@
 import { ENGINE_VERSION, competitorStats } from '@egf/engine';
 import type { Queryable } from '../db/types';
 import { approvedOverheadRate } from './recalculate';
+import { breakEvenFor, contributionFor, dashboardFor, menuEngineeringFor, salesPerformanceFor } from './analysis';
 
 /**
  * Builds the frozen content of a report: everything a reader needs to see and
@@ -18,7 +19,9 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
               p.target_margin, p.suggested_price, p.rounded_price, p.current_price, p.proposed_price,
               p.evaluated_price_type, p.evaluated_price, p.overhead_rate, p.overhead_amount, p.total_cost, p.profit,
               p.actual_margin_pct, p.food_cost_pct, p.profitability_status, p.current_total_cost, p.current_profit,
-              p.current_margin_pct, p.current_status, p.stale AS pricing_stale
+              p.current_margin_pct, p.current_status, p.stale AS pricing_stale, p.calc_errors AS pricing_errors,
+              p.packaging_cost_pct, p.overhead_pct, p.direct_cost_pct, p.total_cost_pct, p.margin_status,
+              r.description, r.packaging_cost_per_unit
        FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id
        WHERE r.business_id = $1 ORDER BY r.name`,
       [businessId],
@@ -32,7 +35,7 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
     )
   ).rows;
   const competitors = (
-    await q.query('SELECT recipe_id, price, include_in_average, comparable FROM competitors WHERE business_id = $1', [businessId])
+    await q.query('SELECT recipe_id, competitor, product, price, portion_size, location, observed_on, source, include_in_average, comparable, exclusion_reason FROM competitors WHERE business_id = $1 ORDER BY competitor', [businessId])
   ).rows;
 
   const withDetail = recipes.map((r) => {
@@ -47,8 +50,33 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
         average: s.average?.toFixed(2) ?? null,
         low: s.low?.toFixed(2) ?? null,
         high: s.high?.toFixed(2) ?? null,
+        records: recs.map(({ recipe_id, ...c }) => c),
       },
     };
+  });
+
+  const rate = (
+    await q.query(
+      `SELECT rate, method, assessment_period, total_overhead, total_revenue, assumptions, effective_from, approved_at
+       FROM overhead_rates WHERE business_id = $1 AND approved ORDER BY approved_at DESC LIMIT 1`,
+      [businessId],
+    )
+  ).rows[0] ?? null;
+  const ingredients = (
+    await q.query(
+      `SELECT name, category, purchase_unit, pack_count, qty_per_pack, standard_unit, price, price_date, purchased_std_qty,
+              cost_per_standard_unit, usable_qty, yield_pct, loss_pct, yield_method, usable_unit_cost, costing_method, supplier
+       FROM ingredients WHERE business_id = $1 ORDER BY lower(name)`,
+      [businessId],
+    )
+  ).rows;
+
+  // A report freezes figures a client will rely on, so anything uncalculated blocks it (spec 2.10.4).
+  const blockers = withDetail.flatMap((r) => {
+    const reason = (e: any) => (Array.isArray(e) && e[0]?.message ? `: ${e[0].message}` : '');
+    if (r.stale || r.calc_errors) return [`${r.name}: the cost is not calculated${reason(r.calc_errors)}`];
+    if (r.target_margin !== null && (r.pricing_stale || r.pricing_errors)) return [`${r.name}: the price is not calculated${reason(r.pricing_errors)}`];
+    return [];
   });
 
   return {
@@ -56,7 +84,66 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
     engineVersion: ENGINE_VERSION,
     business,
     overheadRate: await approvedOverheadRate(q, businessId),
+    // Historical or projected, with its period and source totals (spec 2.4.6, 2.10.3).
+    overhead: rate,
+    ingredients,
     recipes: withDetail,
-    warnings: withDetail.filter((r) => r.stale || r.pricing_stale).map((r) => `${r.name}: figures are not up to date`),
+    blockers,
+    warnings: [] as string[],
   };
 }
+
+export const COSTING_REPORT_TYPES = ['costing', 'pricing', 'profitability', 'summary'] as const;
+export const ANALYSIS_REPORT_TYPES = ['sales_performance', 'product_profitability', 'break_even', 'menu_engineering', 'dashboard'] as const;
+export const REPORT_TYPES = [...COSTING_REPORT_TYPES, ...ANALYSIS_REPORT_TYPES] as const;
+export type ReportType = (typeof REPORT_TYPES)[number];
+
+/**
+ * The frozen content of a report of any type. Costing reports (Phase 2) carry the costing
+ * snapshot. Phase 3 reports carry the analysis for their month (spec 3.7), plus the costing
+ * it was calculated from, so the version used stays identifiable (spec 3.8).
+ */
+export async function buildReportContent(
+  q: Queryable,
+  businessId: string,
+  report: { type: ReportType; period: string | null; observations: string | null },
+) {
+  const costing = await buildCostingSnapshot(q, businessId);
+  const base = { ...costing, reportType: report.type, period: report.period, observations: report.observations };
+  if ((COSTING_REPORT_TYPES as readonly string[]).includes(report.type)) return base;
+
+  const blockers: string[] = [];
+  if (!report.period) return { ...base, blockers: ['Choose the month this report covers'] };
+  const p = report.period;
+  let analysis: Record<string, unknown> = {};
+  if (report.type === 'sales_performance') {
+    const sales = await salesPerformanceFor(q, businessId, p);
+    if (!sales.available) blockers.push(sales.reason ?? 'No sales recorded for this month');
+    analysis = { salesPerformance: sales };
+  } else if (report.type === 'product_profitability') {
+    const contribution = await contributionFor(q, businessId, p);
+    if (!contribution.rankings.highestTotalContribution.length) blockers.push('No costed sales for this month');
+    analysis = { salesPerformance: await salesPerformanceFor(q, businessId, p), contribution };
+  } else if (report.type === 'break_even') {
+    const breakEven = await breakEvenFor(q, businessId, p);
+    if ('error' in breakEven && breakEven.error) blockers.push(`Break-even: ${breakEven.error}`);
+    analysis = { breakEven };
+  } else if (report.type === 'menu_engineering') {
+    const menuEngineering = await menuEngineeringFor(q, businessId, p);
+    if (!menuEngineering.items.length) blockers.push('No reviewed, costed sales for this month, so nothing can be classified');
+    analysis = { menuEngineering };
+  } else {
+    const dashboard = await dashboardFor(q, businessId, p);
+    if (!dashboard.sales.available) blockers.push('No sales recorded for this month');
+    analysis = {
+      dashboard,
+      salesPerformance: await salesPerformanceFor(q, businessId, p),
+      contribution: await contributionFor(q, businessId, p),
+      menuEngineering: await menuEngineeringFor(q, businessId, p),
+    };
+  }
+  // Phase 3 reports are not held up by an unrelated product that is still being costed;
+  // those products are left out of the analysis and named here instead.
+  return { ...base, blockers, warnings: costing.blockers, dataStatus: { sales: 'actual', costing: 'current' }, analysis };
+}
+

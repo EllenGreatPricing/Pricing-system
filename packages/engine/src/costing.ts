@@ -89,3 +89,24 @@ export function totalDirectCost(input: DirectCostInput): Result<DirectCostBreakd
     return ok({ ingredients, packaging, labour, other, total: ingredients.plus(packaging).plus(labour).plus(other) });
   });
 }
+
+export type ExpenseFrequency = 'weekly' | 'monthly' | 'quarterly' | 'annual';
+
+/** §2.4.2 Monthly equivalent: annual ÷ 12, quarterly ÷ 3, weekly × 52 ÷ 12. */
+export function monthlyEquivalent(amount: Num, frequency: ExpenseFrequency): Result<Dec> {
+  return guard(() => {
+    const a = num(amount, 'amount', { min: 'zero' });
+    switch (frequency) {
+      case 'monthly':
+        return ok(a);
+      case 'annual':
+        return ok(a.div(12));
+      case 'quarterly':
+        return ok(a.div(3));
+      case 'weekly':
+        return ok(a.times(52).div(12));
+      default:
+        return abort('UNKNOWN_FREQUENCY', `Unknown frequency "${String(frequency)}"`, 'frequency');
+    }
+  });
+}

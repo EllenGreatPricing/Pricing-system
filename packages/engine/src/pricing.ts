@@ -113,3 +113,42 @@ export function roundPrice(price: Num, step: Num, mode: RoundMode): Result<Dec> 
 export function roundMoney(value: Num, dp = 2): Dec {
   return new D(value).toDecimalPlaces(dp, D.ROUND_HALF_UP);
 }
+
+/** §2.8.6 A cost component as a percentage of the evaluated selling price. */
+export function costPercent(component: Num, price: Num): Result<Dec> {
+  return guard(() => {
+    const c = num(component, 'component', { min: 'zero' });
+    const p = num(price, 'price', { min: 'positive' });
+    return ok(c.div(p).times(100));
+  });
+}
+
+export type MarginStatus = 'target_achieved' | 'above_target' | 'below_target';
+
+/**
+ * §2.8.7 Actual margin (a percentage) against the target margin (a fraction).
+ * Compared at two decimal places of a percent, the precision shown to users.
+ */
+export function marginStatus(actualMarginPct: Num, targetMargin: Num): Result<MarginStatus> {
+  return guard(() => {
+    const actual = num(actualMarginPct, 'actualMarginPct').toDecimalPlaces(2, D.ROUND_HALF_UP);
+    const target = num(targetMargin, 'targetMargin', { min: 'zero' }).times(100).toDecimalPlaces(2, D.ROUND_HALF_UP);
+    return ok<MarginStatus>(actual.eq(target) ? 'target_achieved' : actual.gt(target) ? 'above_target' : 'below_target');
+  });
+}
+
+export type PricePosition = 'below' | 'at' | 'above';
+
+/** §2.7.4 Difference = client price − reference; % = difference ÷ reference × 100. */
+export function priceComparison(
+  clientPrice: Num,
+  referencePrice: Num,
+): Result<{ difference: Dec; differencePct: Dec; position: PricePosition }> {
+  return guard(() => {
+    const p = num(clientPrice, 'clientPrice', { min: 'zero' });
+    const r = num(referencePrice, 'referencePrice', { min: 'positive' });
+    const difference = p.minus(r);
+    const position: PricePosition = difference.isZero() ? 'at' : difference.gt(0) ? 'above' : 'below';
+    return ok({ difference, differencePct: difference.div(r).times(100), position });
+  });
+}

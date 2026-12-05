@@ -24,6 +24,14 @@ const MIME_OK = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 const MAX_BYTES = 10 * 1024 * 1024;
+// Browsers disagree about a file's type (Windows calls a .csv an Excel file, or gives no type),
+// so the extension decides, and the upload is labelled with the type that extension means.
+const TYPE_BY_EXT: Record<string, string> = {
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', csv: 'text/csv',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+const typeOf = (file: File) => TYPE_BY_EXT[file.name.split('.').pop()?.toLowerCase() ?? ''] ?? (MIME_OK.has(file.type) ? file.type : null);
 
 /** Take the token out of the address bar on first load so it is not left in history or screenshots. */
 function useOnboardingToken(): string | null {
@@ -83,6 +91,7 @@ export function Onboarding() {
     retry: false,
   });
   const [active, setActive] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
 
   if (!token) return <LinkProblem reason="missing" />;
   if (q.error) {
@@ -98,6 +107,13 @@ export function Onboarding() {
   const current = forms.find((f) => f.section === active) ?? forms[0]!;
   const done = forms.every((f) => ['submitted', 'validated'].includes(bySection.get(f.section)?.status ?? ''));
   const needsChanges = submissions.filter((s) => s.status === 'correction_requested');
+  // Typed answers are never dropped silently when moving to another section or closing the page.
+  const switchTo = (section: string) => {
+    if (section === current.section) return;
+    if (dirty && !window.confirm('You have changes in this section that are not saved. Leave without saving them?')) return;
+    setDirty(false);
+    setActive(section);
+  };
 
   return (
     <div className="public-wrap stack">
@@ -124,7 +140,7 @@ export function Onboarding() {
           {forms.map((f) => {
             const s = bySection.get(f.section);
             return (
-              <button key={f.section} aria-current={f.section === current.section ? 'step' : undefined} onClick={() => setActive(f.section)}>
+              <button key={f.section} aria-current={f.section === current.section ? 'step' : undefined} onClick={() => switchTo(f.section)}>
                 <span>{f.title}</span>
                 <Status value={s?.status ?? 'pending'} label={s ? undefined : 'Not started'} />
               </button>
@@ -132,7 +148,7 @@ export function Onboarding() {
           })}
         </nav>
         <div className="stack" style={{ flex: '1 1 420px', minWidth: 0 }}>
-          <SectionForm key={current.section} token={token} form={current} submission={bySection.get(current.section)} />
+          <SectionForm key={current.section} token={token} form={current} submission={bySection.get(current.section)} onDirty={setDirty} />
           <Documents token={token} forms={forms} documents={documents} />
         </div>
       </div>
@@ -140,10 +156,19 @@ export function Onboarding() {
   );
 }
 
-function SectionForm({ token, form, submission }: { token: string; form: Form; submission?: Submission }) {
+function SectionForm({ token, form, submission, onDirty }: { token: string; form: Form; submission?: Submission; onDirty: (dirty: boolean) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [values, setValues] = useState<Values>(() => toValues(form, submission?.payload));
+  const [saved, setSaved] = useState(() => JSON.stringify(toValues(form, submission?.payload)));
+  const dirty = JSON.stringify(values) !== saved;
+  useEffect(() => {
+    onDirty(dirty);
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const locked = submission?.status === 'validated';
 
   const save = useMutation({
@@ -151,6 +176,7 @@ function SectionForm({ token, form, submission }: { token: string; form: Form; s
       api(`/v1/onboarding/submissions/${form.section}`, { method: 'PUT', onboardingToken: token, auth: false, body: { payload: toPayload(form, values), submit } }),
     onSuccess: (_d, submit) => {
       toast(submit ? `${form.title} submitted` : 'Draft saved');
+      setSaved(JSON.stringify(values));
       qc.invalidateQueries({ queryKey: ['onboarding', token] });
     },
   });
@@ -288,8 +314,9 @@ function Documents({ token, forms, documents }: { token: string; forms: Form[]; 
     const file = fileRef.current?.files?.[0];
     if (!file) return setProblem('Choose a file first.');
     if (file.size > MAX_BYTES) return setProblem('This file is larger than 10 MB. Save a smaller copy or split it, then try again.');
-    if (!MIME_OK.has(file.type)) return setProblem('Upload a PDF, PNG, JPG, CSV, Excel (.xlsx) or Word (.docx) file.');
-    upload.mutate(file);
+    const type = typeOf(file);
+    if (!type) return setProblem('Upload a PDF, PNG, JPG, CSV, Excel (.xlsx) or Word (.docx) file.');
+    upload.mutate(file.type === type ? file : new File([file], file.name, { type }));
   };
 
   const titleOf = (s: string | null) => forms.find((f) => f.section === s)?.title ?? 'General';

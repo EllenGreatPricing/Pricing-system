@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { date } from '../../lib/format';
 import { can, useMe, type StaffMe } from '../../lib/scope';
-import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, Panel, Status, Textarea, useToast } from '../../components/ui';
+import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, PageBand, Panel, Status, Textarea, useToast } from '../../components/ui';
 import { businessesKey, useBusinesses } from './StaffLayout';
 import { errorMessage } from '../../lib/api';
 
@@ -13,20 +13,35 @@ export function Businesses() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
-  const list = useBusinesses(search);
+  // Ask the server once typing pauses, not on every keystroke.
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+  const list = useBusinesses(query);
+  // The band counts every business, whatever is typed in the search box.
+  const all = useBusinesses('');
   const mayCreate = me.data ? can.editBusiness(me.data) : false;
 
   return (
     <div className="stack">
-      <header className="page-head">
-        <div>
-          <h1>Businesses</h1>
-          <p className="sub">
-            {me.data?.role === 'consultant' ? 'The businesses assigned to you.' : 'Every client business you can work on.'}
-          </p>
-        </div>
-        {mayCreate && <Button onClick={() => setCreating(true)}>Add business</Button>}
-      </header>
+      <PageBand
+        title="Businesses"
+        sub={me.data?.role === 'consultant' ? 'The businesses assigned to you.' : 'Every client business you can work on.'}
+        actions={mayCreate && <Button onClick={() => setCreating(true)}>Add business</Button>}
+        evenFigures
+        figures={
+          all.data && all.data.items.length > 0
+            ? [
+                { label: all.data.total === 1 ? 'Business' : 'Businesses', value: all.data.total },
+                { label: 'Workspaces active', value: all.data.items.filter((b) => b.workspace_status === 'active').length },
+                { label: 'Licences active', value: all.data.items.filter((b) => b.licence_status === 'active').length },
+                { label: 'Licences expired', value: all.data.items.filter((b) => b.licence_status === 'expired').length },
+              ]
+            : undefined
+        }
+      />
 
       <Panel
         title={<Input type="search" placeholder="Search by business or client name" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 360 }} aria-label="Search businesses" />}
@@ -46,7 +61,7 @@ export function Businesses() {
           </Empty>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table cards">
               <thead>
                 <tr><th>Business</th><th>Client</th><th>Engagement</th><th>Workspace</th><th>Licence</th><th>Last change</th></tr>
               </thead>
@@ -54,11 +69,11 @@ export function Businesses() {
                 {list.data.items.map((b) => (
                   <tr key={b.id} className="clickable" onClick={() => navigate(`/staff/businesses/${b.id}`)}>
                     <td><a href={`/staff/businesses/${b.id}`} onClick={(e) => e.preventDefault()} style={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}>{b.business_name}</a></td>
-                    <td>{b.client_name}</td>
-                    <td><Status value={b.engagement_status} /></td>
-                    <td><Status value={b.workspace_status} /></td>
-                    <td><Status value={b.licence_status} /></td>
-                    <td className="muted">{date(b.updated_at)}</td>
+                    <td data-label="Client">{b.client_name}</td>
+                    <td data-label="Engagement"><Status value={b.engagement_status} /></td>
+                    <td data-label="Workspace"><Status value={b.workspace_status} /></td>
+                    <td data-label="Licence"><Status value={b.licence_status} /></td>
+                    <td data-label="Last change" className="muted">{date(b.updated_at)}</td>
                   </tr>
                 ))}
               </tbody>

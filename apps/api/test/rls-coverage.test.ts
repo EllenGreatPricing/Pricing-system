@@ -41,7 +41,8 @@ describe('row-level security coverage (CI gate)', () => {
           WHERE grantee = 'egf_app' AND privilege_type = 'DELETE'`),
       )
     ).rows.map((r) => r.table_name).sort();
-    expect(rows).toEqual(['direct_cost_items', 'recipe_lines']);
+    // Line items are replaced wholesale; access grants and recovery codes are revocable. Business records are never deleted.
+    expect(rows).toEqual(['business_access', 'direct_cost_items', 'recipe_lines', 'staff_recovery_codes']);
   });
 });
 

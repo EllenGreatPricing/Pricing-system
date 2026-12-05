@@ -2,25 +2,27 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
-import { currentPeriod, dateTime, humanize, monthLabel, naira, rateAsPct } from '../../lib/format';
-import { Banner, Button, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, useToast } from '../../components/ui';
-import { opt, trimZeros, useRecalc, type Recalculated } from './shared';
+import { currentPeriod, date, dateTime, humanize, isPeriod, monthLabel, naira, periodAgo, rateAsPct } from '../../lib/format';
+import { BandFigures, Banner, Button, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
+import { FREQUENCIES, isDecimal, isPositive, opt, trimZeros, useRecalc, type Recalculated } from './shared';
 
 type Expense = {
   id: string; description: string; category: string | null; amount: string; period: string;
   classification: 'overhead' | 'direct'; cost_behaviour: 'fixed' | 'variable' | 'unclassified'; row_version: number;
+  frequency: 'weekly' | 'monthly' | 'quarterly' | 'annual'; monthly_amount: string | null; notes: string | null;
 };
 type Revenue = { id: string; period: string; revenue: string };
 type Rate = {
   id: string; method: string; assessment_period: string; total_overhead: string; total_revenue: string; rate: string;
   approved: boolean; approved_at: string | null; created_at: string;
+  assumptions: string | null; effective_from: string | null; notes: string | null;
 };
+/** Spec 2.4.5 and 2.10.3: a projected rate is always labelled as one. */
+const basisLabel = (m: string) => (m === 'projected' ? 'Projected' : 'Historical');
+const periodText = (r: Rate) => (r.method === 'projected' && !r.assessment_period.includes('..') ? 'One projected month' : r.assessment_period.replace('..', ' to '));
 
-function monthsBack(n: number): string {
-  const d = new Date();
-  d.setMonth(d.getMonth() - n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
+// Counted on year and month, so the default never skips a month at the end of a long one.
+const monthsBack = periodAgo;
 
 export function OverheadView({ scope }: { scope: Scope }) {
   const base = basePath(scope);
@@ -37,9 +39,19 @@ export function OverheadView({ scope }: { scope: Scope }) {
   const [to, setTo] = useState(monthsBack(1));
   const [method, setMethod] = useState<'historical' | 'projected'>('historical');
   const [calc, setCalc] = useState<{ overheadRate: Rate; months: { period: string; overhead: string; revenue: string }[] } | null>(null);
+  const [projOverhead, setProjOverhead] = useState('');
+  const [projRevenue, setProjRevenue] = useState('');
+  const [assumptions, setAssumptions] = useState('');
+  const [effectiveFrom, setEffectiveFrom] = useState('');
+  const canCalculate = method === 'projected' ? isDecimal(projOverhead) && isPositive(projRevenue) : isPeriod(from) && isPeriod(to) && from <= to;
 
   const calculate = useMutation({
-    mutationFn: () => api<{ overheadRate: Rate; months: { period: string; overhead: string; revenue: string }[] }>(`${base}/overhead-rate/calculate`, { body: { fromPeriod: from, toPeriod: to, method } }),
+    mutationFn: () => api<{ overheadRate: Rate; months: { period: string; overhead: string; revenue: string }[] }>(`${base}/overhead-rate/calculate`, {
+      body: {
+        ...(method === 'projected' ? { method, projectedOverhead: projOverhead, projectedRevenue: projRevenue } : { method, fromPeriod: from, toPeriod: to }),
+        assumptions: opt(assumptions), effectiveFrom: opt(effectiveFrom),
+      },
+    }),
     onSuccess: (r) => {
       setCalc(r);
       qc.invalidateQueries({ queryKey: ['overhead-rates', base] });
@@ -64,35 +76,61 @@ export function OverheadView({ scope }: { scope: Scope }) {
 
   return (
     <div className="stack">
+      {approved && (
+        <BandFigures
+          figures={[
+            { label: 'Approved rate in use', value: rateAsPct(approved.rate, 2) },
+            { label: 'Total overhead', value: naira(approved.total_overhead) },
+            { label: 'Total revenue', value: naira(approved.total_revenue) },
+          ]}
+        />
+      )}
       <Panel title="Overhead recovery rate">
         <div className="stack">
-          {approved ? (
+          {rates.isLoading ? (
+            <Loading />
+          ) : approved ? (
             <Figures
+              nowrap
               items={[
-                { label: 'Approved rate in use', value: rateAsPct(approved.rate, 2) },
-                { label: 'Period assessed', value: approved.assessment_period.replace('..', ' to ') },
-                { label: 'Total overhead', value: naira(approved.total_overhead) },
-                { label: 'Total revenue', value: naira(approved.total_revenue) },
+                { label: 'Basis', value: <Status value={approved.method === 'projected' ? 'pending' : 'active'} label={basisLabel(approved.method)} /> },
+                { label: 'Period assessed', value: periodText(approved) },
                 { label: 'Approved', value: dateTime(approved.approved_at) },
+                ...(approved.effective_from ? [{ label: 'Effective from', value: date(approved.effective_from) }] : []),
               ]}
             />
           ) : (
             <Banner tone="warn">No overhead rate is approved yet, so recipes cannot be priced. Enter expenses and monthly revenue, then calculate and approve a rate.</Banner>
           )}
+          {approved?.method === 'projected' && <Banner tone="warn">This rate is built on projected figures, not on recorded trading. Replace it with a historical rate once three months of records exist.</Banner>}
+          {approved?.assumptions && <p className="small"><strong>Assumptions:</strong> {approved.assumptions}</p>}
           <p className="small muted">
             The rate is total overhead ÷ total revenue across the whole period. It is never an average of each month's percentage, because quiet months would count as much as busy ones.
           </p>
           <div className="row" style={{ alignItems: 'flex-end' }}>
-            <Field label="From month"><Input type="month" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-            <Field label="To month"><Input type="month" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-            <Field label="Basis">
-              <Select value={method} onChange={(e) => setMethod(e.target.value as 'historical' | 'projected')}>
+            <Field label="Basis" hint={method === 'historical' ? 'Three months of records is the preferred period' : 'For a new business without reliable records'}>
+              <Select value={method} onChange={(e) => { setMethod(e.target.value as 'historical' | 'projected'); setCalc(null); }}>
                 <option value="historical">Historical figures</option>
                 <option value="projected">Projected figures</option>
               </Select>
             </Field>
-            <Button busy={calculate.isPending} disabled={!from || !to} onClick={() => calculate.mutate()}>Calculate rate</Button>
+            {method === 'historical' ? (
+              <>
+                <Field label="From month"><Input type="month" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+                <Field label="To month"><Input type="month" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+              </>
+            ) : (
+              <>
+                <Field label="Projected monthly overhead (₦)"><NumberInput value={projOverhead} onChange={setProjOverhead} /></Field>
+                <Field label="Projected monthly revenue (₦)"><NumberInput value={projRevenue} onChange={setProjRevenue} /></Field>
+              </>
+            )}
+            <Field label="Effective from"><Input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></Field>
+            <Button busy={calculate.isPending} disabled={!canCalculate} onClick={() => calculate.mutate()}>Calculate rate</Button>
           </div>
+          <Field label="Assumptions" hint="What the figures are based on. Kept with the rate.">
+            <Textarea rows={2} value={assumptions} onChange={(e) => setAssumptions(e.target.value)} />
+          </Field>
           <ErrorBanner error={calculate.error ?? approve.error} />
           {calc && (
             <div className="stack-sm">
@@ -100,7 +138,7 @@ export function OverheadView({ scope }: { scope: Scope }) {
                 <thead><tr><th>Month</th><th className="num">Overhead</th><th className="num">Revenue</th></tr></thead>
                 <tbody>
                   {calc.months.map((m) => (
-                    <tr key={m.period}><td>{monthLabel(m.period)}</td><td className="num">{naira(m.overhead)}</td><td className="num">{naira(m.revenue)}</td></tr>
+                    <tr key={m.period}><td>{m.period === 'projected' ? 'Projected month' : monthLabel(m.period)}</td><td className="num">{naira(m.overhead)}</td><td className="num">{naira(m.revenue)}</td></tr>
                   ))}
                   <tr>
                     <td><strong>Total</strong></td>
@@ -111,7 +149,8 @@ export function OverheadView({ scope }: { scope: Scope }) {
               </table>
               <div className="row-between">
                 <p>
-                  {naira(calc.overheadRate.total_overhead)} ÷ {naira(calc.overheadRate.total_revenue)} = <strong>{rateAsPct(calc.overheadRate.rate, 2)}</strong>
+                  {naira(calc.overheadRate.total_overhead)} ÷ {naira(calc.overheadRate.total_revenue)} = <strong>{rateAsPct(calc.overheadRate.rate, 2)}</strong>{' '}
+                  <Status value={calc.overheadRate.method === 'projected' ? 'pending' : 'active'} label={basisLabel(calc.overheadRate.method)} />
                 </p>
                 <Button busy={approve.isPending} onClick={() => approve.mutate(calc.overheadRate.id)}>Approve this rate</Button>
               </div>
@@ -124,8 +163,8 @@ export function OverheadView({ scope }: { scope: Scope }) {
                 <tbody>
                   {rates.data.items.filter((r) => !r.approved).map((r) => (
                     <tr key={r.id}>
-                      <td>{r.assessment_period.replace('..', ' to ')}</td>
-                      <td>{humanize(r.method)}</td>
+                      <td>{periodText(r)}</td>
+                      <td>{basisLabel(r.method)}</td>
                       <td className="num">{rateAsPct(r.rate, 2)}</td>
                       <td className="num"><Button size="small" variant="secondary" onClick={() => approve.mutate(r.id)}>Approve</Button></td>
                     </tr>
@@ -143,7 +182,7 @@ export function OverheadView({ scope }: { scope: Scope }) {
           {expenses.isLoading ? (
             <div className="panel-body"><Loading /></div>
           ) : byPeriod.length === 0 ? (
-            <Empty title="No expenses yet">Add rent, power, salaries and other running costs month by month.</Empty>
+            <Empty title="No expenses yet">Add rent, power, salaries and other running costs. A cost paid every week, quarter or year is entered once and counted each month at its monthly equivalent.</Empty>
           ) : (
             <div className="table-wrap">
               <table className="table">
@@ -197,7 +236,10 @@ function PeriodRows({ period, rows, onEdit }: { period: string; rows: Expense[];
             <Status value={e.classification === 'overhead' ? 'none' : 'info'} label={e.classification === 'overhead' ? 'Overhead' : 'Direct'} />{' '}
             <span className="muted">{e.cost_behaviour === 'unclassified' ? 'Fixed or variable not set' : humanize(e.cost_behaviour)}</span>
           </td>
-          <td className="num">{naira(e.amount)}</td>
+          <td className="num">
+            {naira(e.amount)}
+            {e.frequency !== 'monthly' && <div className="small muted">{FREQUENCIES.find((x) => x.value === e.frequency)?.label.toLowerCase()} from this month; {naira(e.monthly_amount)} a month</div>}
+          </td>
           <td className="num"><Button variant="ghost" size="small" onClick={() => onEdit(e)}>Edit</Button></td>
         </tr>
       ))}
@@ -213,10 +255,12 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
     period: expense?.period ?? currentPeriod(),
     classification: expense?.classification ?? 'overhead',
     costBehaviour: expense?.cost_behaviour ?? 'fixed',
+    frequency: expense?.frequency ?? 'monthly',
+    notes: expense?.notes ?? '',
   });
   const save = useMutation({
     mutationFn: () => {
-      const body = { ...f, category: opt(f.category) };
+      const body = { ...f, category: opt(f.category), notes: opt(f.notes) };
       return expense
         ? api(`/v1/expenses/${expense.id}`, { method: 'PATCH', body: { rowVersion: expense.row_version, ...body } })
         : api(`${base}/expenses`, { body });
@@ -231,7 +275,7 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button busy={save.isPending} disabled={!f.description || !f.amount || !f.period} onClick={() => save.mutate()}>{expense ? 'Save expense' : 'Add expense'}</Button>
+          <Button busy={save.isPending} disabled={!f.description.trim() || !isDecimal(f.amount) || !isPeriod(f.period)} onClick={() => save.mutate()}>{expense ? 'Save expense' : 'Add expense'}</Button>
         </>
       }
     >
@@ -241,7 +285,12 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
           <Field label="Description"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
           <Field label="Category"><Input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} placeholder="Rent, utilities, salaries" /></Field>
           <Field label="Amount (₦)"><NumberInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} /></Field>
-          <Field label="Month"><Input type="month" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
+          <Field label="How often it is paid" hint={f.frequency === 'monthly' ? 'Counted in this month only' : 'Counted every month from the month below, at its monthly equivalent'}>
+            <Select value={f.frequency} onChange={(e) => setF({ ...f, frequency: e.target.value as Expense['frequency'] })}>
+              {FREQUENCIES.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+            </Select>
+          </Field>
+          <Field label={f.frequency === 'monthly' ? 'Month' : 'From month'}><Input type="month" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
           <Field label="Type" hint="Direct costs belong to recipes; overhead is shared across everything">
             <Select value={f.classification} onChange={(e) => setF({ ...f, classification: e.target.value as Expense['classification'] })}>
               <option value="overhead">Overhead</option>
@@ -256,6 +305,8 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
             </Select>
           </Field>
         </div>
+        <Field label="Notes"><Textarea rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        {f.classification === 'direct' && <Banner tone="info">A direct cost is left out of the overhead rate. Make sure it is on the recipe it belongs to, so it is counted once.</Banner>}
       </div>
     </Modal>
   );
@@ -280,7 +331,7 @@ function RevenuePanel({ base, items, loading }: { base: string; items: Revenue[]
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <Field label="Month"><Input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></Field>
           <Field label="Revenue (₦)"><NumberInput value={amount} onChange={setAmount} /></Field>
-          <Button busy={save.isPending} disabled={!period || !amount} onClick={() => save.mutate()}>Save revenue</Button>
+          <Button busy={save.isPending} disabled={!isPeriod(period) || !isDecimal(amount)} onClick={() => save.mutate()}>Save revenue</Button>
         </div>
         <ErrorBanner error={save.error} />
         {loading ? <Loading /> : items.length === 0 ? (

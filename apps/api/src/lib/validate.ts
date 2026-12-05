@@ -16,6 +16,13 @@ export const decimal = z
   .transform((v) => String(v).trim())
   .refine((v) => /^-?\d+(\.\d+)?$/.test(v), 'Must be a number');
 
+const NEGATIVE = /^-/;
+const ZERO = /^-?0+(\.0+)?$/;
+/** Zero or more. Compared as text so nothing passes through a float. */
+export const nonNegative = decimal.refine((v) => !NEGATIVE.test(v) || ZERO.test(v), 'Cannot be negative');
+/** Strictly above zero. */
+export const positive = decimal.refine((v) => !NEGATIVE.test(v) && !ZERO.test(v), 'Must be above 0');
+
 export const uuid = z.string().uuid();
 export const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');

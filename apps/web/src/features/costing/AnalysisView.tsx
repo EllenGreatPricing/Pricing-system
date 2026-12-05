@@ -1,182 +1,201 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, errorMessage } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
-import { monthLabel, naira, plain } from '../../lib/format';
-import { Banner, ErrorBanner, Field, Figures, Input, Loading, Panel, Status } from '../../components/ui';
+import { isPeriod, monthLabel, naira, periodAgo, plain } from '../../lib/format';
+import { BandFigures, Banner, Button, ErrorBanner, Field, Input, Loading, NumberInput, Panel, Select, useToast } from '../../components/ui';
+import {
+  BreakEvenFigures, ContributionTable, DashboardSections, MENU_CLASSES, MenuCounts, SalesPerformanceTable, Unavailable,
+  type BreakEven, type Contribution, type Dashboard, type MenuEngineering, type SalesPerformance,
+} from '../../components/AnalysisBlocks';
+import { isDecimal, isPositive, type Recipe } from './shared';
 
-type BreakEven = {
-  period: string; fixedCosts: string | null; averagePrice?: string | null; averageVariableCost?: string | null;
-  contributionPerUnit?: string | null; breakEvenQuantity?: string | null; breakEvenRevenue?: string | null;
-  warnings?: string[]; error?: string;
-};
-type Dashboard = {
-  period: string;
-  pricing: { products: number; loss_making: number; at_cost: number; stale: number };
-  sales: { revenue: string | null; contribution: string | null; products: number; unmatchedSalesLines: number };
-  breakEven: BreakEven;
-};
-type Contribution = {
-  period: string;
-  unmatchedSalesLines: number;
-  items: { productId: string; name: string; qtySold: string; averagePrice?: string; variableCost?: string; contributionPerUnit?: string; totalContribution?: string; warnings?: string[]; error?: string }[];
-};
-type MenuEng = {
-  period: string; averageQty: string | null; averageContribution: string | null;
-  items: { id: string; name?: string; popularity: 'high' | 'low'; profitability: 'high' | 'low'; class: 'star' | 'plowhorse' | 'puzzle' | 'dog' }[];
-  skipped: { id: string; name?: string; reason: string }[];
-};
-
-const CLASSES: { key: MenuEng['items'][number]['class']; title: string; meaning: string; action: string }[] = [
-  { key: 'star', title: 'Stars', meaning: 'Sell well and earn well.', action: 'Keep quality and price steady; feature them.' },
-  { key: 'plowhorse', title: 'Plowhorses', meaning: 'Sell well but earn little each.', action: 'Review the cost or raise the price a little.' },
-  { key: 'puzzle', title: 'Puzzles', meaning: 'Earn well but sell slowly.', action: 'Promote them or reposition on the menu.' },
-  { key: 'dog', title: 'Dogs', meaning: 'Sell slowly and earn little.', action: 'Rework or consider removing them.' },
-];
-
-function lastMonth() {
-  const d = new Date();
-  d.setMonth(d.getMonth() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+/** One panel's worth of loading, error and data states, so no section can hang on "Loading…". */
+function Section<T>({ q, children }: { q: { data: T | undefined; error: unknown; isLoading: boolean }; children: (data: T) => React.ReactNode }) {
+  if (q.error) return <div className="panel-body"><ErrorBanner error={q.error} /></div>;
+  if (q.isLoading || !q.data) return <div className="panel-body"><Loading /></div>;
+  return <>{children(q.data)}</>;
 }
 
 export function AnalysisView({ scope }: { scope: Scope }) {
   const base = basePath(scope);
-  const [period, setPeriod] = useState(lastMonth());
-  const enabled = scope.kind === 'staff' && /^\d{4}-\d{2}$/.test(period);
-  const opts = (name: string) => ({ queryKey: ['analysis', name, base, period], enabled });
-  const url = (name: string) => `${base}/analysis/${name}?period=${period}`;
-  const dash = useQuery({ ...opts('dashboard'), queryFn: () => api<Dashboard>(url('dashboard')) });
-  const contrib = useQuery({ ...opts('contribution'), queryFn: () => api<Contribution>(url('contribution')) });
-  const menu = useQuery({ ...opts('menu-engineering'), queryFn: () => api<MenuEng>(url('menu-engineering')) });
+  const staff = scope.kind === 'staff';
+  const [period, setPeriod] = useState(periodAgo(1));
+  const [category, setCategory] = useState('');
+  const [productId, setProductId] = useState('');
+  const valid = isPeriod(period);
+  const enabled = staff && valid;
+  const qs = `period=${period}${category ? `&category=${encodeURIComponent(category)}` : ''}${productId ? `&productId=${productId}` : ''}`;
+  const q = <T,>(name: string) => ({ queryKey: ['analysis', name, base, qs], enabled, queryFn: () => api<T>(`${base}/analysis/${name}?${qs}`) });
 
-  if (scope.kind !== 'staff') return <Banner tone="info">Analyses are shared with you in released reports.</Banner>;
+  const dash = useQuery(q<Dashboard>('dashboard'));
+  const sales = useQuery(q<SalesPerformance>('sales-performance'));
+  const contrib = useQuery(q<Contribution>('contribution'));
+  const menu = useQuery(q<MenuEngineering>('menu-engineering'));
+  const recipes = useQuery({ queryKey: ['recipes', base], queryFn: () => api<{ items: Recipe[] }>(`${base}/recipes`), enabled: staff });
 
-  const d = dash.data;
-  const be = d?.breakEven;
+  if (!staff) return <Banner tone="info">Analyses are shared with you in released reports.</Banner>;
+
+  const products = (recipes.data?.items ?? []).filter((r) => !category || r.category === category);
+  const unmatched = dash.data?.sales.unmatchedSalesLines ?? 0;
 
   return (
     <div className="stack">
-      <div className="row-between">
-        <p className="muted">Figures for {monthLabel(period)}, using current recipe costs and the sales recorded for that month.</p>
-        <Field label="Month"><Input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></Field>
+      <div className="row-between" style={{ alignItems: 'flex-end' }}>
+        <p className="muted" style={{ maxWidth: '62ch' }}>
+          {valid ? `Figures for ${monthLabel(period)}: actual sales recorded for the month, analysed with today’s recipe costs.` : 'Choose a month to see its figures.'}
+        </p>
+        <div className="row" style={{ alignItems: 'flex-end' }}>
+          <Field label="Month"><Input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></Field>
+          <Field label="Menu category">
+            <Select value={category} onChange={(e) => { setCategory(e.target.value); setProductId(''); }}>
+              <option value="">All categories</option>
+              {(dash.data?.categories ?? []).map((c) => <option key={c}>{c}</option>)}
+            </Select>
+          </Field>
+          <Field label="Product">
+            <Select value={productId} onChange={(e) => setProductId(e.target.value)}>
+              <option value="">All products</option>
+              {products.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </Select>
+          </Field>
+        </div>
       </div>
-      <ErrorBanner error={dash.error ?? contrib.error ?? menu.error} />
-      {dash.isLoading ? <Loading /> : d && (
+
+      {!valid ? (
+        <Banner tone="info">Pick a month above. Each analysis covers one month of sales.</Banner>
+      ) : (
         <>
-          <Figures
-            items={[
-              { label: 'Sales revenue', value: naira(d.sales.revenue) },
-              { label: 'Contribution', value: naira(d.sales.contribution) },
-              { label: 'Products sold', value: d.sales.products },
-              { label: 'Priced products', value: d.pricing.products },
-              { label: 'Priced at a loss', value: <span style={d.pricing.loss_making ? { color: 'var(--loss)' } : undefined}>{d.pricing.loss_making}</span> },
-              { label: 'Prices not up to date', value: d.pricing.stale },
-            ]}
-          />
-          {d.sales.unmatchedSalesLines > 0 && (
-            <Banner tone="warn">{d.sales.unmatchedSalesLines} sales line{d.sales.unmatchedSalesLines === 1 ? ' is' : 's are'} not matched to a recipe, so {d.sales.unmatchedSalesLines === 1 ? 'it is' : 'they are'} left out. Match {d.sales.unmatchedSalesLines === 1 ? 'it' : 'them'} on the Sales tab.</Banner>
+          {unmatched > 0 && (
+            <Banner tone="warn">{unmatched} sales line{unmatched === 1 ? ' is' : 's are'} not matched to a recipe, so {unmatched === 1 ? 'it is' : 'they are'} left out. Match {unmatched === 1 ? 'it' : 'them'} on the Sales tab.</Banner>
           )}
+
+          <Section q={dash}>
+            {(d) => (
+              <>
+                <BandFigures
+                  figures={[
+                    { label: 'Revenue for the month', value: d.overview.totalRevenue ? naira(d.overview.totalRevenue) : 'No sales yet' },
+                    { label: 'Products costed', value: `${d.overview.productsCosted} of ${d.overview.products}` },
+                    { label: 'Below the recommended price', value: d.costingPricing.belowRecommended.length, tone: d.costingPricing.belowRecommended.length ? 'loss' : undefined },
+                    { label: 'At or below direct cost', value: d.costingPricing.lowOrNegativeContribution.length, tone: d.costingPricing.lowOrNegativeContribution.length ? 'loss' : undefined },
+                  ]}
+                />
+                <DashboardSections d={d} />
+              </>
+            )}
+          </Section>
+
+          <Panel title="Sales performance" flush><Section q={sales}>{(d) => <SalesPerformanceTable data={d} />}</Section></Panel>
+
+          <Panel title="Product profitability" flush><Section q={contrib}>{(d) => <ContributionTable data={d} />}</Section></Panel>
+
+          <BreakEvenPanel base={base} period={period} products={recipes.data?.items ?? []} initialProduct={productId} />
+
+          <Panel title="Menu engineering" flush>
+            <Section q={menu}>{(d) => <MenuEngineeringEditor base={base} period={period} data={d} />}</Section>
+          </Panel>
         </>
       )}
+    </div>
+  );
+}
 
-      <Panel title="Break-even">
-        {!be ? <Loading /> : be.error ? (
-          <Banner tone="info">{be.error}. Record sales for this month and make sure the recipes sold have a calculated cost.</Banner>
-        ) : (
-          <div className="stack">
-            {be.warnings?.includes('NON_POSITIVE_CONTRIBUTION') && (
-              <Banner tone="error">
-                On average each unit sold earns nothing towards fixed costs (price minus variable cost is zero or less), so there is no break-even point. Raise prices or cut direct costs.
-              </Banner>
-            )}
-            <Figures
-              items={[
-                { label: 'Fixed costs this month', value: naira(be.fixedCosts) },
-                { label: 'Average price', value: naira(be.averagePrice) },
-                { label: 'Average variable cost', value: naira(be.averageVariableCost) },
-                { label: 'Contribution per unit', value: naira(be.contributionPerUnit) },
-                { label: 'Units to break even', value: be.breakEvenQuantity ? plain(be.breakEvenQuantity, 0) : '—' },
-                { label: 'Revenue to break even', value: naira(be.breakEvenRevenue) },
-              ]}
-            />
-            <p className="small muted">Averages are weighted by this month's sales mix. Fixed costs are expenses marked fixed for the month. Units are rounded up.</p>
-          </div>
-        )}
-      </Panel>
+/** Spec 3.4: a selected product, with price, variable cost and fixed costs open to "what if" changes. */
+function BreakEvenPanel({ base, period, products, initialProduct }: { base: string; period: string; products: Recipe[]; initialProduct: string }) {
+  const [productId, setProductId] = useState(initialProduct);
+  const [draft, setDraft] = useState({ price: '', variableCost: '', fixedCosts: '' });
+  const [applied, setApplied] = useState(draft);
+  const params = new URLSearchParams({ period });
+  if (productId) params.set('productId', productId);
+  for (const [k, v] of Object.entries(applied)) if (v) params.set(k, v);
+  const be = useQuery({ queryKey: ['analysis', 'break-even', base, params.toString()], queryFn: () => api<BreakEven>(`${base}/analysis/break-even?${params}`) });
+  const bad = (draft.price && !isPositive(draft.price)) || (draft.variableCost && !isDecimal(draft.variableCost)) || (draft.fixedCosts && !isDecimal(draft.fixedCosts));
+  const changed = JSON.stringify(draft) !== JSON.stringify(applied);
+  const assuming = Object.values(applied).some(Boolean);
+  const reset = () => { const blank = { price: '', variableCost: '', fixedCosts: '' }; setDraft(blank); setApplied(blank); };
 
-      <Panel title="Contribution by product" flush>
-        {contrib.isLoading ? <div className="panel-body"><Loading /></div> : !contrib.data?.items.length ? (
-          <div className="panel-body muted">No matched sales for this month.</div>
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Product</th><th className="num">Units sold</th><th className="num">Average price</th><th className="num">Variable cost</th>
-                  <th className="num">Contribution per unit</th><th className="num">Total contribution</th>
-                </tr>
-              </thead>
-              <tbody>
-                {contrib.data.items.map((i) => (
-                  <tr key={i.productId}>
+  return (
+    <Panel title="Break-even">
+      <div className="stack">
+        <div className="row" style={{ alignItems: 'flex-end' }}>
+          <Field label="For">
+            <Select value={productId} onChange={(e) => { setProductId(e.target.value); reset(); }}>
+              <option value="">Whole business, at this month’s sales mix</option>
+              {products.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="What if the price were (₦)"><NumberInput value={draft.price} onChange={(v) => setDraft({ ...draft, price: v })} placeholder={be.data?.price ?? ''} /></Field>
+          <Field label="Variable cost per unit (₦)"><NumberInput value={draft.variableCost} onChange={(v) => setDraft({ ...draft, variableCost: v })} placeholder={be.data?.variableCost ?? ''} /></Field>
+          <Field label="Fixed costs for the month (₦)"><NumberInput value={draft.fixedCosts} onChange={(v) => setDraft({ ...draft, fixedCosts: v })} placeholder={be.data?.recordedFixedCosts ?? ''} /></Field>
+          <Button variant="secondary" disabled={!changed || !!bad} onClick={() => setApplied(draft)}>Recalculate</Button>
+          {assuming && <Button variant="ghost" onClick={reset}>Use recorded figures</Button>}
+        </div>
+        {assuming && <Banner tone="info">Showing a what-if with your assumptions. Nothing is saved, and recorded prices and costs are unchanged.</Banner>}
+        {be.error ? <ErrorBanner error={be.error} /> : be.isLoading || !be.data ? <Loading /> : <BreakEvenFigures data={be.data} />}
+        <p className="small muted">Fixed costs are the expenses marked Fixed on the Overhead tab that apply to {monthLabel(period)}. Sales and fixed costs are for the same month.</p>
+      </div>
+    </Panel>
+  );
+}
+
+/** The classification is automatic; the consultant adds an observation per product before it is shared (spec 3.5.5). */
+function MenuEngineeringEditor({ base, period, data }: { base: string; period: string; data: MenuEngineering }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const save = useMutation({
+    mutationFn: (v: { productId: string; observation: string }) =>
+      api(`${base}/analysis/menu-engineering/observations/${v.productId}`, { method: 'PUT', body: { period, observation: v.observation } }),
+    onSuccess: (_d, v) => {
+      toast('Observation saved');
+      setNotes((n) => { const { [v.productId]: _drop, ...rest } = n; return rest; });
+      qc.invalidateQueries({ queryKey: ['analysis', 'menu-engineering'] });
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+
+  if (data.items.length === 0 && data.skipped.length === 0) return <div className="panel-body"><Unavailable>No sales recorded for this month.</Unavailable></div>;
+  return (
+    <>
+      <div className="panel-body stack-sm">
+        <MenuCounts counts={data.counts} />
+        {data.items.length === 0 && <Unavailable>No product has reviewed sales and a calculated cost for this month, so nothing is classified. Missing data is never guessed.</Unavailable>}
+      </div>
+      {data.items.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Product</th><th className="num">Units sold</th><th className="num">Revenue</th><th className="num">Contribution per unit</th><th className="num">Total contribution</th><th>Class</th><th>Your observation or recommendation</th></tr></thead>
+            <tbody>
+              {data.items.map((i) => {
+                const c = MENU_CLASSES.find((x) => x.key === i.class)!;
+                const value = notes[i.id] ?? i.observation ?? '';
+                const dirty = notes[i.id] !== undefined && notes[i.id] !== (i.observation ?? '');
+                return (
+                  <tr key={i.id}>
                     <td>{i.name}</td>
                     <td className="num">{plain(i.qtySold)}</td>
-                    {i.error ? (
-                      <td colSpan={4}><span className="badge warn">{i.error}</span></td>
-                    ) : (
-                      <>
-                        <td className="num">{naira(i.averagePrice)}</td>
-                        <td className="num">{naira(i.variableCost)}</td>
-                        <td className="num" style={i.warnings?.length ? { color: 'var(--loss)', fontWeight: 600 } : undefined}>
-                          {naira(i.contributionPerUnit)}
-                        </td>
-                        <td className="num">{naira(i.totalContribution)}</td>
-                      </>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-
-      <Panel title="Menu engineering">
-        {menu.isLoading ? <Loading /> : menu.data && (
-          <div className="stack">
-            <p className="small muted">
-              Each product is compared with the average units sold ({menu.data.averageQty ? plain(menu.data.averageQty) : '—'}) and the average contribution per unit ({naira(menu.data.averageContribution)}).
-            </p>
-            <div className="grid-2">
-              {CLASSES.map((c) => {
-                const items = menu.data!.items.filter((i) => i.class === c.key);
-                return (
-                  <section key={c.key} className="panel" style={{ background: 'var(--surface-2)' }}>
-                    <div className="panel-body stack-sm">
-                      <div className="row-between">
-                        <h3>{c.title}</h3>
-                        <span className="muted small">{items.length}</span>
+                    <td className="num">{naira(i.revenue)}</td>
+                    <td className="num">{naira(i.contributionPerUnit)}</td>
+                    <td className="num">{naira(i.totalContribution)}</td>
+                    <td><strong>{c.one}</strong><div className="small muted">{c.meaning}</div></td>
+                    <td style={{ minWidth: 260 }}>
+                      <div className="row">
+                        <Input aria-label={`Observation for ${i.name}`} value={value} placeholder={c.action} maxLength={2000} onChange={(e) => setNotes({ ...notes, [i.id]: e.target.value })} />
+                        {dirty && <Button size="small" variant="secondary" busy={save.isPending} onClick={() => save.mutate({ productId: i.id, observation: value })}>Save</Button>}
                       </div>
-                      <p className="small">{c.meaning} <span className="muted">{c.action}</span></p>
-                      {items.length === 0 ? <p className="small muted">None this month</p> : (
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>{items.map((i) => <li key={i.id}>{i.name ?? i.id}</li>)}</ul>
-                      )}
-                    </div>
-                  </section>
+                    </td>
+                  </tr>
                 );
               })}
-            </div>
-            {menu.data.skipped.length > 0 && (
-              <Banner tone="warn">
-                Left out because the figures are not reliable yet:
-                <ul>{menu.data.skipped.map((s) => <li key={s.id}>{s.name ?? s.id}: {s.reason}. Review the sales line on the Sales tab.</li>)}</ul>
-              </Banner>
-            )}
-            {menu.data.items.length === 0 && menu.data.skipped.length === 0 && <Status value="none" label="No sales to classify this month" />}
-          </div>
-        )}
-      </Panel>
-    </div>
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="panel-body stack-sm">
+        {data.skipped.length > 0 && <p className="small muted">Not classified: {data.skipped.map((s) => `${s.name ?? 'Unnamed'} (${s.reason.toLowerCase()})`).join('; ')}.</p>}
+        <p className="small muted">{data.rule} Averages for the month: {plain(data.averageQty)} units and {naira(data.averageContribution)} per unit. Observations are included when a Menu engineering report is prepared.</p>
+      </div>
+    </>
   );
 }

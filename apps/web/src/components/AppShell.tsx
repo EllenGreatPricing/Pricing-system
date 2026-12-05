@@ -1,22 +1,30 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router';
-import { LogOut, Menu, X } from 'lucide-react';
+import { type ComponentType, type ReactNode } from 'react';
+import { NavLink } from 'react-router';
+import { LogOut } from 'lucide-react';
 import { BrandLink } from './Brand';
-import { Button } from './ui';
 
-export type NavItem = { to: string; label: string; icon: ComponentType<{ 'aria-hidden'?: boolean }>; end?: boolean };
+export type NavItem = { to: string; label: string; short?: string; icon?: ComponentType<{ 'aria-hidden'?: boolean }>; end?: boolean };
 export type NavSection = { heading?: string; items: NavItem[] };
 
 const initials = (name: string) =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
 
-/** Forest top bar with the EG mark, a light sidebar, and a drawer on phones. */
+const active = ({ isActive }: { isActive: boolean }) => (isActive ? 'active' : undefined);
+
+/**
+ * Desktop (1024px and wider): a floating sage rail with the EG mark pinned at the top,
+ * the account pinned at the bottom and the navigation scrolling between them.
+ * Phones and tablets: a slim sage top bar and a floating dock holding the first
+ * navigation section, so the main destinations are always one thumb tap away.
+ * An item with no icon shows the first letter of its label instead.
+ */
 export function AppShell({
   home,
   product,
   context,
   account,
   sections,
+  notice,
   onSignOut,
   children,
 }: {
@@ -25,53 +33,58 @@ export function AppShell({
   context?: string;
   account: { name: string; detail: string };
   sections: NavSection[];
+  /** A full-width strip above the page, for a state that applies to every screen. */
+  notice?: ReactNode;
   onSignOut: () => void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const location = useLocation();
-  useEffect(() => setOpen(false), [location.pathname]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  const primary = sections[0]?.items ?? [];
 
   return (
     <div className="app">
-      <header className="topbar">
-        <Button variant="ghost" className="menu-toggle" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} aria-controls="app-nav" onClick={() => setOpen(!open)}>
-          {open ? <X aria-hidden /> : <Menu aria-hidden />}
-        </Button>
+      <aside className="rail">
         <BrandLink to={home} product={product} />
-        {context && <span className="topbar-context" title={context}>{context}</span>}
-        <span className="spacer" />
-        <div className="account">
-          <span className="account-text"><span>{account.name}</span><span>{account.detail}</span></span>
-          <span className="avatar" aria-hidden="true">{initials(account.name)}</span>
-          <Button variant="ghost" size="small" onClick={onSignOut} aria-label="Sign out" title="Sign out">
-            <LogOut aria-hidden />
-          </Button>
-        </div>
-      </header>
-      <div className={open ? 'shell nav-open' : 'shell'}>
-        <aside className="sidebar" id="app-nav">
+        <div className="rail-scroll">
           {sections.map((s, i) => (
             <nav key={i} className="nav" aria-label={s.heading ?? 'Main'}>
               {s.heading && <span className="nav-heading">{s.heading}</span>}
               {s.items.map(({ to, label, icon: Icon, end }) => (
-                <NavLink key={to} to={to} end={end} className={({ isActive }) => (isActive ? 'active' : undefined)}>
-                  <Icon aria-hidden />
+                <NavLink key={to} to={to} end={end} className={active} title={label}>
+                  {Icon
+                    ? <span className="nav-glyph"><Icon aria-hidden /></span>
+                    : <span className="nav-glyph mono" aria-hidden="true">{initials(label).slice(0, 1)}</span>}
                   <span className="label">{label}</span>
                 </NavLink>
               ))}
             </nav>
           ))}
-        </aside>
-        {open && <div className="scrim" onClick={() => setOpen(false)} aria-hidden="true" />}
+        </div>
+        <div className="rail-foot">
+          <span className="avatar" aria-hidden="true">{initials(account.name)}</span>
+          <span className="account-text"><span>{account.name}</span><span>{account.detail}</span></span>
+          <button type="button" className="icon-btn" onClick={onSignOut} aria-label="Sign out" title="Sign out"><LogOut aria-hidden /></button>
+        </div>
+      </aside>
+
+      <div className="main-col">
+        <header className="mobile-top">
+          <BrandLink to={home} />
+          <span className="spacer" />
+          {context && <span className="mobile-context" title={context}>{context}</span>}
+          <button type="button" className="icon-btn" onClick={onSignOut} aria-label="Sign out" title="Sign out"><LogOut aria-hidden /></button>
+        </header>
+        {notice && <div className="shell-notice" role="status">{notice}</div>}
         <main className="main" id="main">{children}</main>
       </div>
+
+      <nav className="tabbar" aria-label="Main">
+        {primary.slice(0, 5).map(({ to, label, short, icon: Icon, end }) => (
+          <NavLink key={to} to={to} end={end} className={active}>
+            {Icon && <Icon aria-hidden />}
+            <span>{short ?? label}</span>
+          </NavLink>
+        ))}
+      </nav>
     </div>
   );
 }

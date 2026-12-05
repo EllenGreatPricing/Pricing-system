@@ -7,11 +7,15 @@ import { audit } from '../lib/audit';
 import { parse } from '../lib/validate';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
+import { unitDimension } from '@egf/engine';
+import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
+import { recalculate } from '../services/recalculate';
+import { insertIngredient } from './costing';
 
 /**
- * TODO(spec): replace with the onboarding sections and fields from the specification.
- * Payloads are stored as JSON and validated loosely here; costing data is entered
- * properly in the Phase 2 modules after activation.
+ * Working set of onboarding sections. The specification leaves the exact fields to be
+ * "specified separately" (3.10), so these stay provisional until Ellen Great Consulting
+ * supplies them. Validated sections are carried into the workspace by the import route below.
  */
 type Col = { key: string; label: string; type?: 'text' | 'number' | 'month' };
 type FormField =
@@ -110,12 +114,8 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
           [req.businessId],
         )
       ).rows[0]!;
-      const next = counts.submitted >= SECTIONS.length ? 'submitted' : 'onboarding_in_progress';
-      await q.query(
-        `UPDATE businesses SET engagement_status = $2 WHERE id = $1
-         AND engagement_status IN ('onboarding_sent','onboarding_in_progress','correction_requested','submitted')`,
-        [req.businessId, next],
-      );
+      const next = counts.submitted >= SECTIONS.length ? 'information_submitted' : 'information_pending';
+      await setEngagementWithin(q, req.businessId!, next, ['new_client', 'onboarding_initiated', 'information_pending', 'information_submitted']);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: body.submit ? 'submission.submit' : 'submission.save', entity: 'submissions', entityId: row.id });
       return row;
     });
@@ -164,7 +164,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       if (!s) throw notFound('Submission');
       if (s.status !== 'submitted') throw conflict(`Only submitted sections can be returned (this one is ${s.status})`, 'INVALID_TRANSITION');
       const after = (await q.query(`UPDATE submissions SET status = 'correction_requested', requested_changes = $2 WHERE id = $1 RETURNING *`, [id, body.requestedChanges])).rows[0];
-      await q.query(`UPDATE businesses SET engagement_status = 'correction_requested' WHERE id = $1`, [req.businessId]);
+      await setEngagementWithin(q, req.businessId!, 'information_pending', ['onboarding_initiated', 'information_pending', 'information_submitted', 'under_internal_review']);
       const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
       // Client-facing text only: the requested changes, never internal notes.
       await mailer.send({ to: b.contact_email, template: 'correction_requested', subject: `Changes requested for ${b.business_name}`,
@@ -184,11 +184,112 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         await q.query(`UPDATE submissions SET status = 'validated', validated_by = $2, validated_at = now(), requested_changes = NULL WHERE id = $1 RETURNING *`, [id, req.auditActor().actorId])
       ).rows[0];
       const open = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM submissions WHERE business_id = $1 AND status <> 'validated'`, [req.businessId])).rows[0]!.n;
-      await q.query(`UPDATE businesses SET engagement_status = $2 WHERE id = $1`, [req.businessId, open === 0 ? 'validated' : 'under_review']);
+      await advanceEngagement(q, req.businessId!, open === 0 ? 'assessment_in_progress' : 'under_internal_review');
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.validate', entity: 'submissions', entityId: id });
       return after;
     });
   });
+
+  // ── Carry validated onboarding answers into the workspace (spec 1.2, 1.7, 1.21) ──
+  // So nobody retypes what the client already submitted. Each section is imported once;
+  // rows that cannot be read safely are listed in `skipped` and left for staff, never guessed.
+  route(app, 'POST', '/v1/businesses/:id/onboarding-import', { auth: 'staff', business: { param: 'id' } }, async (req) =>
+    req.tx(async (q) => {
+      const bid = req.businessId!;
+      const actor = req.auditActor().actorId;
+      const subs = (await q.query(`SELECT id, section, payload FROM submissions WHERE business_id = $1 AND status = 'validated' AND imported_at IS NULL FOR UPDATE`, [bid])).rows;
+      if (subs.length === 0) throw conflict('There is nothing new to import: sections must be validated, and each is imported once', 'NOTHING_TO_IMPORT');
+      const payload = (section: string) => subs.find((s) => s.section === section)?.payload as Record<string, unknown> | undefined;
+      const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
+      const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+      const amount = (v: unknown) => (/^\d+(\.\d+)?$/.test(text(v).replace(/,/g, '')) ? text(v).replace(/,/g, '') : null);
+      const month = (v: unknown) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(text(v)) ? text(v) : null);
+      const created = { ingredients: 0, products: 0, expenses: 0, revenueMonths: 0 };
+      const skipped: { section: string; item: string; reason: string }[] = [];
+
+      // Ingredients: "25 kg" becomes one pack of 25 kg, costed per gram.
+      const BASE = { weight: 'g', volume: 'ml', count: 'pc' } as const;
+      for (const row of list(payload('ingredients_suppliers')?.ingredients)) {
+        const name = text(row.name);
+        if (!name) continue;
+        const pack = /^(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$/.exec(text(row.packSize));
+        const dim = pack ? unitDimension(pack[2]!) : null;
+        const price = amount(row.price);
+        const skip = (reason: string) => skipped.push({ section: 'ingredients_suppliers', item: name, reason });
+        if (!pack || !dim || Number(pack[1]) <= 0) { skip(`Pack size "${text(row.packSize)}" is not a quantity and unit such as 25 kg`); continue; }
+        if (price === null) { skip('Price is missing or not a number'); continue; }
+        if ((await q.query('SELECT 1 FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2)', [bid, name])).rows.length) { skip('An ingredient with this name already exists'); continue; }
+        const ing = await insertIngredient(q, bid, actor, {
+          name: name.slice(0, 200), purchaseUnit: pack[2]!, packCount: '1', qtyPerPack: pack[1]!, standardUnit: BASE[dim], price,
+          supplier: text(row.supplier).slice(0, 200) || null, notes: 'From onboarding',
+        });
+        await recalculate(q, bid, { entity: 'ingredient', id: ing.id });
+        created.ingredients++;
+      }
+
+      // Products: a recipe shell with today's selling price. It has no cost until ingredients are added.
+      for (const row of list(payload('menu_products')?.products)) {
+        const name = text(row.name);
+        if (!name) continue;
+        if ((await q.query('SELECT 1 FROM recipes WHERE business_id = $1 AND lower(name) = lower($2)', [bid, name])).rows.length) {
+          skipped.push({ section: 'menu_products', item: name, reason: 'A product with this name already exists' });
+          continue;
+        }
+        const r = (
+          await q.query(
+            `INSERT INTO recipes (business_id, name, category, portion_size, expected_output, expected_saleable_output, notes, created_by)
+             VALUES ($1, $2, $3, $4, 1, 1, 'From onboarding', $5) RETURNING id`,
+            [bid, name.slice(0, 200), text(row.category).slice(0, 100) || null, text(row.portionSize).slice(0, 100) || null, actor],
+          )
+        ).rows[0];
+        const current = amount(row.currentPrice);
+        if (current !== null && Number(current) > 0) {
+          await q.query(`INSERT INTO pricing (business_id, recipe_id, current_price, created_by) VALUES ($1, $2, $3, $4)`, [bid, r.id, current, actor]);
+        }
+        await recalculate(q, bid, { entity: 'recipe', id: r.id });
+        created.products++;
+      }
+
+      // Monthly revenue: never overwrites a month staff have already entered.
+      const months: string[] = [];
+      for (const row of list(payload('sales_history')?.monthlyRevenue)) {
+        const m = month(row.month);
+        const revenue = amount(row.revenue);
+        if (!m || revenue === null) { if (text(row.month) || text(row.revenue)) skipped.push({ section: 'sales_history', item: text(row.month) || 'Revenue row', reason: 'Month or revenue is not readable' }); continue; }
+        months.push(m);
+        const ins = await q.query(`INSERT INTO revenue_periods (business_id, period, revenue, created_by) VALUES ($1, $2, $3, $4) ON CONFLICT (business_id, period) DO NOTHING RETURNING id`, [bid, m, revenue, actor]);
+        if (ins.rows.length) created.revenueMonths++;
+        else skipped.push({ section: 'sales_history', item: m, reason: 'Revenue is already recorded for this month' });
+      }
+      for (const row of list(payload('sales_history')?.productSales)) {
+        if (text(row.product)) skipped.push({ section: 'sales_history', item: text(row.product), reason: 'Units sold were given without revenue; enter this line under Sales' });
+      }
+
+      // Operating costs: a monthly figure, recorded for each month that has revenue. Classification is the consultant's call.
+      if (payload('operating_costs')) {
+        const target = months.length ? [...new Set(months)] : (await q.query<{ p: string }>(`SELECT to_char(now(), 'YYYY-MM') AS p`)).rows.map((r) => r.p);
+        for (const row of list(payload('operating_costs')?.expenses)) {
+          const description = text(row.description);
+          if (!description) continue;
+          const monthly = amount(row.monthlyAmount);
+          if (monthly === null) { skipped.push({ section: 'operating_costs', item: description, reason: 'Amount is missing or not a number' }); continue; }
+          for (const m of target) {
+            await q.query(
+              `INSERT INTO expenses (business_id, description, category, amount, monthly_amount, period, classification, cost_behaviour, notes, created_by)
+               VALUES ($1, $2, $3, $4, $4, $5, 'overhead', 'unclassified', 'From onboarding', $6)`,
+              [bid, description.slice(0, 200), text(row.category).slice(0, 100) || null, monthly, m, actor],
+            );
+            created.expenses++;
+          }
+        }
+      }
+
+      await q.query('UPDATE submissions SET imported_at = now() WHERE id = ANY($1::uuid[])', [subs.map((s) => s.id)]);
+      const result = { sections: subs.map((s) => s.section), created, skipped };
+      await audit(q, { ...req.auditActor(), businessId: bid, action: 'onboarding.import', entity: 'submissions', after: result });
+      return result;
+    }),
+  );
 
   // ── Documents ────────────────────────────────────────────────────────
   route(app, 'GET', '/v1/documents/:id/download-url',

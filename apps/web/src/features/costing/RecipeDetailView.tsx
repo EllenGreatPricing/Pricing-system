@@ -1,19 +1,23 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../lib/api';
+import { api, ApiError, errorMessage } from '../../lib/api';
 import { appPath, canEdit, type Scope } from '../../lib/scope';
-import { date, dateTime, naira, pct, pctToRate, plain, rateAsPct, shift , minus , humanize } from '../../lib/format';
-import { Banner, Button, CalcErrors, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, useToast } from '../../components/ui';
-import { MiniBar, PriceBar } from '../../components/PriceBar';
-import { ReadOnlyNotice, opt, trimZeros, useRecalc, type Pricing, type Recalculated, type RecipeFull } from './shared';
+import { date, dateTime, naira, pct, pctToRate, plain, rateAsPct, shift, humanize } from '../../lib/format';
+import { BandDetail, Banner, Button, CalcErrors, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, useToast } from '../../components/ui';
+import { PriceBar } from '../../components/PriceBar';
+import { MARGIN_STATUS, ReadOnlyNotice, isPositive, opt, trimZeros, useRecalc, type Pricing, type Recalculated, type RecipeFull } from './shared';
 import { RecipeEditor } from './RecipeEditor';
+
+/** Spec 2.6.2 suggested target margins. */
+const MARGIN_PRESETS = ['5', '10', '15', '20', '25', '30', '35', '40'];
+
+const PRICE_LABEL: Record<string, string> = { current: 'Current price', proposed: 'Proposed price', suggested: 'Suggested price', rounded: 'Rounded price' };
 
 const bare = (v: string | null | undefined) => (v === null || v === undefined ? '' : plain(v, 4).replace(/,/g, ''));
 
 const plural = (unit: string, qty: string) => (qty.replace(/.0+$/, '') === '1' || unit.endsWith('s') ? unit : `${unit}s`);
 
-const deltaText = (d: string | null) => (d === null ? '' : d.startsWith('-') ? `${naira(d.slice(1))} below` : /^0(.0+)?$/.test(d) ? 'same as' : `${naira(d)} above`);
 
 export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: string }) {
   const qc = useQueryClient();
@@ -21,6 +25,7 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
   const { mark, cls } = useRecalc();
   const [editing, setEditing] = useState(false);
   const [scaling, setScaling] = useState(false);
+  const navigate = useNavigate();
   const staff = scope.kind === 'staff';
   const editable = canEdit(scope);
 
@@ -47,6 +52,16 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
     },
   });
 
+  const duplicate = useMutation({
+    mutationFn: () => api<{ recipe: RecipeFull }>(`/v1/recipes/${recipeId}/duplicate`, { body: {} }),
+    onSuccess: (res) => {
+      toast(`Copied as “${res.recipe.name}”`);
+      qc.invalidateQueries({ queryKey: ['recipes'] });
+      navigate(appPath(scope, `recipes/${res.recipe.id}`));
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+
   if (recipe.error) {
     return recipe.error instanceof ApiError && recipe.error.status === 404 ? (
       <Empty title="Recipe not found" action={<Link to={appPath(scope, 'recipes')}>{scope.kind === 'client' ? 'Back to dishes' : 'Back to recipes'}</Link>}>It may have been removed, or it belongs to another business.</Empty>
@@ -60,30 +75,51 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
 
   return (
     <div className="stack">
-      <div className="row-between">
-        <div className="stack-sm">
-          <Link to={appPath(scope, 'recipes')} className="small">{scope.kind === 'client' ? 'Back to dishes' : 'Back to recipes'}</Link>
-          <div className="row">
-            <h2>{r.name}</h2>
+      <BandDetail
+        back={{ to: appPath(scope, 'recipes'), label: scope.kind === 'client' ? 'All dishes' : 'All recipes' }}
+        title={r.name}
+        badges={
+          <>
             <Status value={r.status} label={`${r.status === 'approved' ? 'Approved' : 'Draft'}, version ${r.version_no}`} />
             {r.stale && <Status value="stale" label="Not up to date" />}
-          </div>
-          <p className="muted small">
-            {r.category ? `${r.category}. ` : ''}A batch makes {plain(r.expected_output)} {plural(r.output_unit, r.expected_output)}, of which {plain(r.expected_saleable_output)} can be sold{r.portion_size ? `. Portion: ${r.portion_size}` : ''}.
-          </p>
-        </div>
-        <div className="row">
-          <Button variant="secondary" onClick={() => setScaling(true)} disabled={r.lines.length === 0}>Scale batch</Button>
-          {editable && <Button variant="secondary" onClick={() => setEditing(true)}>Edit recipe</Button>}
-          {staff && (
-            <Button busy={approve.isPending} disabled={r.status === 'approved' || r.stale || !!r.calc_errors} onClick={() => approve.mutate()}>
-              {r.status === 'approved' ? 'Costing approved' : 'Approve costing'}
-            </Button>
-          )}
-        </div>
-      </div>
+            {r.changed_since_approval && <Status value="stale" label="Figures changed since approval" />}
+          </>
+        }
+        sub={<>{r.category ? `${r.category}. ` : ''}A batch makes {plain(r.expected_output)} {plural(r.output_unit, r.expected_output)}, of which {plain(r.expected_saleable_output)} can be sold{r.portion_size ? `. Portion: ${r.portion_size}` : ''}{r.batch_size ? `. Standard batch size: ${plain(r.batch_size)}` : ''}.</>}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setScaling(true)} disabled={r.lines.length === 0}>Scale batch</Button>
+            {editable && <Button variant="secondary" onClick={() => setEditing(true)}>Edit recipe</Button>}
+            {staff && <Button variant="secondary" busy={duplicate.isPending} onClick={() => duplicate.mutate()}>Duplicate</Button>}
+            {staff && (
+              <Button busy={approve.isPending} disabled={(r.status === 'approved' && !r.changed_since_approval) || r.stale || !!r.calc_errors} onClick={() => approve.mutate()}>
+                {r.status !== 'approved' ? 'Approve costing' : r.changed_since_approval ? 'Approve updated figures' : 'Costing approved'}
+              </Button>
+            )}
+          </>
+        }
+        figures={
+          p?.evaluated_price && !p.calc_errors && p.profit !== null
+            ? [
+                { label: `${PRICE_LABEL[p.evaluated_price_type]} per ${r.output_unit}`, value: naira(p.evaluated_price) },
+                { label: 'Total cost', value: naira(p.total_cost) },
+                p.profit.startsWith('-')
+                  ? { label: 'Loss', value: naira(p.profit.slice(1)), tone: 'loss' as const }
+                  : { label: 'Profit', value: naira(p.profit) },
+                { label: 'Margin', value: pct(p.actual_margin_pct) },
+              ]
+            : undefined
+        }
+      />
+      {r.description && <p style={{ maxWidth: '62ch' }}>{r.description}</p>}
       <ReadOnlyNotice scope={scope} />
       <ErrorBanner error={approve.error} />
+      {r.changed_since_approval && (
+        <Banner tone="warn">
+          An ingredient price or the overhead rate changed after this costing was approved, so the figures below differ from version {r.version_no}.
+          The approved version is kept under Approved versions. {staff ? 'Review the figures and approve them as the next version.' : 'Your consultant will review the new figures.'}
+        </Banner>
+      )}
       <CalcErrors errors={r.calc_errors} />
 
       <PricingPanel scope={scope} recipe={r} pricing={p} cls={cls} onSaved={(rec) => { refresh(); mark(rec); }} />
@@ -137,7 +173,16 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
         </div>
       </Panel>
 
-      {staff && <CompetitorsPanel recipeId={r.id} price={p?.evaluated_price ?? null} />}
+      {(r.preparation || r.notes) && (
+        <Panel title="Preparation and notes">
+          <div className="stack-sm">
+            {r.preparation && <p style={{ whiteSpace: 'pre-wrap', maxWidth: '62ch' }}>{r.preparation}</p>}
+            {r.notes && <p className="muted small" style={{ whiteSpace: 'pre-wrap', maxWidth: '62ch' }}>{r.notes}</p>}
+          </div>
+        </Panel>
+      )}
+
+      {staff && <CompetitorsPanel recipeId={r.id} />}
 
       {staff && (
         <Panel title="Approved versions" flush>
@@ -191,7 +236,9 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
   const editable = canEdit(scope);
   const toast = useToast();
   const p = pricing;
+  // Spec 2.6.2: the default target margin is 20%.
   const [margin, setMargin] = useState(p ? trimZeros(shift(p.target_margin, 2)) : '20');
+  const [customMargin, setCustomMargin] = useState(!MARGIN_PRESETS.includes(p ? trimZeros(shift(p.target_margin, 2)) : '20'));
   const [step, setStep] = useState(bare(p?.rounding_step));
   const [mode, setMode] = useState<Pricing['rounding_mode']>(p?.rounding_mode ?? 'up');
   const [current, setCurrent] = useState(bare(p?.current_price));
@@ -211,16 +258,29 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
     },
   });
 
-  const priceLabel: Record<string, string> = { current: 'Current price', proposed: 'Proposed price', suggested: 'Suggested price', rounded: 'Rounded price' };
+  const problem =
+    staff && !(isPositive(margin) || /^0+(\.0+)?$/.test(margin.trim())) ? 'Enter a target margin'
+    : staff && Number(margin) >= 100 ? 'Target margin must be below 100%'
+    // Spec 2.6.3: overhead rate plus target margin must stay below 100%.
+    : staff && p?.overhead_rate && Number(margin) + Number(shift(p.overhead_rate, 2)) >= 100 ? `Overhead (${rateAsPct(p.overhead_rate)}) plus this margin reaches 100% or more, so no price can cover both. Lower the margin.`
+    : staff && step && !isPositive(step) ? 'Rounding step must be above 0'
+    : current && !isPositive(current) ? 'Current price must be above 0'
+    : proposed && !isPositive(proposed) ? 'Proposed price must be above 0'
+    : null;
+
+  const priceLabel = PRICE_LABEL;
 
   return (
     <Panel
       title="Pricing"
       actions={p && (
-        <Status
-          value={p.calc_errors ? 'stale' : p.profitability_status}
-          label={p.calc_errors ? 'Not calculated' : p.profitability_status ? `${humanize(p.profitability_status)} at the ${priceLabel[p.evaluated_price_type]!.toLowerCase()}` : undefined}
-        />
+        <>
+          <Status
+            value={p.calc_errors ? 'stale' : p.profitability_status}
+            label={p.calc_errors ? 'Not calculated' : p.profitability_status ? `${humanize(p.profitability_status)} at the ${priceLabel[p.evaluated_price_type]!.toLowerCase()}` : undefined}
+          />
+          {!p.calc_errors && p.margin_status && p.profitability_status === 'profit' && <Status value={p.margin_status} label={MARGIN_STATUS[p.margin_status]} />}
+        </>
       )}
     >
       <div className="stack">
@@ -233,8 +293,17 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
               direct={recipe.direct_cost_per_unit}
               overhead={p.overhead_amount}
               profit={p.profit}
-              margin={p.actual_margin_pct}
-              label={`${priceLabel[p.evaluated_price_type]} per ${recipe.output_unit}`}
+              hideTotal
+              statement={{
+                unit: recipe.output_unit,
+                heading: `At the ${priceLabel[p.evaluated_price_type]!.toLowerCase()}`,
+                overheadRate: p.overhead_rate ? rateAsPct(p.overhead_rate) : null,
+                share: { direct: pct(p.direct_cost_pct), overhead: pct(p.overhead_pct), margin: pct(p.actual_margin_pct) },
+                // Overhead is a share of the price, so today's price gets its own column, not a tick on the bar.
+                compare: p.evaluated_price_type !== 'current' && p.current_price && p.current_overhead_amount && p.current_profit
+                  ? { heading: 'At today’s price', price: p.current_price, overhead: p.current_overhead_amount, profit: p.current_profit }
+                  : null,
+              }}
             />
           </div>
         )}
@@ -242,15 +311,6 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
           <Banner tone="error">At this price each {recipe.output_unit} loses {naira(p.profit?.replace('-', ''))}. Raise the price or reduce the direct cost.</Banner>
         )}
         {p?.profitability_status === 'break_even' && <Banner tone="warn">This price only covers cost. There is no profit.</Banner>}
-        {p && p.evaluated_price_type !== 'current' && p.current_price && p.current_profit && (
-          <Banner tone={p.current_profit.startsWith('-') ? 'error' : 'ok'}>
-            At today’s price of {naira(p.current_price)}, each {recipe.output_unit}{' '}
-            {p.current_profit.startsWith('-') ? `loses ${naira(p.current_profit.slice(1))}` : `earns ${naira(p.current_profit)}`}
-            {p.current_margin_pct ? ` (${pct(p.current_margin_pct)} margin)` : ''}. Overhead is a share of price, so it is smaller at the lower price.
-            {/* Built at today's price: overhead moves with the price, so it needs its own bar, not a tick on the bar above. */}
-            <span style={{ display: 'block', marginTop: 10 }}><MiniBar wide price={p.current_price} direct={recipe.direct_cost_per_unit} overhead={p.current_overhead_amount ?? null} profit={p.current_profit} /></span>
-          </Banner>
-        )}
         {p && (
           <div className={cls(p.id)}>
             <Figures
@@ -263,18 +323,23 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
                 ] as const)
                   .filter(([k, , v]) => k !== p.evaluated_price_type && v)
                   .map(([, label, v]) => ({ label, value: naira(v) })),
-                ...(p.current_price && p.evaluated_price_type !== 'current'
-                  ? [{ label: 'Today’s price', value: <><>{naira(p.current_price)}<span className="small muted" style={{ display: 'block', fontWeight: 500, letterSpacing: 0 }}>{deltaText(minus(p.current_price, p.evaluated_price))} the assessed price</span></></> }]
-                  : []),
-                { label: `Total cost at ${naira(p.evaluated_price, 0)}`, value: naira(p.total_cost) },
-                ...(p.current_total_cost && p.evaluated_price_type !== 'current' ? [{ label: `Total cost at ${naira(p.current_price, 0)}`, value: naira(p.current_total_cost) }] : []),
-                { label: 'Overhead rate', value: rateAsPct(p.overhead_rate) },
+                { label: 'Target margin', value: rateAsPct(p.target_margin) },
+                { label: 'Actual margin', value: pct(p.actual_margin_pct) },
+              ]}
+            />
+            {/* Spec 2.8.6: each cost as a share of the evaluated price. */}
+            <Figures
+              items={[
                 { label: 'Food cost', value: pct(p.food_cost_pct) },
+                { label: 'Packaging cost', value: pct(p.packaging_cost_pct) },
+                { label: 'Direct cost', value: pct(p.direct_cost_pct) },
+                { label: 'Overhead', value: pct(p.overhead_pct) },
+                { label: 'Total cost', value: pct(p.total_cost_pct) },
               ]}
             />
           </div>
         )}
-        {p && <p className="small muted">Overhead is a share of the selling price ({rateAsPct(p.overhead_rate)} of it). It is shown as part of the price, not added on top. Food cost % is ingredient cost ÷ price, for reference only.</p>}
+        {p && <p className="small muted" style={{ maxWidth: '75ch' }}>Overhead is a share of the selling price ({rateAsPct(p.overhead_rate)} of it). It is shown as part of the price, not added on top. The percentages are each cost ÷ the {priceLabel[p.evaluated_price_type]!.toLowerCase()}; food cost % is for reference only, not a pricing target. Margin is profit as a share of the price, which is not the same as markup on cost.</p>}
 
         {editable && (
           <div className="stack-sm">
@@ -282,7 +347,13 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
             <div className="grid-form">
               {staff && (
                 <>
-                  <Field label="Target margin (%)" hint="Profit as a share of the price"><NumberInput value={margin} onChange={setMargin} /></Field>
+                  <Field label="Target margin" hint="Profit as a share of the price">
+                    <Select value={customMargin ? 'custom' : margin} onChange={(e) => { if (e.target.value === 'custom') setCustomMargin(true); else { setCustomMargin(false); setMargin(e.target.value); } }}>
+                      {MARGIN_PRESETS.map((m) => <option key={m} value={m}>{m}%</option>)}
+                      <option value="custom">Custom…</option>
+                    </Select>
+                  </Field>
+                  {customMargin && <Field label="Custom margin (%)"><NumberInput value={margin} onChange={setMargin} autoFocus /></Field>}
                   <Field label="Round to the nearest (₦)" hint="Leave blank for kobo precision"><NumberInput value={step} onChange={setStep} /></Field>
                   <Field label="Rounding">
                     <Select value={mode} onChange={(e) => setMode(e.target.value as Pricing['rounding_mode'])}>
@@ -306,9 +377,10 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
                 </Field>
               )}
               <div style={{ alignSelf: 'start', paddingTop: 22 }}>
-                <Button busy={save.isPending} onClick={() => save.mutate()}>Save prices</Button>
+                <Button busy={save.isPending} disabled={!!problem} onClick={() => save.mutate()}>Save prices</Button>
               </div>
             </div>
+            {problem && <Banner tone="warn">{problem}</Banner>}
           </div>
         )}
       </div>
@@ -318,29 +390,46 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
 
 type Competitor = {
   id: string; product: string; competitor: string; price: string; portion_size: string | null; comparable: boolean;
-  source: string | null; observed_on: string | null; include_in_average: boolean; exclusion_reason: string | null; row_version: number;
+  source: string | null; observed_on: string | null; include_in_average: boolean; exclusion_reason: string | null;
+  location: string | null; notes: string | null; row_version: number;
 };
+type Comparison = { kind: 'current' | 'suggested' | 'proposed'; price: string | null; difference: string | null; differencePct: string | null; position: 'below' | 'at' | 'above' | null };
+const blankCompetitor = { product: '', competitor: '', price: '', portionSize: '', location: '', source: '', observedOn: '', notes: '', comparable: true };
+const OUR_PRICE = { current: 'Current price', suggested: 'Suggested price', proposed: 'Proposed price' } as const;
 
-function CompetitorsPanel({ recipeId, price }: { recipeId: string; price: string | null }) {
+function CompetitorsPanel({ recipeId }: { recipeId: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const key = ['competitors', recipeId];
   const q = useQuery({
     queryKey: key,
-    queryFn: () => api<{ items: Competitor[]; stats: { count: number; average: string | null; low: string | null; high: string | null } | null }>(`/v1/recipes/${recipeId}/competitors`),
+    queryFn: () => api<{ items: Competitor[]; stats: { count: number; average: string | null; low: string | null; high: string | null } | null; comparison: Comparison[] }>(`/v1/recipes/${recipeId}/competitors`),
   });
-  const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ product: '', competitor: '', price: '', portionSize: '', source: '', observedOn: '', comparable: true });
+  // null: closed. 'new': adding. Otherwise the record being edited.
+  const [editing, setEditing] = useState<Competitor | 'new' | null>(null);
+  const [f, setF] = useState(blankCompetitor);
+  const open = (c: Competitor | 'new') => {
+    setEditing(c);
+    setF(c === 'new' ? blankCompetitor : {
+      product: c.product, competitor: c.competitor, price: bare(c.price), portionSize: c.portion_size ?? '', location: c.location ?? '',
+      source: c.source ?? '', observedOn: c.observed_on ?? '', notes: c.notes ?? '', comparable: c.comparable,
+    });
+  };
 
-  const add = useMutation({
-    mutationFn: () => api(`/v1/recipes/${recipeId}/competitors`, {
-      body: { product: f.product, competitor: f.competitor, price: f.price, portionSize: opt(f.portionSize), source: opt(f.source), observedOn: opt(f.observedOn), comparable: f.comparable, includeInAverage: true },
-    }),
+  const save = useMutation({
+    mutationFn: () => {
+      const body = {
+        product: f.product.trim(), competitor: f.competitor.trim(), price: f.price, portionSize: opt(f.portionSize), location: opt(f.location),
+        source: opt(f.source), observedOn: opt(f.observedOn), notes: opt(f.notes), comparable: f.comparable,
+      };
+      return editing && editing !== 'new'
+        ? api(`/v1/competitors/${editing.id}`, { method: 'PATCH', body: { ...body, rowVersion: editing.row_version } })
+        : api(`/v1/recipes/${recipeId}/competitors`, { body: { ...body, includeInAverage: true } });
+    },
     onSuccess: () => {
-      toast('Competitor price added');
+      toast(editing === 'new' ? 'Competitor price added' : 'Competitor price saved');
       qc.invalidateQueries({ queryKey: key });
-      setAdding(false);
-      setF({ product: '', competitor: '', price: '', portionSize: '', source: '', observedOn: '', comparable: true });
+      setEditing(null);
     },
   });
   const toggle = useMutation({
@@ -351,22 +440,44 @@ function CompetitorsPanel({ recipeId, price }: { recipeId: string; price: string
       return api(`/v1/competitors/${c.id}`, { method: 'PATCH', body: { rowVersion: c.row_version, includeInAverage: include, exclusionReason: reason } });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+    onError: () => qc.invalidateQueries({ queryKey: key }),
   });
 
   const s = q.data?.stats;
+  const rows = (q.data?.comparison ?? []).filter((c) => c.price);
   return (
-    <Panel title="Competitor prices" actions={<Button variant="secondary" onClick={() => setAdding(true)}>Add competitor price</Button>} flush>
+    <Panel title="Competitor prices" actions={<Button variant="secondary" onClick={() => open('new')}>Add competitor price</Button>} flush>
       <ErrorBanner error={q.error ?? toggle.error} />
       <div className="panel-body stack-sm">
         {s && s.count > 0 ? (
-          <Figures
-            items={[
-              { label: 'Average of included', value: naira(s.average) },
-              { label: 'Lowest', value: naira(s.low) },
-              { label: 'Highest', value: naira(s.high) },
-              { label: 'Our price', value: naira(price) },
-            ]}
-          />
+          <>
+            <Figures
+              items={[
+                { label: 'Average comparable price', value: naira(s.average) },
+                { label: 'Lowest', value: naira(s.low) },
+                { label: 'Highest', value: naira(s.high) },
+                { label: 'Prices in the average', value: String(s.count) },
+              ]}
+            />
+            {rows.length > 0 && (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Our price</th><th className="num">Price</th><th className="num">Against the average</th><th>Position</th></tr></thead>
+                  <tbody>
+                    {rows.map((c) => (
+                      <tr key={c.kind}>
+                        <td>{OUR_PRICE[c.kind]}</td>
+                        <td className="num">{naira(c.price)}</td>
+                        <td className="num">{c.difference === null ? '—' : `${c.difference.startsWith('-') ? '' : '+'}${naira(c.difference)} (${c.differencePct!.startsWith('-') ? '' : '+'}${pct(c.differencePct)})`}</td>
+                        <td>{c.position === null ? '—' : c.position === 'at' ? 'At the competitor average' : `${c.position === 'below' ? 'Below' : 'Above'} the competitor average`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="muted small">Competitor prices are a reference for your judgement. They never change the suggested price.</p>
+          </>
         ) : (
           <p className="muted small">No comparable prices included yet, so there is no average.</p>
         )}
@@ -374,12 +485,12 @@ function CompetitorsPanel({ recipeId, price }: { recipeId: string; price: string
       {q.data && q.data.items.length > 0 && (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Competitor</th><th>Product</th><th className="num">Price</th><th>Portion</th><th>Seen</th><th>In average</th></tr></thead>
+            <thead><tr><th>Competitor</th><th>Product</th><th className="num">Price</th><th>Portion</th><th>Seen</th><th>In average</th><th /></tr></thead>
             <tbody>
               {q.data.items.map((c) => (
                 <tr key={c.id}>
-                  <td>{c.competitor}{c.source && <div className="small muted">{c.source}</div>}</td>
-                  <td>{c.product}{!c.comparable && <div className="small muted">Not comparable</div>}</td>
+                  <td>{c.competitor}{(c.location || c.source) && <div className="small muted">{[c.location, c.source].filter(Boolean).join(' · ')}</div>}</td>
+                  <td>{c.product}{!c.comparable && <div className="small muted">Not comparable</div>}{c.notes && <div className="small muted">{c.notes}</div>}</td>
                   <td className="num">{naira(c.price)}</td>
                   <td className="small">{c.portion_size ?? '—'}</td>
                   <td className="small">{date(c.observed_on)}</td>
@@ -389,6 +500,7 @@ function CompetitorsPanel({ recipeId, price }: { recipeId: string; price: string
                       {c.include_in_average ? 'Included' : `Excluded: ${c.exclusion_reason}`}
                     </label>
                   </td>
+                  <td className="num"><Button variant="ghost" size="small" onClick={() => open(c)}>Edit</Button></td>
                 </tr>
               ))}
             </tbody>
@@ -396,26 +508,28 @@ function CompetitorsPanel({ recipeId, price }: { recipeId: string; price: string
         </div>
       )}
       <Modal
-        open={adding}
-        onClose={() => setAdding(false)}
-        title="Add competitor price"
+        open={!!editing}
+        onClose={() => setEditing(null)}
+        title={editing === 'new' ? 'Add competitor price' : 'Edit competitor price'}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
-            <Button busy={add.isPending} disabled={!f.product || !f.competitor || !f.price} onClick={() => add.mutate()}>Add price</Button>
+            <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
+            <Button busy={save.isPending} disabled={!f.product.trim() || !f.competitor.trim() || !isPositive(f.price)} onClick={() => save.mutate()}>{editing === 'new' ? 'Add price' : 'Save price'}</Button>
           </>
         }
       >
         <div className="stack">
-          <ErrorBanner error={add.error} />
+          <ErrorBanner error={save.error} />
           <div className="grid-form">
             <Field label="Competitor"><Input value={f.competitor} onChange={(e) => setF({ ...f, competitor: e.target.value })} /></Field>
             <Field label="Their product"><Input value={f.product} onChange={(e) => setF({ ...f, product: e.target.value })} /></Field>
             <Field label="Price (₦)"><NumberInput value={f.price} onChange={(v) => setF({ ...f, price: v })} /></Field>
             <Field label="Portion size"><Input value={f.portionSize} onChange={(e) => setF({ ...f, portionSize: e.target.value })} /></Field>
-            <Field label="Where seen"><Input value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} placeholder="Menu, delivery app, visit" /></Field>
+            <Field label="Location"><Input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} placeholder="Area or branch" /></Field>
+            <Field label="Source"><Input value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} placeholder="Menu, delivery app, visit" /></Field>
             <Field label="Date seen"><Input type="date" value={f.observedOn} onChange={(e) => setF({ ...f, observedOn: e.target.value })} /></Field>
           </div>
+          <Field label="Notes"><Input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
           <label className="check">
             <input type="checkbox" checked={f.comparable} onChange={(e) => setF({ ...f, comparable: e.target.checked })} />
             Comparable product and portion

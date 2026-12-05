@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod 
 import type { Database, Queryable } from './db/types';
 import { withContext, type ContextRole } from './db/context';
 import type { StaffRole, TokenService } from './auth/tokens';
+import type { Config } from './config';
 import { audit } from './lib/audit';
 import { sha256 } from './lib/crypto';
 import { AppError, forbidden, notFound, unauthorized } from './errors';
@@ -77,7 +78,8 @@ export function actorId(actor: Actor): string | null {
   return null;
 }
 
-export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenService) {
+export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenService, config: Config) {
+  limits = { auth: config.RATE_LIMIT_AUTH_PER_MINUTE, onboarding: config.RATE_LIMIT_ONBOARDING_PER_MINUTE };
   app.decorateRequest('actor', null as any);
   app.decorateRequest('businessId', null);
   app.decorateRequest('tx', function (this: FastifyRequest, fn: (q: Queryable) => Promise<unknown>) {
@@ -170,9 +172,9 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
       await withContext(db, { role: 'client', actorId: c.id, businessId: c.business_id }, (q) =>
         q.query(
           `SELECT b.workspace_status,
-                  (l.status = 'active' AND l.expires_on >= current_date AND l.starts_on <= current_date) AS licence_active
+                  (l.status = 'active' AND l.expires_on >= (now() AT TIME ZONE $2)::date AND l.starts_on <= (now() AT TIME ZONE $2)::date) AS licence_active
            FROM businesses b LEFT JOIN licences l ON l.business_id = b.id WHERE b.id = $1`,
-          [c.business_id],
+          [c.business_id, config.APP_TIMEZONE],
         ),
       )
     ).rows[0];
@@ -254,11 +256,16 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
   });
 }
 
+let limits = { auth: 20, onboarding: 120 };
+
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** Route helper: access is a required argument, so no route can forget it. */
 export function route(app: FastifyInstance, method: Method, url: string, access: Access, handler: RouteHandlerMethod) {
-  app.route({ method, url, config: { access }, handler });
+  // Brute-force protection where no session exists yet. Ignored when the rate-limit plugin is not registered.
+  const max = url.startsWith('/v1/auth/') ? limits.auth : url.startsWith('/v1/onboarding/') || url === '/v1/files' ? limits.onboarding : null;
+  const config = max === null ? { access } : { access, rateLimit: { max, timeWindow: '1 minute' } };
+  app.route({ method, url, config, handler });
 }
 
 export function requireStaff(req: FastifyRequest) {

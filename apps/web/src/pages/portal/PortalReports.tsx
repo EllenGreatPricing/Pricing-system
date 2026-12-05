@@ -1,18 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import { Empty, ErrorBanner, Loading, Panel } from '../../components/ui';
+import { Empty, ErrorBanner, Loading, PageBand, Panel } from '../../components/ui';
 import { ReportList, type MyReport } from './PortalHome';
 
 export function PortalReports() {
   const q = useQuery({ queryKey: ['me', 'reports'], queryFn: () => api<{ items: MyReport[] }>('/v1/me/reports') });
   return (
     <div className="stack">
-      <header className="page-head">
-        <div>
-          <h1>Reports</h1>
-          <p className="sub">Approved costing and pricing reports for your business.</p>
-        </div>
-      </header>
+      <PageBand title="Reports" sub="Approved costing and pricing reports for your business." />
       <Panel flush>
         {q.error ? (
           <div className="panel-body"><ErrorBanner error={q.error} /></div>

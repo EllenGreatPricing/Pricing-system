@@ -8,7 +8,7 @@ import { randomToken } from '../lib/crypto';
 import { paging, parse, rowVersion } from '../lib/validate';
 import { patchRow } from '../lib/rows';
 import { createPasswordToken } from './auth';
-import { forbidden, notFound } from '../errors';
+import { conflict, forbidden, notFound } from '../errors';
 
 const SUPER = { auth: 'staff', roles: ['super_admin'] } as const;
 const PUBLIC_COLS = `id, email, full_name, role, can_approve_reports, can_assign_consultants,
@@ -100,6 +100,37 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       const row = (await q.query(`UPDATE staff_accounts SET status = 'deactivated' WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])).rows[0];
       await q.query('UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [id]);
       await audit(q, { ...req.auditActor(), action: 'staff.deactivate', entity: 'staff_accounts', entityId: id, after: row });
+      return row;
+    });
+  });
+
+  route(app, 'POST', '/v1/staff/:id/reactivate', SUPER, async (req) => {
+    const { id } = req.params as { id: string };
+    return req.tx(async (q) => {
+      const target = (await q.query('SELECT role, status FROM staff_accounts WHERE id = $1', [id])).rows[0];
+      if (!target) throw notFound('Staff account');
+      if (target.status === 'active') throw conflict('This account is already active', 'INVALID_TRANSITION');
+      const row = (
+        await q.query(`UPDATE staff_accounts SET status = 'active', failed_logins = 0, locked_until = NULL WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])
+      ).rows[0];
+      await audit(q, { ...req.auditActor(), action: 'staff.reactivate', entity: 'staff_accounts', entityId: id, after: row });
+      return row;
+    });
+  });
+
+  // Lost authenticator: clear the second factor so the member enrols again at next sign-in.
+  route(app, 'POST', '/v1/staff/:id/reset-2fa', SUPER, async (req) => {
+    const { id } = req.params as { id: string };
+    return req.tx(async (q) => {
+      const target = (await q.query('SELECT role FROM staff_accounts WHERE id = $1', [id])).rows[0];
+      if (!target) throw notFound('Staff account');
+      if (target.role === 'super_admin') throw forbidden('Use a recovery code or the documented recovery procedure for the SuperAdmin');
+      const row = (
+        await q.query(`UPDATE staff_accounts SET totp_secret = NULL, totp_enabled = false WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])
+      ).rows[0];
+      await q.query('DELETE FROM staff_recovery_codes WHERE staff_id = $1', [id]);
+      await q.query('UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [id]);
+      await audit(q, { ...req.auditActor(), action: 'staff.2fa_reset', entity: 'staff_accounts', entityId: id });
       return row;
     });
   });

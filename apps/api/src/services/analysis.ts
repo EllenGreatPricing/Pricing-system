@@ -1,0 +1,377 @@
+import { D, breakEven, contribution, menuEngineering, salesPerformance, type Dec } from '@egf/engine';
+import type { Queryable } from '../db/types';
+
+/**
+ * Phase 3 analyses (spec 3.2 to 3.6). Used by the analysis routes and frozen into
+ * Phase 3 reports. Everything here reads actual submitted sales and the current
+ * costing; nothing is estimated or filled in when data is missing (spec 3.9).
+ */
+
+const money = (d: Dec | null | undefined) => (d === null || d === undefined ? null : d.toFixed(2));
+const pct = (d: Dec | null | undefined) => (d === null || d === undefined ? null : d.toFixed(2));
+const sumOf = (xs: Dec[]) => xs.reduce((a, x) => a.plus(x), new D(0));
+
+/**
+ * An expense counts towards a month when it is dated in that month, or when it recurs
+ * (weekly, quarterly, annual) and started in or before it. `e` is the expenses alias and
+ * `p` the SQL expression for the month.
+ */
+export const expenseAppliesSql = (e: string, p: string) =>
+  `((${e}.frequency = 'monthly' AND ${e}.period = ${p}) OR (${e}.frequency <> 'monthly' AND ${e}.period <= ${p}))`;
+
+export type SalesLine = {
+  productId: string;
+  name: string;
+  category: string | null;
+  qty: Dec;
+  revenue: Dec;
+  /** Average realised selling price; null when nothing was sold (spec 3.9). */
+  price: Dec | null;
+  variableCost: Dec | null;
+  reviewed: boolean;
+  /** Reviewed sales, a quantity above zero and a current costing. */
+  reliable: boolean;
+};
+
+export type AnalysisFilter = { category?: string | null; productId?: string | null };
+
+/** Matched sales for a period joined to each product's current direct cost per unit. */
+export async function salesLines(q: Queryable, businessId: string, period: string, filter: AnalysisFilter = {}) {
+  const rows = (
+    await q.query(
+      `SELECT s.product_id, r.name, r.category, sum(s.qty_sold)::text AS qty, sum(s.revenue)::text AS revenue,
+              bool_and(s.reviewed) AS reviewed, r.direct_cost_per_unit, r.stale
+       FROM sales_summaries s JOIN recipes r ON r.id = s.product_id
+       WHERE s.business_id = $1 AND s.period = $2 AND s.matched AND s.voided_at IS NULL
+         AND ($3::text IS NULL OR r.category = $3) AND ($4::uuid IS NULL OR r.id = $4)
+       GROUP BY s.product_id, r.name, r.category, r.direct_cost_per_unit, r.stale
+       ORDER BY lower(r.name)`,
+      [businessId, period, filter.category ?? null, filter.productId ?? null],
+    )
+  ).rows;
+  const unmatched = (
+    await q.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM sales_summaries WHERE business_id = $1 AND period = $2 AND NOT matched AND voided_at IS NULL`,
+      [businessId, period],
+    )
+  ).rows[0]!.n;
+  const lines: SalesLine[] = rows.map((r) => {
+    const qty = new D(r.qty);
+    const revenue = new D(r.revenue);
+    const costed = r.direct_cost_per_unit !== null && !r.stale;
+    return {
+      productId: r.product_id,
+      name: r.name,
+      category: r.category,
+      qty,
+      revenue,
+      price: qty.gt(0) ? revenue.div(qty) : null,
+      variableCost: costed ? new D(r.direct_cost_per_unit) : null,
+      reviewed: !!r.reviewed,
+      reliable: !!r.reviewed && qty.gt(0) && costed,
+    };
+  });
+  return { lines, unmatched };
+}
+
+/** Fixed operating costs that apply to a month, at their monthly equivalent (spec 3.4.3). */
+export async function fixedCostsFor(q: Queryable, businessId: string, period: string): Promise<Dec> {
+  const t = (
+    await q.query<{ t: string }>(
+      `SELECT COALESCE(sum(COALESCE(e.monthly_amount, e.amount)), 0)::text AS t FROM expenses e
+       WHERE e.business_id = $1 AND e.cost_behaviour = 'fixed' AND ${expenseAppliesSql('e', '$2')}`,
+      [businessId, period],
+    )
+  ).rows[0]!.t;
+  return new D(t);
+}
+
+// ── 3.2 Product sales performance ─────────────────────────────────────────
+export async function salesPerformanceFor(q: Queryable, businessId: string, period: string, filter: AnalysisFilter = {}) {
+  const { lines, unmatched } = await salesLines(q, businessId, period, filter);
+  const r = salesPerformance(lines.map((l) => ({ id: l.productId, qtySold: l.qty, revenue: l.revenue })));
+  if (!r.ok) return { period, basis: 'actual' as const, available: false, reason: r.errors[0]?.message ?? 'Sales could not be analysed', items: [], unmatchedSalesLines: unmatched };
+  const items = r.value.items.map((i) => {
+    const l = lines.find((x) => x.productId === i.id)!;
+    return {
+      productId: i.id, name: l.name, category: l.category, reviewed: l.reviewed,
+      qtySold: i.qty.toString(), revenue: money(i.revenue), averagePrice: money(i.averagePrice), revenueSharePct: pct(i.revenueSharePct),
+    };
+  });
+  const byQty = [...r.value.items].sort((a, b) => b.qty.cmp(a.qty));
+  const byRevenue = [...r.value.items].sort((a, b) => b.revenue.cmp(a.revenue));
+  const nameOf = (id: string | undefined) => (id ? { productId: id, name: lines.find((l) => l.productId === id)!.name } : null);
+  return {
+    period,
+    basis: 'actual' as const, // submitted sales, never projections (spec 3.2.5)
+    available: lines.length > 0,
+    reason: lines.length > 0 ? null : 'No matched sales have been recorded for this month',
+    totalQty: r.value.totalQty.toString(),
+    totalRevenue: money(r.value.totalRevenue),
+    bestSellers: byQty.slice(0, 5).map((i) => i.id),
+    highestRevenue: byRevenue.slice(0, 5).map((i) => i.id),
+    lowestVolume: [...byQty].reverse().slice(0, 5).map((i) => i.id),
+    bestSeller: nameOf(byQty[0]?.id),
+    topRevenue: nameOf(byRevenue[0]?.id),
+    items,
+    unmatchedSalesLines: unmatched,
+  };
+}
+
+// ── 3.3 Product profitability ─────────────────────────────────────────────
+export async function contributionFor(q: Queryable, businessId: string, period: string, filter: AnalysisFilter = {}) {
+  const { lines, unmatched } = await salesLines(q, businessId, period, filter);
+  type Row = {
+    productId: string; name: string; category: string | null; qtySold: string; revenue: string | null;
+    averagePrice?: string | null; variableCost?: string | null; contributionPerUnit?: string | null;
+    totalContribution?: string | null; contributionMarginPct?: string | null; warnings?: string[]; error?: string;
+  };
+  const calc = lines.map((l) => {
+    const base: Row = { productId: l.productId, name: l.name, category: l.category, qtySold: l.qty.toString(), revenue: money(l.revenue) };
+    if (!l.variableCost) return { row: { ...base, error: 'Product cost is not calculated' }, perUnit: null as Dec | null, total: null as Dec | null };
+    if (!l.price) return { row: { ...base, error: 'No units sold, so there is no realised price' }, perUnit: null, total: null };
+    const c = contribution(l.price, l.variableCost, l.qty); // §3.3.2
+    if (!c.ok) return { row: { ...base, error: c.errors[0]?.message }, perUnit: null, total: null };
+    return {
+      perUnit: c.value.perUnit,
+      total: c.value.total,
+      row: {
+        ...base,
+        averagePrice: money(l.price), variableCost: money(l.variableCost),
+        contributionPerUnit: money(c.value.perUnit), totalContribution: money(c.value.total),
+        contributionMarginPct: pct(c.value.perUnit.div(l.price).times(100)),
+        warnings: c.warnings?.map((w) => w.code) ?? [],
+      },
+    };
+  });
+  const ok = calc.filter((c) => c.perUnit !== null) as { row: Row; perUnit: Dec; total: Dec }[];
+  const ids = (xs: typeof ok) => xs.map((x) => x.row.productId);
+  return {
+    period,
+    // Spec 3.3.2: historical sales are analysed with today's costing.
+    costBasis: 'current' as const,
+    costBasisNote: 'Based on current costing records, which may differ from the costs that applied when these sales were made.',
+    measure: 'contribution' as const, // before allocated overhead; not net profit (spec 3.3.4)
+    items: calc.map((c) => c.row),
+    rankings: {
+      highestTotalContribution: ids([...ok].sort((a, b) => b.total.cmp(a.total))),
+      highestContributionPerUnit: ids([...ok].sort((a, b) => b.perUnit.cmp(a.perUnit))),
+      lowestContributionPerUnit: ids([...ok].sort((a, b) => a.perUnit.cmp(b.perUnit))),
+      highestSalesVolume: lines.slice().sort((a, b) => b.qty.cmp(a.qty)).map((l) => l.productId),
+      highestRevenue: lines.slice().sort((a, b) => b.revenue.cmp(a.revenue)).map((l) => l.productId),
+    },
+    totalContribution: money(sumOf(ok.map((c) => c.total))),
+    negativeContribution: ids(ok.filter((c) => c.perUnit.lte(0))),
+    unmatchedSalesLines: unmatched,
+  };
+}
+
+// ── 3.4 Break-even ────────────────────────────────────────────────────────
+export type BreakEvenOptions = { productId?: string | null; price?: string; variableCost?: string; fixedCosts?: string };
+
+export async function breakEvenFor(q: Queryable, businessId: string, period: string, opts: BreakEvenOptions = {}) {
+  const recorded = await fixedCostsFor(q, businessId, period);
+  const fixed = opts.fixedCosts !== undefined ? new D(opts.fixedCosts) : recorded;
+  const sources: Record<string, string> = { fixedCosts: opts.fixedCosts !== undefined ? 'assumption' : 'expenses' };
+  const head = { period, fixedCosts: money(fixed), recordedFixedCosts: money(recorded) };
+
+  let price: Dec | null = null;
+  let variable: Dec | null = null;
+  let qtySold: Dec | null = null;
+  let scope: Record<string, unknown>;
+
+  if (opts.productId) {
+    // Single product (spec 3.4.6: the initial release supports a selected product).
+    const r = (
+      await q.query(
+        `SELECT r.id, r.name, r.direct_cost_per_unit, r.stale, p.current_price, p.evaluated_price
+         FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id WHERE r.id = $1 AND r.business_id = $2`,
+        [opts.productId, businessId],
+      )
+    ).rows[0];
+    if (!r) return { ...head, scope: 'product', error: 'Product not found' };
+    const { lines } = await salesLines(q, businessId, period, { productId: opts.productId });
+    const line = lines[0];
+    qtySold = line ? line.qty : null;
+    if (opts.price !== undefined) { price = new D(opts.price); sources.price = 'assumption'; }
+    else if (line?.price) { price = line.price; sources.price = 'realised'; }
+    else if (r.current_price !== null) { price = new D(r.current_price); sources.price = 'current'; }
+    else if (r.evaluated_price !== null) { price = new D(r.evaluated_price); sources.price = 'assessed'; }
+    if (opts.variableCost !== undefined) { variable = new D(opts.variableCost); sources.variableCost = 'assumption'; }
+    else if (r.direct_cost_per_unit !== null && !r.stale) { variable = new D(r.direct_cost_per_unit); sources.variableCost = 'costing'; }
+    scope = { scope: 'product', productId: r.id, name: r.name };
+    if (!price) return { ...head, ...scope, sources, error: 'No selling price is recorded for this product' };
+    if (!variable) return { ...head, ...scope, sources, error: 'This product has no calculated cost' };
+  } else {
+    // Whole business: sales-mix weighted average price and variable cost (needs sales for the month).
+    const { lines } = await salesLines(q, businessId, period);
+    const usable = lines.filter((l) => l.variableCost && l.qty.gt(0));
+    const qty = sumOf(usable.map((l) => l.qty));
+    scope = { scope: 'business' };
+    if (qty.isZero() && (opts.price === undefined || opts.variableCost === undefined)) {
+      return { ...head, ...scope, sources, error: 'No costed sales in this month' };
+    }
+    qtySold = qty.isZero() ? null : qty;
+    if (opts.price !== undefined) { price = new D(opts.price); sources.price = 'assumption'; }
+    else { price = sumOf(usable.map((l) => l.revenue)).div(qty); sources.price = 'realised'; }
+    if (opts.variableCost !== undefined) { variable = new D(opts.variableCost); sources.variableCost = 'assumption'; }
+    else { variable = sumOf(usable.map((l) => l.variableCost!.times(l.qty))).div(qty); sources.variableCost = 'costing'; }
+  }
+
+  const r = breakEven(fixed, price, variable); // §3.4.4, §3.4.6
+  if (!r.ok) return { ...head, ...scope, sources, error: r.errors[0]?.message };
+  return {
+    ...head,
+    ...scope,
+    sources,
+    price: money(price),
+    variableCost: money(variable),
+    // kept for older clients of this endpoint
+    averagePrice: money(price),
+    averageVariableCost: money(variable),
+    contributionPerUnit: money(r.value.contributionPerUnit),
+    breakEvenQuantity: r.value.quantity?.toString() ?? null,
+    breakEvenRevenue: money(r.value.revenue),
+    // Same month for sales and fixed costs, so the comparison is like for like (spec 3.6.2 E).
+    qtySold: qtySold?.toString() ?? null,
+    warnings: r.warnings?.map((w) => w.code) ?? [],
+  };
+}
+
+// ── 3.5 Menu engineering ──────────────────────────────────────────────────
+export async function menuEngineeringFor(q: Queryable, businessId: string, period: string, filter: AnalysisFilter = {}) {
+  const { lines } = await salesLines(q, businessId, period, filter);
+  const r = menuEngineering( // §3.5.4: unreliable sales are skipped, not guessed
+    lines.map((l) => ({
+      id: l.productId,
+      qtySold: l.qty,
+      contributionPerUnit: l.variableCost && l.price ? l.price.minus(l.variableCost) : 0,
+      salesReliable: l.reliable,
+    })),
+  );
+  if (!r.ok) return { period, error: r.errors.map((e) => e.message).join('; '), items: [], skipped: [], counts: { star: 0, plowhorse: 0, puzzle: 0, dog: 0 } };
+  const notes = (
+    await q.query<{ product_id: string; observation: string; row_version: number }>(
+      'SELECT product_id, observation, row_version FROM menu_observations WHERE business_id = $1 AND period = $2',
+      [businessId, period],
+    )
+  ).rows;
+  const line = (id: string) => lines.find((l) => l.productId === id)!;
+  const items = r.value.items.map((i) => {
+    const l = line(i.id);
+    const perUnit = l.price!.minus(l.variableCost!);
+    return {
+      ...i,
+      name: l.name,
+      category: l.category,
+      qtySold: l.qty.toString(),
+      revenue: money(l.revenue),
+      contributionPerUnit: money(perUnit),
+      totalContribution: money(perUnit.times(l.qty)),
+      observation: notes.find((n) => n.product_id === i.id)?.observation ?? null,
+    };
+  });
+  const counts = { star: 0, plowhorse: 0, puzzle: 0, dog: 0 };
+  for (const i of items) counts[i.class]++;
+  return {
+    period,
+    // Documented rule (spec 3.5.4): high means at or above the average across eligible items.
+    rule: 'Popularity is quantity sold against the average quantity; contribution is contribution per unit against the average. At or above the average counts as high.',
+    averageQty: r.value.averageQty?.toFixed(2) ?? null,
+    averageContribution: money(r.value.averageContribution),
+    counts,
+    items,
+    skipped: r.value.skipped.map((id) => {
+      const l = line(id);
+      const reason = !l.reviewed ? 'Sales have not been reviewed' : !l.variableCost ? 'Product is not costed' : 'No units sold';
+      return { id, name: l.name, reason };
+    }),
+  };
+}
+
+// ── 3.6 Business performance dashboard ────────────────────────────────────
+export async function dashboardFor(q: Queryable, businessId: string, period: string, filter: AnalysisFilter = {}) {
+  const products = (
+    await q.query(
+      `SELECT r.id, r.name, r.category, r.status, r.stale, r.direct_cost_per_unit,
+              p.id AS pricing_id, p.stale AS pricing_stale, p.suggested_price, p.current_price, p.proposed_price,
+              p.evaluated_price, p.profitability_status, p.current_status
+       FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id
+       WHERE r.business_id = $1 AND ($2::text IS NULL OR r.category = $2) AND ($3::uuid IS NULL OR r.id = $3)
+       ORDER BY lower(r.name)`,
+      [businessId, filter.category ?? null, filter.productId ?? null],
+    )
+  ).rows;
+  const costed = products.filter((p) => p.direct_cost_per_unit !== null && !p.stale);
+  const priced = products.filter((p) => p.pricing_id && !p.pricing_stale && p.suggested_price !== null);
+  const ref = (p: any) => ({ productId: p.id, name: p.name });
+  const belowRecommended = priced
+    .filter((p) => p.current_price !== null && new D(p.current_price).lt(p.suggested_price))
+    .map((p) => ({ ...ref(p), currentPrice: money(new D(p.current_price)), suggestedPrice: money(new D(p.suggested_price)) }));
+  const lowContribution = costed
+    .filter((p) => p.current_price !== null && new D(p.current_price).minus(p.direct_cost_per_unit).lte(0))
+    .map(ref);
+
+  const sales = await salesPerformanceFor(q, businessId, period, filter);
+  const contrib = await contributionFor(q, businessId, period, filter);
+  const menu = await menuEngineeringFor(q, businessId, period, filter);
+  const be = await breakEvenFor(q, businessId, period, filter.productId ? { productId: filter.productId } : {});
+  const named = (ids: string[]) => ids.map((id) => ({ productId: id, name: contrib.items.find((i) => i.productId === id)?.name ?? sales.items.find((i) => i.productId === id)?.name }));
+  const margins = contrib.items.filter((i) => i.contributionMarginPct).map((i) => new D(i.contributionMarginPct!));
+  const categories = (
+    await q.query<{ category: string }>(`SELECT DISTINCT category FROM recipes WHERE business_id = $1 AND category IS NOT NULL AND category <> '' ORDER BY 1`, [businessId])
+  ).rows.map((r) => r.category);
+
+  return {
+    period,
+    filter: { category: filter.category ?? null, productId: filter.productId ?? null },
+    categories,
+    // What each block is built from, so nothing reads as more certain than it is (spec 3.6.4).
+    dataStatus: { sales: 'actual', costing: 'current', breakEven: be && 'sources' in be ? be.sources : null },
+    overview: {
+      products: products.length,
+      productsCosted: costed.length,
+      productsWithApprovedPrices: priced.filter((p) => p.status === 'approved').length,
+      totalRevenue: sales.available ? sales.totalRevenue : null,
+    },
+    costingPricing: {
+      totalDirectCost: money(sumOf(costed.map((p) => new D(p.direct_cost_per_unit)))),
+      prices: priced.map((p) => ({
+        ...ref(p),
+        currentPrice: p.current_price === null ? null : money(new D(p.current_price)),
+        suggestedPrice: money(new D(p.suggested_price)),
+      })),
+      belowRecommended,
+      lowOrNegativeContribution: lowContribution,
+    },
+    sales: sales.available
+      ? {
+          available: true, totalRevenue: sales.totalRevenue, totalQty: sales.totalQty, bestSeller: sales.bestSeller,
+          topRevenue: sales.topRevenue,
+          // The slowest sellers, never repeating the best seller when the menu is short.
+          lowestSelling: named((sales.lowestVolume ?? []).filter((id) => id !== sales.bestSeller?.productId)).slice(0, 2),
+          unmatchedSalesLines: sales.unmatchedSalesLines,
+        }
+      : { available: false, reason: sales.reason, unmatchedSalesLines: sales.unmatchedSalesLines },
+    profitability: contrib.rankings.highestTotalContribution.length
+      ? {
+          available: true,
+          highestContribution: named(contrib.rankings.highestTotalContribution).slice(0, 2),
+          lowestContribution: named([...contrib.rankings.highestTotalContribution].reverse().filter((id) => !contrib.rankings.highestTotalContribution.slice(0, 2).includes(id))).slice(0, 2),
+          negativeContribution: named(contrib.negativeContribution),
+          totalContribution: contrib.totalContribution,
+          averageContributionMarginPct: margins.length ? pct(sumOf(margins).div(margins.length)) : null,
+          note: contrib.costBasisNote,
+        }
+      : { available: false, reason: 'No costed sales for this month' },
+    breakEven: be,
+    menuEngineering: menu.items.length ? { available: true, counts: menu.counts, skipped: menu.skipped.length } : { available: false, reason: 'No reviewed, costed sales for this month', skipped: menu.skipped.length },
+    // kept for older clients of this endpoint
+    pricing: {
+      products: products.filter((p) => p.pricing_id).length,
+      loss_making: products.filter((p) => p.profitability_status === 'loss').length,
+      at_cost: products.filter((p) => p.profitability_status === 'break_even').length,
+      stale: products.filter((p) => p.pricing_id && p.pricing_stale).length,
+    },
+  };
+}

@@ -29,6 +29,8 @@ export function PriceBar({
   profit,
   margin,
   label = 'Selling price',
+  hideTotal,
+  statement,
 }: {
   price: string | null;
   direct: string | null;
@@ -36,17 +38,26 @@ export function PriceBar({
   profit: string | null;
   margin?: string | null;
   label?: string;
+  /** Leave out the large price line when the page band already shows it. */
+  hideTotal?: boolean;
+  /** Set the build-up as a ruled statement beneath the bar: price, less each cost, profit. */
+  statement?: {
+    unit: string;
+    /** Column heading for the price the bar is drawn at. */
+    heading: string;
+    overheadRate?: string | null;
+    /** Each line as a share of the price, already formatted. */
+    share?: { direct: string; overhead: string; margin: string };
+    /** A second price to read against the first, such as the price charged today. */
+    compare?: { heading: string; price: string; overhead: string; profit: string } | null;
+  };
 }) {
   if (!price || !direct || !overhead || profit === null) return null;
   const g = geometry(price, direct, overhead, []);
   const lossAmount = profit.startsWith('-') ? profit.slice(1) : null;
 
-  return (
-    <figure className="pricebar">
-      <div className="pricebar-total">
-        <strong>{naira(price)}</strong>
-        <span className="muted">{label}{margin != null && `, ${pct(margin)} margin`}</span>
-      </div>
+  const bar = (
+    <>
       <div
         className="pricebar-track"
         role="img"
@@ -69,7 +80,67 @@ export function PriceBar({
           <span><i style={{ background: 'var(--profit)' }} />Profit {naira(profit)}</span>
         )}
       </figcaption>
+    </>
+  );
+
+  return (
+    <figure className="pricebar">
+      {!hideTotal && (
+        <div className="pricebar-total">
+          <strong>{naira(price)}</strong>
+          <span className="muted">{label}{margin != null && `, ${pct(margin)} margin`}</span>
+        </div>
+      )}
+      {bar}
+      {statement && <Statement s={statement} price={price} direct={direct} overhead={overhead} profit={profit} />}
     </figure>
+  );
+}
+
+const signed = (v: string) => (v.startsWith('-') ? `(${naira(v.slice(1))})` : naira(v));
+
+function Statement({ s, price, direct, overhead, profit }: { s: NonNullable<Parameters<typeof PriceBar>[0]['statement']>; price: string; direct: string; overhead: string; profit: string }) {
+  const c = s.compare;
+  const loss = profit.startsWith('-');
+  const cLoss = c?.profit.startsWith('-');
+  const result = c && loss !== cLoss ? 'Profit or loss' : loss ? 'Loss' : 'Profit';
+  return (
+    <table className={c ? 'statement compare' : 'statement'}>
+      <thead>
+        <tr>
+          <td />
+          <th scope="col">{s.heading}</th>
+          {s.share && <th scope="col" className="share">Share of price</th>}
+          {c && <th scope="col">{c.heading}</th>}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Price per {s.unit}</th>
+          <td>{naira(price)}</td>
+          {s.share && <td className="share">100%</td>}
+          {c && <td>{naira(c.price)}</td>}
+        </tr>
+        <tr className="less">
+          <th scope="row">Less direct cost</th>
+          <td>({naira(direct)})</td>
+          {s.share && <td className="share">{s.share.direct}</td>}
+          {c && <td>({naira(direct)})</td>}
+        </tr>
+        <tr className="less">
+          <th scope="row">Less overhead{s.overheadRate ? `, ${s.overheadRate} of the price` : ''}</th>
+          <td>({naira(overhead)})</td>
+          {s.share && <td className="share">{s.share.overhead}</td>}
+          {c && <td>({naira(c.overhead)})</td>}
+        </tr>
+        <tr className="total">
+          <th scope="row">{result} per {s.unit}</th>
+          <td className={loss ? 'loss' : undefined}>{signed(profit)}</td>
+          {s.share && <td className="share">{s.share.margin}</td>}
+          {c && <td className={cLoss ? 'loss' : undefined}>{signed(c.profit)}</td>}
+        </tr>
+      </tbody>
+    </table>
   );
 }
 

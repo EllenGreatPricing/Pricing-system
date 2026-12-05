@@ -1,12 +1,13 @@
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
 import type { Config } from './config';
 import type { Database } from './db/types';
 import { TokenService } from './auth/tokens';
 import { registerGuard, route } from './guard';
 import { AppError } from './errors';
-import { LocalStorage, type Storage } from './lib/storage';
+import { createStorage, type Storage } from './lib/storage';
 import { OutboxMailer, type Mailer } from './lib/mailer';
 import { JobQueue } from './services/export';
 import { authRoutes } from './routes/auth';
@@ -34,6 +35,8 @@ export async function buildApp(opts: {
   mailer?: Mailer;
   storage?: Storage;
   logger?: boolean;
+  /** Off in the test suite unless a test asks for it. */
+  rateLimit?: boolean;
 }): Promise<{ app: FastifyInstance; deps: AppDeps }> {
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 5 * 1024 * 1024, trustProxy: true });
   const deps: AppDeps = {
@@ -41,11 +44,19 @@ export async function buildApp(opts: {
     db: opts.db,
     tokens: new TokenService(opts.config.JWT_SECRET),
     mailer: opts.mailer ?? new OutboxMailer((m) => app.log.info(m)),
-    storage: opts.storage ?? new LocalStorage(opts.config.STORAGE_DIR, opts.config.URL_SIGNING_SECRET, opts.config.API_BASE_URL),
+    storage: opts.storage ?? createStorage(opts.config),
     queue: new JobQueue((err) => app.log.error({ err }, 'background job failed')),
   };
 
   await app.register(helmet);
+  if (opts.rateLimit ?? opts.config.NODE_ENV !== 'test') {
+    // Per-route limits only (see `route` in guard.ts): sign-in, password and onboarding-link routes.
+    await app.register(rateLimit, {
+      global: false,
+      errorResponseBuilder: (_req, ctx) =>
+        new AppError(429, 'RATE_LIMITED', `Too many attempts. Try again in ${Math.ceil(ctx.ttl / 1000)} seconds.`),
+    });
+  }
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 5 } });
   app.addContentTypeParser('text/csv', { parseAs: 'string' }, (_req, body, done) => done(null, body));
 
@@ -75,7 +86,7 @@ export async function buildApp(opts: {
 
   app.setNotFoundHandler((_req, reply) => reply.code(404).send({ code: 'NOT_FOUND', message: 'Not found' }));
 
-  registerGuard(app, deps.db, deps.tokens);
+  registerGuard(app, deps.db, deps.tokens, opts.config);
   route(app, 'GET', '/health', { auth: 'public' }, async () => ({ ok: true }));
   authRoutes(app, deps);
   staffRoutes(app, deps);

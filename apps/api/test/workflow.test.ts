@@ -4,6 +4,7 @@
  * 300 g × ₦3.75 = ₦1,125, ₦5,000 ÷ 0.60 = ₦8,333.33, ₦1,666.67 overhead.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ENGINE_VERSION } from '@egf/engine';
 import { setup, teardown, type Harness } from './helpers';
 
 let h: Harness;
@@ -197,7 +198,7 @@ describe('reports (spec 1.x approval workflow)', () => {
     const mine = await h.call('GET', `/v1/me/reports/${reportId}`, { token: biz.clientToken });
     expect(mine.status).toBe(200);
     expect(mine.body.content.recipes[0].name).toBe('Suya platter (large)');
-    expect(mine.body.engine_version).toBe('1.0.0');
+    expect(mine.body.engine_version).toBe(ENGINE_VERSION);
     expect(JSON.stringify(mine.body)).not.toContain('INTERNAL-');
     expect(h.mailer.outbox.some((m) => m.template === 'report_released' && m.to === biz.email)).toBe(true);
   });

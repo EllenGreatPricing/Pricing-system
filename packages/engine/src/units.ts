@@ -30,6 +30,7 @@ const ALIASES: Record<string, string> = {
   centilitre: 'cl', centiliter: 'cl',
   teaspoon: 'tsp', teaspoons: 'tsp', tablespoon: 'tbsp', tablespoons: 'tbsp', cups: 'cup',
   piece: 'pc', pieces: 'pc', pcs: 'pc', unit: 'pc', units: 'pc', dozens: 'dozen',
+  portion: 'pc', portions: 'pc', item: 'pc', items: 'pc',
 };
 
 function canonical(unit: string): string | null {

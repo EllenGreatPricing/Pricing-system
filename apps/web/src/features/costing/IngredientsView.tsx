@@ -3,19 +3,22 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { basePath, canEdit, type Scope } from '../../lib/scope';
 import { date, naira, plain , unitLabel } from '../../lib/format';
-import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Textarea, useToast } from '../../components/ui';
-import { opt, ReadOnlyNotice, UNITS, useRecalc, type Ingredient, type Recalculated } from './shared';
+import { BandFigures, Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Textarea, useToast } from '../../components/ui';
+import { COSTING_METHODS, costingMethodLabel, isDecimal, isPositive, opt, ReadOnlyNotice, UNITS, useRecalc, type Ingredient, type Recalculated } from './shared';
+import { fileToCsv, IMPORT_ACCEPT } from '../../lib/spreadsheet';
 
 const CLIENT_FIELDS = new Set(['price', 'priceDate', 'supplier', 'packCount', 'qtyPerPack', 'purchaseQty']);
 
 type Form = {
   name: string; category: string; purchaseUnit: string; packCount: string; qtyPerPack: string; standardUnit: string;
   price: string; usableQty: string; yieldPct: string; yieldMethod: string; densityGPerMl: string; priceDate: string; supplier: string;
+  costingMethod: string; notes: string;
 };
 
 const blank: Form = {
   name: '', category: '', purchaseUnit: 'kg', packCount: '1', qtyPerPack: '', standardUnit: 'g', price: '',
   usableQty: '', yieldPct: '', yieldMethod: '', densityGPerMl: '', priceDate: '', supplier: '',
+  costingMethod: 'standard', notes: '',
 };
 
 const fromRow = (i: Ingredient): Form => ({
@@ -23,12 +26,14 @@ const fromRow = (i: Ingredient): Form => ({
   qtyPerPack: plain(i.qty_per_pack, 6).replace(/,/g, ''), standardUnit: i.standard_unit, price: plain(i.price, 4).replace(/,/g, ''),
   usableQty: i.usable_qty ? plain(i.usable_qty, 6).replace(/,/g, '') : '', yieldPct: i.yield_pct ? plain(i.yield_pct, 6).replace(/,/g, '') : '',
   yieldMethod: i.yield_method ?? '', densityGPerMl: i.density_g_per_ml ? plain(i.density_g_per_ml, 6).replace(/,/g, '') : '',
-  priceDate: i.price_date ?? '', supplier: i.supplier ?? '',
+  priceDate: i.price_date ?? '', supplier: i.supplier ?? '', costingMethod: i.costing_method ?? 'standard', notes: i.notes ?? '',
 });
 
 /** Why a row has no cost, in words a person can act on. */
 function costProblem(i: Ingredient): string | null {
   if (i.usable_unit_cost !== null && !i.stale) return null;
+  // The engine's own reason, when it gave one (for example a usable quantity above what was bought).
+  if (i.calc_errors?.[0]?.message) return i.calc_errors[0].message;
   const weight = ['g', 'kg', 'mg', 'oz', 'lb'];
   const volume = ['ml', 'l', 'cl', 'tsp', 'tbsp', 'cup'];
   const dim = (u: string) => (weight.includes(u.toLowerCase()) ? 'w' : volume.includes(u.toLowerCase()) ? 'v' : 'c');
@@ -64,7 +69,8 @@ export function IngredientsView({ scope }: { scope: Scope }) {
     setEditing(null);
   };
 
-  const items = (list.data?.items ?? []).filter((i) => !search || i.name.toLowerCase().includes(search.toLowerCase()));
+  const all = list.data?.items ?? [];
+  const items = all.filter((i) => !search || i.name.toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="stack">
@@ -74,8 +80,17 @@ export function IngredientsView({ scope }: { scope: Scope }) {
           Some ingredients look like duplicates: {dups.data.groups.map((g) => g.names.join(' / ')).join('; ')}. Keep one of each so recipes use a single price.
         </Banner>
       )}
+      {all.length > 0 && (
+        <BandFigures
+          figures={[
+            { label: 'Ingredients', value: all.length },
+            { label: 'Yield measured', value: all.filter((i) => i.yield_method === 'measured').length },
+            { label: 'Yield estimated', value: all.filter((i) => i.yield_method === 'estimated').length },
+          ]}
+        />
+      )}
       <Panel
-        title="Ingredients"
+        title={scope.kind === 'staff' ? 'Ingredients' : undefined}
         actions={
           <>
             <Input type="search" placeholder="Search ingredients" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search ingredients" style={{ width: 200 }} />
@@ -94,7 +109,7 @@ export function IngredientsView({ scope }: { scope: Scope }) {
           </Empty>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table cards">
               <thead>
                 <tr>
                   <th>Ingredient</th>
@@ -102,7 +117,8 @@ export function IngredientsView({ scope }: { scope: Scope }) {
                   <th className="num">Price</th>
                   <th className="num">Cost per unit</th>
                   <th className="num">Usable cost per unit</th>
-                  <th>Yield</th>
+                  <th>Yield and loss</th>
+                  <th>Costing method</th>
                   <th>Supplier</th>
                   <th />
                 </tr>
@@ -116,18 +132,24 @@ export function IngredientsView({ scope }: { scope: Scope }) {
                         <strong>{i.name}</strong>
                         {i.category && <div className="small muted">{i.category}</div>}
                       </td>
-                      <td className="small">{plain(i.pack_count, 3) === '1' ? '' : `${plain(i.pack_count, 3)} × `}{plain(i.qty_per_pack, 3)} {unitLabel(i.purchase_unit)}</td>
-                      <td className="num">{naira(i.price)}{i.price_date && <div className="small muted">{date(i.price_date)}</div>}</td>
-                      <td className="num">{i.cost_per_standard_unit ? `${naira(i.cost_per_standard_unit, 4)} / ${unitLabel(i.standard_unit)}` : '—'}</td>
-                      <td className="num">
+                      <td className="small" data-label="Pack">{plain(i.pack_count, 3) === '1' ? '' : `${plain(i.pack_count, 3)} × `}{plain(i.qty_per_pack, 3)} {unitLabel(i.purchase_unit)}</td>
+                      <td className="num" data-label="Price">{naira(i.price)}{i.price_date && <div className="small muted">{date(i.price_date)}</div>}</td>
+                      <td className="num" data-label="Cost per unit">
+                        {i.cost_per_standard_unit ? `${naira(i.cost_per_standard_unit, 4)} / ${unitLabel(i.standard_unit)}` : '—'}
+                        {i.purchased_std_qty && <div className="small muted">{plain(i.purchased_std_qty, 3)} {unitLabel(i.standard_unit)} bought</div>}
+                      </td>
+                      <td className="num" data-label="Usable cost per unit">
                         {problem ? <span className="badge warn">{problem}</span> : `${naira(i.usable_unit_cost, 4)} / ${unitLabel(i.standard_unit)}`}
                       </td>
-                      <td className="small">
-                        {i.usable_qty ? `${plain(i.usable_qty)} ${unitLabel(i.standard_unit)} usable` : i.yield_pct ? `${plain(i.yield_pct, 1)}%` : <span className="muted">Full</span>}
-                        {i.yield_method && <div className="muted">{i.yield_method}</div>}
+                      <td className="small" data-label="Yield and loss">
+                        {i.yield_pct ? <>{plain(i.yield_pct, 1)}% yield, {plain(i.loss_pct, 1)}% loss</> : <span className="muted">No loss recorded</span>}
+                        {i.usable_qty && <div className="muted">{plain(i.usable_qty)} {unitLabel(i.standard_unit)} usable</div>}
+                        {/* Spec 2.1.7: an estimate is always labelled as one. */}
+                        {i.yield_method && <div><span className={i.yield_method === 'estimated' ? 'badge warn' : 'badge'}>{i.yield_method === 'estimated' ? 'Estimated' : 'Measured'}</span></div>}
                       </td>
-                      <td className="small">{i.supplier ?? <span className="muted">—</span>}</td>
-                      <td className="num">
+                      <td className="small" data-label="Costing method">{costingMethodLabel(i.costing_method)}</td>
+                      <td className="small" data-label="Supplier">{i.supplier ?? <span className="muted">—</span>}</td>
+                      <td className="num cell-actions">
                         <Button variant="ghost" size="small" onClick={() => setHistory(i)}>Price history</Button>
                         {editable && <Button variant="ghost" size="small" onClick={() => setEditing(i)}>Edit</Button>}
                       </td>
@@ -182,6 +204,7 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
         name: f.name.trim(), category: opt(f.category), purchaseUnit: f.purchaseUnit, packCount: f.packCount || '1',
         qtyPerPack: f.qtyPerPack, standardUnit: f.standardUnit, price: f.price, usableQty: opt(f.usableQty), yieldPct: opt(f.yieldPct),
         yieldMethod: opt(f.yieldMethod), densityGPerMl: opt(f.densityGPerMl), priceDate: opt(f.priceDate), supplier: opt(f.supplier),
+        costingMethod: f.costingMethod, notes: opt(f.notes),
       } as Record<string, unknown>;
       if (!ingredient) return api<{ recalculated: Recalculated }>(`${base}/ingredients`, { body });
       const changes: Record<string, unknown> = { rowVersion: ingredient.row_version };
@@ -192,6 +215,19 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
     onSuccess: onSaved,
   });
   const fe = save.error instanceof ApiError ? save.error.fields : undefined;
+  // What still stops this from being saved, in the order the form is filled in.
+  const problem =
+    !f.name.trim() ? 'Enter a name'
+    : !isPositive(f.packCount || '1') ? 'Number of packs must be above 0'
+    : !isPositive(f.qtyPerPack) ? 'Quantity per pack must be above 0'
+    : !isDecimal(f.price) ? 'Enter the price paid'
+    : f.costingMethod === 'direct_usable' && !isPositive(f.usableQty) ? 'Direct usable costing needs the usable quantity'
+    : f.costingMethod === 'yield_adjusted' && !(isPositive(f.yieldPct) && Number(f.yieldPct) <= 100) ? 'Yield-adjusted costing needs a yield between 0 and 100%'
+    : f.usableQty && !isPositive(f.usableQty) ? 'Usable quantity must be above 0'
+    : f.yieldPct && !(isPositive(f.yieldPct) && Number(f.yieldPct) <= 100) ? 'Yield must be above 0 and no more than 100%'
+    : f.densityGPerMl && !isPositive(f.densityGPerMl) ? 'Density must be above 0'
+    : null;
+  const method = COSTING_METHODS.find((m) => m.value === f.costingMethod);
 
   return (
     <Modal
@@ -202,7 +238,7 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button busy={save.isPending} onClick={() => save.mutate()} disabled={!f.name || !f.qtyPerPack || !f.price}>
+          <Button busy={save.isPending} onClick={() => save.mutate()} disabled={!!problem}>
             {ingredient ? 'Save ingredient' : 'Add ingredient'}
           </Button>
         </>
@@ -233,16 +269,21 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
         </div>
         <h3 style={{ fontSize: 'var(--text-md)' }}>How recipes use it</h3>
         <div className="grid-form">
+          <Field label="Costing method" hint={method?.hint}>
+            <Select value={f.costingMethod} onChange={(e) => set('costingMethod')(e.target.value)} disabled={locked('costingMethod')}>
+              {COSTING_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </Select>
+          </Field>
           <Field label="Recipe unit" hint="Recipes are costed per this unit">
             <Select value={f.standardUnit} onChange={(e) => set('standardUnit')(e.target.value)} disabled={locked('standardUnit')}>
               {UNITS.map((u) => <option key={u}>{u}</option>)}
             </Select>
           </Field>
-          <Field label="Usable quantity" hint={`In ${f.standardUnit}, after trimming. Leave blank if all of it is usable.`} error={fe?.usableQty}>
-            <NumberInput value={f.usableQty} onChange={set('usableQty')} disabled={locked('usableQty')} />
+          <Field label="Usable quantity" hint={`In ${f.standardUnit}, after trimming. Yield and loss are worked out from it.`} error={fe?.usableQty}>
+            <NumberInput value={f.usableQty} onChange={(v) => setF((s) => ({ ...s, usableQty: v, costingMethod: v && s.costingMethod === 'standard' ? 'direct_usable' : s.costingMethod }))} disabled={locked('usableQty')} />
           </Field>
-          <Field label="Or yield %" hint="Use when you estimate rather than weigh" error={fe?.yieldPct}>
-            <NumberInput value={f.yieldPct} onChange={set('yieldPct')} disabled={locked('yieldPct') || !!f.usableQty} />
+          <Field label="Yield %" hint="Use when you estimate rather than weigh" error={fe?.yieldPct}>
+            <NumberInput value={f.yieldPct} onChange={(v) => setF((s) => ({ ...s, yieldPct: v, costingMethod: v && s.costingMethod === 'standard' ? 'yield_adjusted' : s.costingMethod }))} disabled={locked('yieldPct') || (f.costingMethod === 'direct_usable' && !!f.usableQty)} />
           </Field>
           <Field label="Yield method">
             <Select value={f.yieldMethod} onChange={(e) => set('yieldMethod')(e.target.value)} disabled={locked('yieldMethod')}>
@@ -255,6 +296,10 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
             <NumberInput value={f.densityGPerMl} onChange={set('densityGPerMl')} disabled={locked('densityGPerMl')} />
           </Field>
         </div>
+        <Field label="Reference or notes">
+          <Textarea rows={2} value={f.notes} onChange={(e) => set('notes')(e.target.value)} disabled={locked('notes')} />
+        </Field>
+        {problem && f.name.trim() && <p className="small" style={{ color: 'var(--warn)' }}>{problem}.</p>}
       </div>
     </Modal>
   );
@@ -262,6 +307,7 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
 
 function ImportModal({ base, onClose, onDone }: { base: string; onClose: () => void; onDone: (r: { imported: number; recalculated: Recalculated }) => void }) {
   const [csv, setCsv] = useState('');
+  const [fileError, setFileError] = useState<string | null>(null);
   const run = useMutation({ mutationFn: () => api<{ imported: number; recalculated: Recalculated }>(`${base}/ingredients/import`, { csv }), onSuccess: onDone });
   const rows: { row: number; fields: Record<string, string> }[] | undefined = run.error instanceof ApiError ? run.error.body?.rows : undefined;
 
@@ -280,17 +326,23 @@ function ImportModal({ base, onClose, onDone }: { base: string; onClose: () => v
     >
       <div className="stack">
         <p>
-          Use a CSV file with a header row. Required columns: <code>name</code>, <code>purchase_unit</code>, <code>qty_per_pack</code>, <code>standard_unit</code>, <code>price</code>.
-          Optional: <code>category</code>, <code>pack_count</code>, <code>usable_qty</code>, <code>yield_pct</code>, <code>yield_method</code>, <code>density_g_per_ml</code>, <code>price_date</code> (YYYY-MM-DD), <code>supplier</code>.
+          Use an Excel (.xlsx) or CSV file with a header row. Required columns: <code>name</code>, <code>purchase_unit</code>, <code>qty_per_pack</code>, <code>standard_unit</code>, <code>price</code>.
+          Optional: <code>category</code>, <code>pack_count</code>, <code>usable_qty</code>, <code>yield_pct</code>, <code>yield_method</code>, <code>costing_method</code>, <code>density_g_per_ml</code>, <code>price_date</code> (YYYY-MM-DD), <code>supplier</code>, <code>notes</code>.
         </p>
-        <p className="muted small">If any row has a problem, nothing is imported, so you can fix the file and try again. To import from Excel, save the sheet as CSV first.</p>
-        <Field label="CSV file">
+        <p className="muted small">If any row has a problem, nothing is imported, so you can fix the file and try again. From an Excel workbook, the first sheet is read.</p>
+        <Field label="Excel or CSV file" error={fileError ?? undefined}>
           <input
             type="file"
-            accept=".csv,text/csv"
+            accept={IMPORT_ACCEPT}
             onChange={async (e) => {
               const file = e.target.files?.[0];
-              if (file) setCsv(await file.text());
+              if (!file) return;
+              setFileError(null);
+              try {
+                setCsv(await fileToCsv(file));
+              } catch (err) {
+                setFileError(errorMessage(err));
+              }
             }}
           />
         </Field>

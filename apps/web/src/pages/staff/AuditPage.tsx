@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { dateTime, humanize } from '../../lib/format';
 import { useMe, type StaffMe } from '../../lib/scope';
-import { Button, Empty, ErrorBanner, Field, Input, Loading, Panel, Select, Status } from '../../components/ui';
+import { Button, Empty, ErrorBanner, Field, Input, Loading, PageBand, Panel, Select, Status } from '../../components/ui';
 import { useBusinesses } from './StaffLayout';
 
 type Entry = { id: string; at: string; actor_type: string; actor_id: string | null; business_id: string | null; action: string; entity: string | null; entity_id: string | null; outcome: string; ip: string | null; before: unknown; after: unknown };
@@ -23,7 +23,7 @@ export function AuditPage() {
   const qs = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
   if (businessId) qs.set('business_id', businessId);
   if (entity) qs.set('entity', entity);
-  if (from) qs.set('from', new Date(from).toISOString());
+  if (from) qs.set('from', new Date(`${from}T00:00:00`).toISOString());
   if (to) qs.set('to', new Date(`${to}T23:59:59`).toISOString());
   const q = useQuery({ queryKey: ['audit', qs.toString()], queryFn: () => api<{ items: Entry[] }>(`/v1/audit?${qs}`) });
   const bizName = (id: string | null) => (id ? biz.data?.items.find((b) => b.id === id)?.business_name ?? 'Removed or other business' : '—');
@@ -35,12 +35,7 @@ export function AuditPage() {
 
   return (
     <div className="stack">
-      <header className="page-head">
-        <div>
-          <h1>Activity log</h1>
-          <p className="sub">{scopeNote} Entries can’t be edited or deleted.</p>
-        </div>
-      </header>
+      <PageBand title="Activity log" sub={`${scopeNote} Entries can’t be edited or deleted.`} />
       <Panel>
         <div className="grid-form">
           <Field label="Business">
@@ -52,7 +47,7 @@ export function AuditPage() {
           <Field label="Record type">
             <Select value={entity} onChange={(e) => { setEntity(e.target.value); setOffset(0); }}>
               <option value="">All</option>
-              {['businesses', 'staff_accounts', 'submissions', 'documents', 'reports', 'ingredients', 'recipes', 'pricing', 'expenses', 'overhead_rates', 'licences', 'route'].map((e) => <option key={e} value={e}>{e === 'route' ? 'Access attempts' : humanize(e)}</option>)}
+              {['businesses', 'staff_accounts', 'client_accounts', 'submissions', 'onboarding_links', 'documents', 'reports', 'ingredients', 'recipes', 'pricing', 'competitors', 'expenses', 'revenue_periods', 'overhead_rates', 'sales_summaries', 'menu_observations', 'licences', 'export_jobs', 'route'].map((e) => <option key={e} value={e}>{e === 'route' ? 'Access attempts' : humanize(e)}</option>)}
             </Select>
           </Field>
           <Field label="From"><Input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} /></Field>

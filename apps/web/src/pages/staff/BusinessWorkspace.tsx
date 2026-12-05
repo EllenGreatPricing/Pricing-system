@@ -1,8 +1,9 @@
+import { useState } from 'react';
 import { Outlet, useOutletContext, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useMe, type Scope, type StaffMe } from '../../lib/scope';
-import { ErrorBanner, Loading, Status, Tabs } from '../../components/ui';
+import { BandSlotProvider, ErrorBanner, Loading, PageBand, Status } from '../../components/ui';
 
 export type Business = {
   id: string;
@@ -30,6 +31,7 @@ export const businessKey = (id: string) => ['business', id];
 export function BusinessWorkspace() {
   const { businessId } = useParams();
   const me = useMe<StaffMe>();
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const biz = useQuery({ queryKey: businessKey(businessId!), queryFn: () => api<Business>(`/v1/businesses/${businessId}`) });
 
   if (biz.error) return <ErrorBanner error={biz.error} />;
@@ -44,20 +46,19 @@ export function BusinessWorkspace() {
   const base = `/staff/businesses/${b.id}`;
 
   return (
-    <div>
-      <header className="page-head">
-        <div>
-          <h1>{b.business_name}</h1>
-          <p className="sub">{b.client_name}</p>
-        </div>
-        <div className="row">
-          <Status value={b.engagement_status} />
-          <Status value={b.workspace_status} label={`Workspace ${b.workspace_status}`} />
-          <Status value={b.licence_status} label={b.licence_status === 'none' ? 'No licence' : `Licence ${b.licence_status}`} />
-        </div>
-      </header>
-      <Tabs
-        items={[
+    <div className="stack">
+      <PageBand
+        title={b.business_name}
+        sub={b.client_name}
+        badges={
+          <>
+            <Status value={b.engagement_status} />
+            <Status value={b.workspace_status} label={`Workspace ${b.workspace_status}`} />
+            <Status value={b.licence_status} label={b.licence_status === 'none' ? 'No licence' : `Licence ${b.licence_status}`} />
+          </>
+        }
+        slotRef={setSlot}
+        tabs={[
           { to: base, label: 'Overview', end: true },
           { to: `${base}/onboarding`, label: 'Onboarding' },
           { to: `${base}/ingredients`, label: 'Ingredients' },
@@ -68,7 +69,9 @@ export function BusinessWorkspace() {
           { to: `${base}/reports`, label: 'Reports' },
         ]}
       />
-      <Outlet context={{ scope, business: b, me: me.data } satisfies Ctx} />
+      <BandSlotProvider value={slot}>
+        <Outlet context={{ scope, business: b, me: me.data } satisfies Ctx} />
+      </BandSlotProvider>
     </div>
   );
 }

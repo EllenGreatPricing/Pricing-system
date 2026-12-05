@@ -5,8 +5,9 @@ import { audit } from '../lib/audit';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { runExport } from '../services/export';
 import { notFound } from '../errors';
+import { effectiveLicenceSql } from '../lib/engagement';
 
-export function meRoutes(app: FastifyInstance, { db, storage, queue }: AppDeps) {
+export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: AppDeps) {
   route(app, 'GET', '/v1/me', { auth: 'staff_or_client', clientGate: 'none' }, async (req) => {
     const a = req.actor;
     if (a.kind === 'staff') {
@@ -25,10 +26,10 @@ export function meRoutes(app: FastifyInstance, { db, storage, queue }: AppDeps) 
       // Explicit column list: internal_notes and assignment details stay internal.
       const b = (
         await q.query(
-          `SELECT b.id, b.business_name, b.client_name, b.workspace_status, b.licence_status,
+          `SELECT b.id, b.business_name, b.client_name, b.workspace_status, ${effectiveLicenceSql('$2')} AS licence_status,
                   l.starts_on AS licence_starts_on, l.expires_on AS licence_expires_on
            FROM businesses b LEFT JOIN licences l ON l.business_id = b.id WHERE b.id = $1`,
-          [req.businessId],
+          [req.businessId, config.APP_TIMEZONE],
         )
       ).rows[0];
       return { kind: 'client', business: b, canEdit: a.kind === 'client' && a.workspaceStatus === 'active' && a.licenceActive };
@@ -61,18 +62,21 @@ export function meRoutes(app: FastifyInstance, { db, storage, queue }: AppDeps) 
     reply.code(202).send(await queueExport(req, 'client')),
   );
 
-  const exportStatus = async (req: FastifyRequest) => {
+  const exportStatus = (audience: 'staff' | 'client') => async (req: FastifyRequest) => {
     const id = (req.params as { id: string }).id;
     return req.tx(async (q) => {
-      const j = (await q.query('SELECT id, status, storage_key, error, created_at, completed_at FROM export_jobs WHERE id = $1', [id])).rows[0];
+      const j = (await q.query('SELECT id, status, storage_key, error, created_at, completed_at FROM export_jobs WHERE id = $1 AND audience = $2', [id, audience])).rows[0];
       if (!j) throw notFound('Export');
       const { storage_key, ...rest } = j;
+      if (j.status === 'done') {
+        await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'export.download_url', entity: 'export_jobs', entityId: id });
+      }
       return {
         ...rest,
         url: j.status === 'done' ? storage.signedUrl(storage_key, SIGNED_URL_TTL_SECONDS, `export-${id}.json`) : null,
       };
     });
   };
-  route(app, 'GET', '/v1/exports/:id', { auth: 'staff', business: { param: 'id', entity: 'export_jobs' } }, exportStatus);
-  route(app, 'GET', '/v1/me/exports/:id', { auth: 'client', clientGate: 'none' }, exportStatus);
+  route(app, 'GET', '/v1/exports/:id', { auth: 'staff', business: { param: 'id', entity: 'export_jobs' } }, exportStatus('staff'));
+  route(app, 'GET', '/v1/me/exports/:id', { auth: 'client', clientGate: 'none' }, exportStatus('client'));
 }

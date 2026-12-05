@@ -1,6 +1,8 @@
-import { dateTime, humanize, naira, pct, plain, rateAsPct } from '../lib/format';
+import { date, dateTime, humanize, monthLabel, naira, pct, plain, rateAsPct } from '../lib/format';
+import { reportTypeLabel } from '../lib/reports';
 import { Banner, Status } from './ui';
 import { PriceBar } from './PriceBar';
+import { BreakEvenFigures, ContributionTable, DashboardSections, MenuEngineeringTable, SalesPerformanceTable } from './AnalysisBlocks';
 
 type Line = { ingredient: string; qty: string; unit: string; line_cost: string | null };
 type Recipe = {
@@ -36,6 +38,12 @@ type Recipe = {
   current_profit?: string | null;
   current_margin_pct?: string | null;
   current_status?: string | null;
+  proposed_price?: string | null;
+  packaging_cost_pct?: string | null;
+  overhead_pct?: string | null;
+  direct_cost_pct?: string | null;
+  total_cost_pct?: string | null;
+  margin_status?: string | null;
   lines: Line[];
   competitors: { count: number; average: string | null; low: string | null; high: string | null } | null;
 };
@@ -46,16 +54,25 @@ type Snapshot = {
   overheadRate?: string | null;
   recipes?: Recipe[];
   warnings?: string[];
+  reportType?: string;
+  period?: string | null;
+  observations?: string | null;
+  overhead?: { method: string; assessment_period: string; assumptions: string | null; effective_from: string | null } | null;
+  analysis?: Record<string, any>;
 };
+
+const MARGIN: Record<string, string> = { target_achieved: 'Target margin achieved', above_target: 'Margin above target', below_target: 'Margin below target' };
 
 const PRINT_CSS = `
 @media print {
   @page { margin: 14mm; }
-  body { background: #fff; }
-  .sidebar, .tabs, .btn, .toasts, .page-head .row { display: none !important; }
-  .shell { display: block !important; }
+  body { background: var(--white); }
+  .tabs, .btn, .toasts { display: none !important; }
   .main { padding: 0 !important; }
-  .panel { border-color: #bbb; break-inside: avoid; }
+  .panel { break-inside: avoid; }
+  .print-only { display: block !important; }
+  .reports-grid > :first-child { display: none !important; }
+  .reports-grid { display: block !important; }
   .report-recipe { break-inside: avoid; }
   .pricebar-seg { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .pricebar-legend i { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -63,14 +80,17 @@ const PRINT_CSS = `
 }`;
 
 /** A frozen report snapshot (reports.content / versions.snapshot). Never recalculates. */
-export function ReportContent({ content }: { content: any }) {
+export function ReportContent({ content, title }: { content: any; title?: string }) {
   const c = (content ?? {}) as Snapshot;
-  const recipes = c.recipes ?? [];
+  // A Phase 3 report shows its analysis; the costing it was built on stays in the snapshot for traceability.
+  const a = c.analysis;
+  const recipes = a ? [] : c.recipes ?? [];
   const hasToday = recipes.some((r) => r.current_price && r.current_status);
 
   return (
     <article className="stack">
       <style>{PRINT_CSS}</style>
+      {title && <h2 className="print-only" style={{ display: 'none' }}>{title}</h2>}
 
       <section className="panel">
         <div className="panel-body">
@@ -83,8 +103,16 @@ export function ReportContent({ content }: { content: any }) {
                 <dd>{c.business.client_name}</dd>
               </>
             )}
+            {c.reportType && (<><dt>Report</dt><dd>{reportTypeLabel(c.reportType)}</dd></>)}
+            {c.period && (<><dt>Period</dt><dd>{monthLabel(c.period)}</dd></>)}
             <dt>Overhead recovery rate</dt>
-            <dd>{c.overheadRate ? rateAsPct(c.overheadRate) + ' of selling price' : 'Not set'}</dd>
+            <dd>
+              {c.overheadRate ? rateAsPct(c.overheadRate) + ' of selling price' : 'Not set'}
+              {/* Spec 2.10.3: a projected rate is never presented as a recorded one. */}
+              {c.overhead && <> <Status value={c.overhead.method === 'projected' ? 'pending' : 'active'} label={c.overhead.method === 'projected' ? 'Projected figures' : 'Historical figures'} /></>}
+              {c.overhead?.effective_from && <span className="muted small"> from {date(c.overhead.effective_from)}</span>}
+            </dd>
+            {a && (<><dt>Data used</dt><dd>Actual sales submitted for the month, with the costing current when this report was prepared</dd></>)}
             <dt>Figures as at</dt>
             <dd>{dateTime(c.generatedAt)}</dd>
             <dt>Calculation version</dt>
@@ -95,12 +123,25 @@ export function ReportContent({ content }: { content: any }) {
 
       {c.warnings && c.warnings.length > 0 && (
         <Banner tone="warn">
-          Some figures were not up to date when this report was prepared:
+          {a ? 'These products were still being costed and are left out of this analysis:' : 'Some figures were not up to date when this report was prepared:'}
           <ul>{c.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
         </Banner>
       )}
 
-      {recipes.length === 0 ? (
+      {c.observations && (
+        <section className="panel">
+          <div className="panel-head"><h3>Observations and recommendations</h3></div>
+          <div className="panel-body"><p style={{ whiteSpace: 'pre-wrap', maxWidth: '68ch' }}>{c.observations}</p></div>
+        </section>
+      )}
+
+      {a?.dashboard && <DashboardSections d={a.dashboard} />}
+      {a?.salesPerformance && <section className="panel"><div className="panel-head"><h3>Sales performance</h3></div><SalesPerformanceTable data={a.salesPerformance} /></section>}
+      {a?.contribution && <section className="panel"><div className="panel-head"><h3>Product profitability</h3></div><ContributionTable data={a.contribution} /></section>}
+      {a?.breakEven && <section className="panel"><div className="panel-head"><h3>Break-even analysis</h3></div><div className="panel-body"><BreakEvenFigures data={a.breakEven} /></div></section>}
+      {a?.menuEngineering && <section className="panel"><div className="panel-head"><h3>Menu engineering</h3></div><MenuEngineeringTable data={a.menuEngineering} /></section>}
+
+      {a ? null : recipes.length === 0 ? (
         <p className="muted">This report has no products.</p>
       ) : (
         <>
@@ -154,7 +195,10 @@ function RecipeSection({ r }: { r: Recipe }) {
             {[r.category, r.portion_size && `Portion ${r.portion_size}`, `Makes ${plain(r.expected_output)} ${String(r.expected_output).replace(/\.0+$/, "") === "1" || unit.endsWith("s") ? unit : unit + "s"}, ${plain(r.expected_saleable_output)} saleable`].filter(Boolean).join('. ')}
           </p>
         </div>
-        <Status value={r.profitability_status} label={r.profitability_status ? undefined : 'Not priced'} />
+        <div className="row">
+          <Status value={r.profitability_status} label={r.profitability_status ? undefined : 'Not priced'} />
+          {r.margin_status && r.profitability_status === 'profit' && <Status value={r.margin_status} label={MARGIN[r.margin_status]} />}
+        </div>
       </div>
       <div className="panel-body stack">
         {r.evaluated_price ? (
@@ -185,8 +229,17 @@ function RecipeSection({ r }: { r: Recipe }) {
             <dd>{naira(r.rounded_price)}</dd>
             <dt>Current price</dt>
             <dd>{naira(r.current_price)}</dd>
+            {r.proposed_price && (<><dt>Proposed price</dt><dd>{naira(r.proposed_price)}</dd></>)}
             <dt>Food cost</dt>
             <dd>{pct(r.food_cost_pct)} of price</dd>
+            {r.total_cost_pct && (
+              <>
+                <dt>Packaging cost</dt><dd>{pct(r.packaging_cost_pct)} of price</dd>
+                <dt>Direct cost</dt><dd>{pct(r.direct_cost_pct)} of price</dd>
+                <dt>Overhead</dt><dd>{pct(r.overhead_pct)} of price</dd>
+                <dt>Total cost</dt><dd>{pct(r.total_cost_pct)} of price</dd>
+              </>
+            )}
           </dl>
           <dl className="kv">
             <dt>Ingredients per batch</dt>

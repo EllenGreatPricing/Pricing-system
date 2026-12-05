@@ -4,8 +4,25 @@ import type { Database, Queryable } from './types';
 // Dates stay 'YYYY-MM-DD' strings; numeric (1700) and int8 already arrive as strings.
 pg.types.setTypeParser(1082, (v) => v);
 
-export function createPgDatabase(connectionString: string): Database {
-  const pool = new pg.Pool({ connectionString, max: 10 });
+export type PgOptions = { caCert?: string; poolMax?: number };
+
+/**
+ * With a CA certificate the connection is always encrypted and the server is
+ * verified against it. The sslmode parameters are taken off the URL, because
+ * the driver lets them override the certificate given here.
+ */
+export function pgPoolConfig(connectionString: string, opts: PgOptions = {}): pg.PoolConfig {
+  const max = opts.poolMax ?? 10;
+  if (!opts.caCert) return { connectionString, max };
+  const url = new URL(connectionString);
+  for (const p of ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'uselibpqcompat']) url.searchParams.delete(p);
+  return { connectionString: url.toString(), max, ssl: { ca: opts.caCert.replace(/\\n/g, '\n'), rejectUnauthorized: true } };
+}
+
+export function createPgDatabase(connectionString: string, opts: PgOptions = {}): Database {
+  const pool = new pg.Pool(pgPoolConfig(connectionString, opts));
+  // An idle connection dropped by the host or its pooler must not crash the process.
+  pool.on('error', (err) => console.error('idle database connection failed:', err.message));
   return {
     async transaction(fn) {
       const client = await pool.connect();

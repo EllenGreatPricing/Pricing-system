@@ -5,7 +5,7 @@ import { dateTime, humanize } from '../../lib/format';
 import { Banner, Button, Empty, ErrorBanner, Field, Loading, Modal, Panel, Status, Textarea, useToast } from '../../components/ui';
 import { businessKey, useWorkspace } from './BusinessWorkspace';
 
-type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null; validated_at: string | null };
+type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null; validated_at: string | null; imported_at: string | null };
 type Doc = { id: string; filename: string; mime: string; size: string; section: string | null; uploaded_by_type: string; created_at: string; deleted_at: string | null };
 
 const SECTION_ORDER = ['business_profile', 'menu_products', 'ingredients_suppliers', 'operating_costs', 'sales_history'];
@@ -35,9 +35,56 @@ export function OnboardingReview() {
           {validated === SECTION_ORDER.length && b.workspace_status === 'pending' && ' Everything is validated, so you can activate the workspace from the Overview tab.'}
         </Banner>
       )}
+      <ImportToWorkspace subs={subs} businessId={b.id} />
       {subs.map((s) => <SectionReview key={s.id} s={s} businessId={b.id} />)}
       <Documents docs={q.data.documents} businessId={b.id} />
     </div>
+  );
+}
+
+type ImportResult = { sections: string[]; created: { ingredients: number; products: number; expenses: number; revenueMonths: number }; skipped: { section: string; item: string; reason: string }[] };
+
+/** Spec 1.2: validated answers go into the workspace so nobody types them a second time. */
+function ImportToWorkspace({ subs, businessId }: { subs: Submission[]; businessId: string }) {
+  const qc = useQueryClient();
+  const ready = subs.filter((s) => s.status === 'validated' && !s.imported_at);
+  const imported = subs.filter((s) => s.imported_at);
+  const run = useMutation({
+    mutationFn: () => api<ImportResult>(`/v1/businesses/${businessId}/onboarding-import`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+  if (ready.length === 0 && imported.length === 0 && !run.data) return null;
+  const r = run.data;
+  return (
+    <Panel title="Carry answers into the workspace">
+      <div className="stack">
+        <p className="muted" style={{ maxWidth: '68ch' }}>
+          Creates ingredients, products with today’s selling price, monthly revenue and operating costs from the validated sections. Each section is carried over once.
+          Anything that cannot be read safely is listed for you to enter by hand; nothing is guessed.
+        </p>
+        {ready.length > 0 ? (
+          <div className="row">
+            <Button busy={run.isPending} onClick={() => run.mutate()}>Carry over {ready.length} validated section{ready.length === 1 ? '' : 's'}</Button>
+            <span className="small muted">{ready.map((s) => humanize(s.section)).join(', ')}</span>
+          </div>
+        ) : (
+          !r && <p className="small muted">Carried over: {imported.map((s) => humanize(s.section)).join(', ')}.</p>
+        )}
+        <ErrorBanner error={run.error} />
+        {r && (
+          <Banner tone={r.skipped.length ? 'warn' : 'ok'}>
+            Added {r.created.ingredients} ingredient{r.created.ingredients === 1 ? '' : 's'}, {r.created.products} product{r.created.products === 1 ? '' : 's'}, {r.created.revenueMonths} month{r.created.revenueMonths === 1 ? '' : 's'} of revenue and {r.created.expenses} expense line{r.created.expenses === 1 ? '' : 's'}.
+            Products have no cost until their ingredients are added on the Recipes tab; expenses still need classifying on the Overhead tab.
+            {r.skipped.length > 0 && (
+              <>
+                <div style={{ marginTop: 8 }}>Not carried over:</div>
+                <ul>{r.skipped.map((s, i) => <li key={i}>{s.item}: {s.reason}</li>)}</ul>
+              </>
+            )}
+          </Banner>
+        )}
+      </div>
+    </Panel>
   );
 }
 
@@ -124,7 +171,7 @@ function Documents({ docs, businessId }: { docs: Doc[]; businessId: string }) {
   const toast = useToast();
   const open = useMutation({
     mutationFn: (id: string) => api<{ url: string }>(`/v1/documents/${id}/download-url`),
-    onSuccess: (r) => window.open(r.url, '_blank', 'noopener'),
+    onSuccess: (r) => window.location.assign(r.url),
     onError: () => toast('Couldn’t open that file. Try again.', 'error'),
   });
   const remove = useMutation({

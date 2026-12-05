@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, RouteHandlerMethod } from 'fastify';
-import { ENGINE_VERSION, competitorStats, overheadRecoveryRate, scaleRecipe, unitDimension } from '@egf/engine';
+import { ENGINE_VERSION, competitorStats, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension } from '@egf/engine';
 import type { AppDeps } from '../app';
 import { route, type Access } from '../guard';
 import type { Queryable } from '../db/types';
 import { audit } from '../lib/audit';
 import { parseCsv } from '../lib/csv';
 import { patchRow } from '../lib/rows';
-import { decimal, isoDate, paging, parse, period, rowVersion, uuid } from '../lib/validate';
+import { decimal, isoDate, nonNegative, paging, parse, period, positive, rowVersion, uuid } from '../lib/validate';
+import { expenseAppliesSql } from '../services/analysis';
 import { recalculate } from '../services/recalculate';
 import { badRequest, conflict, forbidden, notFound } from '../errors';
 
@@ -29,37 +30,44 @@ const entity = (table: string, client = true): Access => ({
 });
 
 // ── Ingredients ────────────────────────────────────────────────────────
+/** Spec 2.1.8. Left out, the method follows the data: usable quantity, then yield %, then standard. */
+const COSTING_METHODS = ['standard', 'yield_adjusted', 'direct_usable'] as const;
+const yieldPercent = decimal.refine((v) => Number(v) > 0 && Number(v) <= 100, 'Yield must be above 0 and no more than 100');
 const ingredientFields = {
   name: z.string().min(1).max(200),
   category: z.string().max(100).nullable().optional(),
-  purchaseQty: decimal.nullable().optional(),
+  purchaseQty: nonNegative.nullable().optional(),
   purchaseUnit: unit,
-  packCount: decimal.default('1'),
-  qtyPerPack: decimal,
+  packCount: positive.default('1'),
+  qtyPerPack: positive,
   standardUnit: unit,
-  price: decimal,
-  usableQty: decimal.nullable().optional(),
-  yieldPct: decimal.nullable().optional(),
+  price: nonNegative,
+  usableQty: positive.nullable().optional(),
+  yieldPct: yieldPercent.nullable().optional(),
   yieldMethod: z.enum(['measured', 'estimated']).nullable().optional(),
-  densityGPerMl: decimal.nullable().optional(),
-  costingMethod: z.enum(['latest', 'average']).optional(),
+  densityGPerMl: positive.nullable().optional(),
+  costingMethod: z.enum(COSTING_METHODS).optional(),
   priceDate: isoDate.nullable().optional(),
   supplier: z.string().max(200).nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
 };
+const inferMethod = (r: { usable_qty?: unknown; yield_pct?: unknown }) =>
+  r.usable_qty !== null && r.usable_qty !== undefined ? 'direct_usable' : r.yield_pct !== null && r.yield_pct !== undefined ? 'yield_adjusted' : 'standard';
 const ingredientCreate = z.object(ingredientFields);
 const COLUMN: Record<string, string> = {
   name: 'name', category: 'category', purchaseQty: 'purchase_qty', purchaseUnit: 'purchase_unit', packCount: 'pack_count',
   qtyPerPack: 'qty_per_pack', standardUnit: 'standard_unit', price: 'price', usableQty: 'usable_qty', yieldPct: 'yield_pct',
   yieldMethod: 'yield_method', densityGPerMl: 'density_g_per_ml', costingMethod: 'costing_method', priceDate: 'price_date',
-  supplier: 'supplier',
+  supplier: 'supplier', notes: 'notes',
 };
 /** Fields a client may change on an ingredient (spec: permitted fields only). */
 const CLIENT_INGREDIENT_FIELDS = ['price', 'price_date', 'supplier', 'pack_count', 'qty_per_pack', 'purchase_qty'];
 const toColumns = (o: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(o).filter(([k, v]) => COLUMN[k] && v !== undefined).map(([k, v]) => [COLUMN[k]!, v]));
 
-async function insertIngredient(q: Queryable, businessId: string, actor: string | null, body: z.infer<typeof ingredientCreate>) {
-  const cols = { ...toColumns(body), business_id: businessId, created_by: actor };
+export async function insertIngredient(q: Queryable, businessId: string, actor: string | null, body: z.input<typeof ingredientCreate>) {
+  const base = toColumns(body);
+  const cols = { ...base, costing_method: body.costingMethod ?? inferMethod(base), business_id: businessId, created_by: actor };
   const keys = Object.keys(cols);
   const row = (
     await q.query(`INSERT INTO ingredients (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, Object.values(cols))
@@ -72,10 +80,13 @@ async function insertIngredient(q: Queryable, businessId: string, actor: string 
 
 export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   scoped(app, 'GET', '/ingredients', { client: true }, async (req) => {
-    const { limit, offset } = parse(paging.extend({ limit: paging.shape.limit.default(200) }), req.query);
-    return req.tx(async (q) => ({
-      items: (await q.query('SELECT * FROM ingredients WHERE business_id = $1 ORDER BY lower(name) LIMIT $2 OFFSET $3', [req.businessId, limit, offset])).rows,
-    }));
+    const f = parse(z.object({ limit: z.coerce.number().int().min(1).max(5000).default(5000), offset: z.coerce.number().int().min(0).default(0), search: z.string().max(100).optional() }), req.query);
+    return req.tx(async (q) => {
+      const like = f.search ? `%${f.search}%` : null;
+      const items = (await q.query('SELECT * FROM ingredients WHERE business_id = $1 AND ($4::text IS NULL OR name ILIKE $4) ORDER BY lower(name) LIMIT $2 OFFSET $3', [req.businessId, f.limit, f.offset, like])).rows;
+      const total = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM ingredients WHERE business_id = $1 AND ($2::text IS NULL OR name ILIKE $2)', [req.businessId, like])).rows[0]!.n;
+      return { items, total, limit: f.limit, offset: f.offset };
+    });
   });
 
   scoped(app, 'POST', '/ingredients', { client: true }, async (req, reply) => {
@@ -99,6 +110,9 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     }
     return req.tx(async (q) => {
       const { before, after } = await patchRow(q, 'ingredients', id, body.rowVersion, changes, Object.values(COLUMN));
+      if (body.costingMethod === undefined && ('usable_qty' in changes || 'yield_pct' in changes) && inferMethod(after) !== after.costing_method) {
+        await q.query('UPDATE ingredients SET costing_method = $2 WHERE id = $1', [id, inferMethod(after)]);
+      }
       if (before.price !== after.price) {
         // Price history (spec 2.1.10).
         await q.query('INSERT INTO ingredient_prices (business_id, ingredient_id, price, effective_from, created_by) VALUES ($1, $2, $3, COALESCE($4::date, current_date), $5)', [
@@ -131,6 +145,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
         packCount: blank(r.pack_count), qtyPerPack: r.qty_per_pack, standardUnit: r.standard_unit, price: r.price,
         usableQty: blank(r.usable_qty), yieldPct: blank(r.yield_pct), yieldMethod: blank(r.yield_method),
         densityGPerMl: blank(r.density_g_per_ml), priceDate: blank(r.price_date), supplier: blank(r.supplier),
+        costingMethod: blank(r.costing_method), notes: blank(r.notes),
       });
       if (!res.success) errors.push({ row: i + 2, fields: Object.fromEntries(res.error.issues.map((x) => [x.path.join('.'), x.message])) });
       return res.success ? res.data : null;
@@ -161,19 +176,25 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   );
 
   // ── Recipes ──────────────────────────────────────────────────────────
-  const lineSchema = z.object({ ingredientId: uuid, qty: decimal.refine((v) => Number(v) > 0, 'Must be above 0'), unit });
+  const lineSchema = z.object({ ingredientId: uuid, qty: positive, unit });
   const costItem = z.object({
     kind: z.enum(['packaging', 'labour', 'other']),
     description: z.string().min(1).max(200),
-    qty: decimal.default('1'),
-    unitCost: decimal,
-  });
+    qty: nonNegative.default('1'),
+    // Either the cost of one unit, or what was bought (spec 2.3.3): price ÷ quantity gives the unit cost.
+    unitCost: nonNegative.optional(),
+    purchaseQty: positive.nullable().optional(),
+    purchasePrice: nonNegative.nullable().optional(),
+  }).refine((i) => i.unitCost !== undefined || (i.purchaseQty && i.purchasePrice), { message: 'Enter a unit cost, or the quantity bought and the price paid', path: ['unitCost'] });
   const recipeFields = {
     name: z.string().min(1).max(200),
     category: z.string().max(100).nullable().optional(),
-    batchSize: decimal.nullable().optional(),
-    expectedOutput: decimal.refine((v) => Number(v) > 0, 'Must be above 0'),
-    expectedSaleableOutput: decimal.refine((v) => Number(v) > 0, 'Must be above 0'),
+    batchSize: positive.nullable().optional(),
+    description: z.string().max(2000).nullable().optional(),
+    preparation: z.string().max(10000).nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
+    expectedOutput: positive,
+    expectedSaleableOutput: positive,
     outputUnit: z.string().max(30).optional(),
     portionSize: z.string().max(100).nullable().optional(),
     lines: z.array(lineSchema).max(200),
@@ -185,6 +206,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   const R_COLUMN: Record<string, string> = {
     name: 'name', category: 'category', batchSize: 'batch_size', expectedOutput: 'expected_output',
     expectedSaleableOutput: 'expected_saleable_output', outputUnit: 'output_unit', portionSize: 'portion_size',
+    description: 'description', preparation: 'preparation', notes: 'notes',
   };
 
   async function writeLines(q: Queryable, recipeId: string, lines: z.infer<typeof lineSchema>[], items: z.infer<typeof costItem>[], actor: string | null, businessId: string) {
@@ -198,7 +220,17 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       await q.query('INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [businessId, recipeId, l.ingredientId, l.qty, l.unit, actor]);
     }
     for (const i of items) {
-      await q.query('INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)', [businessId, recipeId, i.kind, i.description, i.qty, i.unitCost, actor]);
+      let unitCost = i.unitCost;
+      if (i.purchaseQty && i.purchasePrice) {
+        // Cost per unit = total purchase price ÷ units purchased (spec 2.3.3).
+        const r = costPerStandardUnit(i.purchasePrice, 1, i.purchaseQty);
+        if (!r.ok) throw badRequest(r.errors.map((e) => e.message).join('; '), { directCosts: i.description });
+        unitCost = r.value.toFixed(4);
+      }
+      await q.query(
+        'INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, purchase_qty, purchase_price, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+        [businessId, recipeId, i.kind, i.description, i.qty, unitCost, i.purchaseQty ?? null, i.purchasePrice ?? null, actor],
+      );
     }
   }
 
@@ -270,13 +302,13 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
         await writeLines(
           q, id,
           body.lines ?? current.lines.map((l: any) => ({ ingredientId: l.ingredient_id, qty: l.qty, unit: l.unit })),
-          body.directCosts ?? current.directCosts.map((d: any) => ({ kind: d.kind, description: d.description, qty: d.qty, unitCost: d.unit_cost })),
+          body.directCosts ?? current.directCosts.map((d: any) => ({ kind: d.kind, description: d.description, qty: d.qty, unitCost: d.unit_cost, purchaseQty: d.purchase_qty, purchasePrice: d.purchase_price })),
           req.auditActor().actorId, req.businessId!,
         );
       }
       // Editing an approved recipe starts a new draft version; the approved one stays in `versions`.
       if (after.status === 'approved') {
-        await q.query(`UPDATE recipes SET status = 'draft', version_no = version_no + 1 WHERE id = $1`, [id]);
+        await q.query(`UPDATE recipes SET status = 'draft', version_no = version_no + 1, changed_since_approval = false WHERE id = $1`, [id]);
       }
       const recalculated = await recalculate(q, req.businessId!, { entity: 'recipe', id });
       const recipe = await loadRecipe(q, id);
@@ -310,7 +342,12 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     return req.tx(async (q) => {
       const r = await loadRecipe(q, id);
       if (r.stale || r.calc_errors) throw conflict('Resolve calculation errors before approving this costing', 'NOT_CALCULATED');
-      if (r.status === 'approved') throw conflict('This version is already approved', 'INVALID_TRANSITION');
+      if (r.status === 'approved' && !r.changed_since_approval) throw conflict('This version is already approved', 'INVALID_TRANSITION');
+      if (r.status === 'approved') {
+        // Figures moved under an approved costing (an ingredient price or the overhead rate changed):
+        // approving again records them as the next version.
+        r.version_no = (await q.query(`UPDATE recipes SET version_no = version_no + 1 WHERE id = $1 RETURNING version_no`, [id])).rows[0].version_no;
+      }
       const v = (
         await q.query(
           `INSERT INTO versions (business_id, entity, entity_id, version_no, snapshot, engine_version, approved_by)
@@ -318,10 +355,42 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
           [req.businessId, id, r.version_no, JSON.stringify(r), ENGINE_VERSION, req.auditActor().actorId],
         )
       ).rows[0];
-      await q.query(`UPDATE recipes SET status = 'approved' WHERE id = $1`, [id]);
+      await q.query(`UPDATE recipes SET status = 'approved', changed_since_approval = false WHERE id = $1`, [id]);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.approve', entity: 'recipes', entityId: id, after: { versionId: v.id, version_no: v.version_no } });
       return { version: v };
     });
+  });
+
+  // Copy a recipe with its lines and direct costs as a new draft (spec 2.2.9).
+  route(app, 'POST', '/v1/recipes/:id/duplicate', entity('recipes', false), async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const { name } = parse(z.object({ name: z.string().min(1).max(200).optional() }), req.body);
+    const result = await req.tx(async (q) => {
+      const src = await loadRecipe(q, id);
+      const copy = (
+        await q.query(
+          `INSERT INTO recipes (business_id, name, category, description, preparation, notes, batch_size, expected_output, expected_saleable_output, output_unit, portion_size, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+          [req.businessId, name ?? `${src.name} (copy)`.slice(0, 200), src.category, src.description, src.preparation, src.notes, src.batch_size,
+           src.expected_output, src.expected_saleable_output, src.output_unit, src.portion_size, req.auditActor().actorId],
+        )
+      ).rows[0];
+      await q.query(
+        `INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by)
+         SELECT business_id, $2, ingredient_id, qty, unit, $3 FROM recipe_lines WHERE recipe_id = $1`,
+        [id, copy.id, req.auditActor().actorId],
+      );
+      await q.query(
+        `INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, purchase_qty, purchase_price, created_by)
+         SELECT business_id, $2, kind, description, qty, unit_cost, purchase_qty, purchase_price, $3 FROM direct_cost_items WHERE recipe_id = $1`,
+        [id, copy.id, req.auditActor().actorId],
+      );
+      const recalculated = await recalculate(q, req.businessId!, { entity: 'recipe', id: copy.id });
+      const recipe = await loadRecipe(q, copy.id);
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.duplicate', entity: 'recipes', entityId: copy.id, after: { from: id, name: recipe.name } });
+      return { recipe, recalculated };
+    });
+    return reply.code(201).send(result);
   });
 
   route(app, 'GET', '/v1/recipes/:id/versions', entity('recipes', false), async (req) =>
@@ -355,11 +424,19 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   });
 
   // ── Overhead ─────────────────────────────────────────────────────────
+  const monthly = (amount: unknown, frequency: 'weekly' | 'monthly' | 'quarterly' | 'annual') => {
+    const r = monthlyEquivalent(amount as string, frequency);
+    if (!r.ok) throw badRequest(r.errors.map((e) => e.message).join('; '), { amount: 'Invalid amount' });
+    return r.value.toFixed(4);
+  };
   const expenseSchema = z.object({
     description: z.string().min(1).max(200),
     category: z.string().max(100).nullable().optional(),
-    amount: decimal,
+    amount: nonNegative,
     period,
+    // Weekly, quarterly and annual costs recur from `period` onwards at their monthly equivalent (spec 2.4.2).
+    frequency: z.enum(['weekly', 'monthly', 'quarterly', 'annual']).default('monthly'),
+    notes: z.string().max(2000).nullable().optional(),
     classification: z.enum(['overhead', 'direct']),
     costBehaviour: z.enum(['fixed', 'variable', 'unclassified']).default('unclassified'),
   });
@@ -373,9 +450,10 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const row = await req.tx(async (q) => {
       const e = (
         await q.query(
-          `INSERT INTO expenses (business_id, description, category, amount, period, classification, cost_behaviour, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-          [req.businessId, b.description, b.category ?? null, b.amount, b.period, b.classification, b.costBehaviour, req.auditActor().actorId],
+          `INSERT INTO expenses (business_id, description, category, amount, period, classification, cost_behaviour, created_by, frequency, monthly_amount, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+          [req.businessId, b.description, b.category ?? null, b.amount, b.period, b.classification, b.costBehaviour, req.auditActor().actorId,
+           b.frequency, monthly(b.amount, b.frequency), b.notes ?? null],
         )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'expense.create', entity: 'expenses', entityId: e.id, after: e });
@@ -388,9 +466,13 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const id = (req.params as { id: string }).id;
     const b = parse(expenseSchema.partial().extend({ rowVersion }), req.body);
     return req.tx(async (q) => {
+      const current = (await q.query('SELECT amount, frequency FROM expenses WHERE id = $1', [id])).rows[0];
+      if (!current) throw notFound('Expense');
+      const monthlyAmount = b.amount !== undefined || b.frequency !== undefined ? monthly(b.amount ?? current.amount, b.frequency ?? current.frequency) : undefined;
       const { before, after } = await patchRow(q, 'expenses', id, b.rowVersion,
-        { description: b.description, category: b.category, amount: b.amount, period: b.period, classification: b.classification, cost_behaviour: b.costBehaviour },
-        ['description', 'category', 'amount', 'period', 'classification', 'cost_behaviour']);
+        { description: b.description, category: b.category, amount: b.amount, period: b.period, classification: b.classification, cost_behaviour: b.costBehaviour,
+          frequency: b.frequency, monthly_amount: monthlyAmount, notes: b.notes },
+        ['description', 'category', 'amount', 'period', 'classification', 'cost_behaviour', 'frequency', 'monthly_amount', 'notes']);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'expense.update', entity: 'expenses', entityId: id, before, after });
       return after;
     });
@@ -402,7 +484,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
 
   route(app, 'PUT', '/v1/businesses/:id/revenue/:period', { auth: 'staff', business: { param: 'id' } }, async (req) => {
     const p = parse(z.object({ period }), { period: (req.params as { period: string }).period }).period;
-    const { revenue } = parse(z.object({ revenue: decimal }), req.body);
+    const { revenue } = parse(z.object({ revenue: nonNegative }), req.body);
     return req.tx(async (q) => {
       const row = (
         await q.query(
@@ -420,29 +502,50 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     req.tx(async (q) => ({ items: (await q.query('SELECT * FROM overhead_rates WHERE business_id = $1 ORDER BY created_at DESC', [req.businessId])).rows })),
   );
 
+  const rateNotes = {
+    assumptions: z.string().max(2000).nullable().optional(),
+    effectiveFrom: isoDate.nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
+  };
+  const historicalBody = z.object({ method: z.literal('historical').default('historical'), fromPeriod: period, toPeriod: period, ...rateNotes });
+  // Start-ups without reliable records: one projected month of overhead and of revenue (spec 2.4.5).
+  const projectedBody = z.object({ method: z.literal('projected'), projectedOverhead: nonNegative, projectedRevenue: positive, ...rateNotes });
+
   scoped(app, 'POST', '/overhead-rate/calculate', { client: false }, async (req, reply) => {
-    const b = parse(z.object({ fromPeriod: period, toPeriod: period, method: z.enum(['historical', 'projected']).default('historical') }), req.body);
-    if (b.toPeriod < b.fromPeriod) throw badRequest('toPeriod must not be before fromPeriod', { toPeriod: 'Before fromPeriod' });
+    const isProjected = (req.body as { method?: string } | null)?.method === 'projected' && (req.body as any).projectedRevenue !== undefined;
+    const b = isProjected ? parse(projectedBody, req.body) : parse(historicalBody.extend({ method: z.enum(['historical', 'projected']).default('historical') }), req.body);
+    if ('toPeriod' in b && b.toPeriod < b.fromPeriod) throw badRequest('toPeriod must not be before fromPeriod', { toPeriod: 'Before fromPeriod' });
     const result = await req.tx(async (q) => {
-      const months = (
-        await q.query<{ period: string; overhead: string; revenue: string | null }>(
-          `SELECT r.period, r.revenue,
-                  COALESCE((SELECT sum(amount) FROM expenses e WHERE e.business_id = r.business_id AND e.period = r.period AND e.classification = 'overhead'), 0)::text AS overhead
-           FROM revenue_periods r WHERE r.business_id = $1 AND r.period BETWEEN $2 AND $3 ORDER BY r.period`,
-          [req.businessId, b.fromPeriod, b.toPeriod],
-        )
-      ).rows;
-      const expected = monthsBetween(b.fromPeriod, b.toPeriod);
-      const missing = expected.filter((m) => !months.some((x) => x.period === m));
-      if (missing.length) throw badRequest(`Revenue is missing for ${missing.join(', ')}`, { revenue: 'Missing months' });
+      let months: { period: string; overhead: string; revenue: string | null }[];
+      let label: string;
+      if ('projectedRevenue' in b) {
+        months = [{ period: 'projected', overhead: b.projectedOverhead, revenue: b.projectedRevenue }];
+        label = 'projected month';
+      } else {
+        months = (
+          await q.query<{ period: string; overhead: string; revenue: string | null }>(
+            `SELECT r.period, r.revenue,
+                    COALESCE((SELECT sum(COALESCE(e.monthly_amount, e.amount)) FROM expenses e
+                              WHERE e.business_id = r.business_id AND e.classification = 'overhead' AND ${expenseAppliesSql('e', 'r.period')}), 0)::text AS overhead
+             FROM revenue_periods r WHERE r.business_id = $1 AND r.period BETWEEN $2 AND $3 ORDER BY r.period`,
+            [req.businessId, b.fromPeriod, b.toPeriod],
+          )
+        ).rows;
+        const expected = monthsBetween(b.fromPeriod, b.toPeriod);
+        const missing = expected.filter((m) => !months.some((x) => x.period === m));
+        if (missing.length) throw badRequest(`Revenue is missing for ${missing.join(', ')}`, { revenue: 'Missing months' });
+        label = `${b.fromPeriod}..${b.toPeriod}`;
+      }
       // Sum of overhead ÷ sum of revenue. Never the average of monthly percentages (§2.4.4).
       const r = overheadRecoveryRate(months.map((m) => ({ overhead: m.overhead, revenue: m.revenue! })));
       if (!r.ok) throw badRequest(r.errors.map((e) => e.message).join('; '));
+      if (r.value.rate.gte(1)) throw badRequest('Overhead is equal to or above revenue, so no price could recover it. Check the figures.', { rate: '100% or more' });
       const row = (
         await q.query(
-          `INSERT INTO overhead_rates (business_id, method, assessment_period, total_overhead, total_revenue, rate, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-          [req.businessId, b.method, `${b.fromPeriod}..${b.toPeriod}`, r.value.totalOverhead.toFixed(4), r.value.totalRevenue.toFixed(4), r.value.rate.toFixed(6), req.auditActor().actorId],
+          `INSERT INTO overhead_rates (business_id, method, assessment_period, total_overhead, total_revenue, rate, created_by, assumptions, effective_from, notes, source)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+          [req.businessId, b.method, label, r.value.totalOverhead.toFixed(4), r.value.totalRevenue.toFixed(4), r.value.rate.toFixed(6), req.auditActor().actorId,
+           b.assumptions ?? null, b.effectiveFrom ?? null, b.notes ?? null, JSON.stringify({ months })],
         )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'overhead_rate.calculate', entity: 'overhead_rates', entityId: row.id, after: row });
@@ -483,10 +586,10 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       z.object({
         rowVersion: rowVersion.optional(),
         targetMargin: rate.optional(),
-        roundingStep: decimal.nullable().optional(),
+        roundingStep: positive.nullable().optional(),
         roundingMode: z.enum(['up', 'nearest', 'down']).optional(),
-        currentPrice: decimal.nullable().optional(),
-        proposedPrice: decimal.nullable().optional(),
+        currentPrice: positive.nullable().optional(),
+        proposedPrice: positive.nullable().optional(),
         evaluatedPriceType: z.enum(['current', 'proposed', 'suggested', 'rounded']).optional(),
       }),
       req.body,
@@ -525,8 +628,10 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   const competitorSchema = z.object({
     product: z.string().min(1).max(200),
     competitor: z.string().min(1).max(200),
-    price: decimal,
+    price: positive,
     portionSize: z.string().max(100).nullable().optional(),
+    location: z.string().max(200).nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
     comparable: z.boolean().default(true),
     source: z.string().max(300).nullable().optional(),
     observedOn: isoDate.nullable().optional(),
@@ -541,8 +646,20 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
 
   route(app, 'GET', '/v1/recipes/:id/competitors', entity('recipes', false), async (req) =>
     req.tx(async (q) => {
-      const items = (await q.query('SELECT * FROM competitors WHERE recipe_id = $1 ORDER BY observed_on DESC NULLS LAST', [(req.params as { id: string }).id])).rows;
-      return { items, stats: statsFor(items) };
+      const recipeId = (req.params as { id: string }).id;
+      const items = (await q.query('SELECT * FROM competitors WHERE recipe_id = $1 ORDER BY observed_on DESC NULLS LAST', [recipeId])).rows;
+      const stats = statsFor(items);
+      // §2.7.4 Each of our prices against the average comparable price. A reference, never an instruction.
+      const p = (await q.query('SELECT current_price, suggested_price, proposed_price FROM pricing WHERE recipe_id = $1', [recipeId])).rows[0];
+      const comparison = (['current', 'suggested', 'proposed'] as const).map((kind) => {
+        const price = p?.[`${kind}_price`] ?? null;
+        if (price === null || !stats?.average) return { kind, price, difference: null, differencePct: null, position: null };
+        const c = priceComparison(price, stats.average);
+        return c.ok
+          ? { kind, price, difference: c.value.difference.toFixed(2), differencePct: c.value.differencePct.toFixed(2), position: c.value.position }
+          : { kind, price, difference: null, differencePct: null, position: null };
+      });
+      return { items, stats, comparison };
     }),
   );
 
@@ -552,9 +669,10 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const row = await req.tx(async (q) => {
       const c = (
         await q.query(
-          `INSERT INTO competitors (business_id, recipe_id, product, competitor, price, portion_size, comparable, source, observed_on, include_in_average, exclusion_reason, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-          [req.businessId, recipeId, b.product, b.competitor, b.price, b.portionSize ?? null, b.comparable, b.source ?? null, b.observedOn ?? null, b.includeInAverage, b.exclusionReason ?? null, req.auditActor().actorId],
+          `INSERT INTO competitors (business_id, recipe_id, product, competitor, price, portion_size, comparable, source, observed_on, include_in_average, exclusion_reason, created_by, location, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+          [req.businessId, recipeId, b.product, b.competitor, b.price, b.portionSize ?? null, b.comparable, b.source ?? null, b.observedOn ?? null, b.includeInAverage, b.exclusionReason ?? null, req.auditActor().actorId,
+           b.location ?? null, b.notes ?? null],
         )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'competitor.create', entity: 'competitors', entityId: c.id, after: c });
@@ -570,7 +688,8 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       const { before, after } = await patchRow(q, 'competitors', id, b.rowVersion, {
         product: b.product, competitor: b.competitor, price: b.price, portion_size: b.portionSize, comparable: b.comparable,
         source: b.source, observed_on: b.observedOn, include_in_average: b.includeInAverage, exclusion_reason: b.exclusionReason,
-      }, ['product', 'competitor', 'price', 'portion_size', 'comparable', 'source', 'observed_on', 'include_in_average', 'exclusion_reason']);
+        location: b.location, notes: b.notes,
+      }, ['product', 'competitor', 'price', 'portion_size', 'comparable', 'source', 'observed_on', 'include_in_average', 'exclusion_reason', 'location', 'notes']);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'competitor.update', entity: 'competitors', entityId: id, before, after });
       return after;
     });

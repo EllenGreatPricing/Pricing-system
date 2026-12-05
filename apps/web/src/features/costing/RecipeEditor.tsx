@@ -3,11 +3,13 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
 import { naira, plain } from '../../lib/format';
-import { Banner, Button, ErrorBanner, Field, Input, Modal, NumberInput, Select } from '../../components/ui';
-import { opt, UNITS, type Ingredient, type Recalculated, type RecipeFull } from './shared';
+import { Banner, Button, ErrorBanner, Field, Input, Modal, NumberInput, Select, Textarea } from '../../components/ui';
+import { isDecimal, isPositive, opt, UNITS, type Ingredient, type Recalculated, type RecipeFull } from './shared';
 
 type Line = { ingredientId: string; qty: string; unit: string };
-type Cost = { kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unitCost: string };
+type Cost = { kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unitCost: string; purchaseQty: string; purchasePrice: string };
+/** Bought-in-bulk items give their own unit cost: price paid ÷ quantity bought (spec 2.3.3). */
+const bulk = (c: Cost) => !!c.purchaseQty || !!c.purchasePrice;
 const bare = (v: string | null) => (v === null ? '' : plain(v, 6).replace(/,/g, ''));
 
 /** Create (staff) or edit (staff and permitted clients) a recipe, including its lines and direct costs. */
@@ -27,15 +29,23 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
   const [portionSize, setPortion] = useState(recipe?.portion_size ?? '');
   const [lines, setLines] = useState<Line[]>(recipe ? recipe.lines.map((l) => ({ ingredientId: l.ingredient_id, qty: bare(l.qty), unit: l.unit })) : []);
   const [costs, setCosts] = useState<Cost[]>(
-    recipe ? recipe.directCosts.map((d) => ({ kind: d.kind, description: d.description, qty: bare(d.qty), unitCost: bare(d.unit_cost) })) : [],
+    recipe ? recipe.directCosts.map((d) => ({ kind: d.kind, description: d.description, qty: bare(d.qty), unitCost: bare(d.unit_cost), purchaseQty: bare(d.purchase_qty), purchasePrice: bare(d.purchase_price) })) : [],
   );
+  const [description, setDescription] = useState(recipe?.description ?? '');
+  const [preparation, setPreparation] = useState(recipe?.preparation ?? '');
+  const [notes, setNotes] = useState(recipe?.notes ?? '');
+  const [batchSize, setBatchSize] = useState(recipe?.batch_size ? bare(recipe.batch_size) : '');
 
   const byId = new Map((ingredients.data?.items ?? []).map((i) => [i.id, i]));
   const save = useMutation({
     mutationFn: () => {
       const body = {
         name: name.trim(), category: opt(category), expectedOutput, expectedSaleableOutput: saleable, outputUnit,
-        portionSize: opt(portionSize), lines, directCosts: costs,
+        portionSize: opt(portionSize), lines, description: opt(description), preparation: opt(preparation), notes: opt(notes), batchSize: opt(batchSize),
+        directCosts: costs.map((c) =>
+          bulk(c)
+            ? { kind: c.kind, description: c.description, qty: c.qty || '1', purchaseQty: c.purchaseQty, purchasePrice: c.purchasePrice }
+            : { kind: c.kind, description: c.description, qty: c.qty || '1', unitCost: c.unitCost }),
       };
       return recipe
         ? api(`/v1/recipes/${recipe.id}`, { method: 'PATCH', body: { rowVersion: recipe.row_version, ...body } })
@@ -44,7 +54,19 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
     onSuccess: onSaved,
   });
   const fe = save.error instanceof ApiError ? save.error.fields : undefined;
-  const valid = name.trim() && expectedOutput && saleable && lines.every((l) => l.ingredientId && l.qty) && costs.every((c) => c.description && c.unitCost);
+  const problem =
+    !name.trim() ? 'Enter a recipe name'
+    : !isPositive(expectedOutput) ? 'Enter how many the batch produces'
+    : !isPositive(saleable) ? 'Enter how many of them can be sold'
+    : Number(saleable) > Number(expectedOutput) ? 'Saleable units cannot be more than the batch produces'
+    : batchSize && !isPositive(batchSize) ? 'Batch size must be above 0'
+    : lines.some((l) => !l.ingredientId) ? 'Choose an ingredient on every line, or remove the empty line'
+    : lines.some((l) => !isPositive(l.qty)) ? 'Every ingredient needs a quantity above 0'
+    : costs.some((c) => !c.description.trim()) ? 'Describe every direct cost'
+    : costs.some((c) => c.qty && !isDecimal(c.qty)) ? 'Direct cost quantities must be numbers'
+    : costs.some((c) => (bulk(c) ? !(isPositive(c.purchaseQty) && isDecimal(c.purchasePrice)) : !isDecimal(c.unitCost))) ? 'Each direct cost needs a cost each, or both the quantity bought and the price paid'
+    : null;
+  const valid = !problem;
 
   return (
     <Modal
@@ -61,7 +83,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
     >
       <div className="stack">
         {save.error instanceof ApiError && save.error.code === 'STALE_VERSION' ? (
-          <Banner tone="error">Someone else changed this recipe while you were editing. Close this window and open it again.</Banner>
+          <Banner tone="error">Someone else changed this recipe while you were editing. Close this window and open it again to see their changes.</Banner>
         ) : (
           <ErrorBanner error={save.error} />
         )}
@@ -75,7 +97,11 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
           </Field>
           <Field label="Unit sold"><Input value={outputUnit} onChange={(e) => setOutputUnit(e.target.value)} /></Field>
           <Field label="Portion size"><Input value={portionSize} onChange={(e) => setPortion(e.target.value)} placeholder="e.g. 350 g plate" /></Field>
+          <Field label="Standard batch size" hint="Optional. The size of batch this recipe is written for." error={fe?.batchSize}><NumberInput value={batchSize} onChange={setBatchSize} /></Field>
         </div>
+        <Field label="Description"><Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+        <Field label="Preparation instructions"><Textarea rows={4} value={preparation} onChange={(e) => setPreparation(e.target.value)} /></Field>
+        <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
 
         <div className="row-between">
           <h3 style={{ fontSize: 'var(--text-md)' }}>Ingredients</h3>
@@ -121,13 +147,13 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
 
         <div className="row-between">
           <h3 style={{ fontSize: 'var(--text-md)' }}>Other direct costs per batch</h3>
-          <Button variant="secondary" size="small" onClick={() => setCosts((c) => [...c, { kind: 'packaging', description: '', qty: '1', unitCost: '' }])}>Add cost</Button>
+          <Button variant="secondary" size="small" onClick={() => setCosts((c) => [...c, { kind: 'packaging', description: '', qty: '1', unitCost: '', purchaseQty: '', purchasePrice: '' }])}>Add cost</Button>
         </div>
-        <p className="muted small">Packaging, labour and other costs that belong to this recipe. Count each labour cost once; do not repeat it in overhead.</p>
+        <p className="muted small">Packaging, labour and other costs that belong to this recipe. Count each labour cost once; do not repeat it in overhead. For something bought in bulk, such as 100 containers for ₦15,000, enter the quantity bought and the price paid and the cost each is worked out.</p>
         {costs.length > 0 && (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Type</th><th>Description</th><th className="num">Quantity</th><th className="num">Cost each (₦)</th><th /></tr></thead>
+              <thead><tr><th>Type</th><th>Description</th><th className="num">Quantity used</th><th className="num">Cost each (₦)</th><th className="num">Or: quantity bought</th><th className="num">Price paid (₦)</th><th /></tr></thead>
               <tbody>
                 {costs.map((c, i) => {
                   const update = (patch: Partial<Cost>) => setCosts((cs) => cs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -142,7 +168,9 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
                       </td>
                       <td><Input aria-label="Description" value={c.description} onChange={(e) => update({ description: e.target.value })} /></td>
                       <td style={{ width: 110 }}><NumberInput aria-label="Quantity" value={c.qty} onChange={(v) => update({ qty: v })} /></td>
-                      <td style={{ width: 140 }}><NumberInput aria-label="Cost each" value={c.unitCost} onChange={(v) => update({ unitCost: v })} /></td>
+                      <td style={{ width: 130 }}><NumberInput aria-label="Cost each" value={bulk(c) ? '' : c.unitCost} placeholder={bulk(c) ? 'Worked out' : undefined} disabled={bulk(c)} onChange={(v) => update({ unitCost: v })} /></td>
+                      <td style={{ width: 120 }}><NumberInput aria-label="Quantity bought" value={c.purchaseQty} onChange={(v) => update({ purchaseQty: v })} /></td>
+                      <td style={{ width: 130 }}><NumberInput aria-label="Price paid" value={c.purchasePrice} onChange={(v) => update({ purchasePrice: v })} /></td>
                       <td className="num"><Button variant="ghost" size="small" onClick={() => setCosts((cs) => cs.filter((_, j) => j !== i))}>Remove</Button></td>
                     </tr>
                   );
@@ -151,6 +179,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
             </table>
           </div>
         )}
+        {problem && name.trim() && <p className="small" style={{ color: 'var(--warn)' }}>{problem}.</p>}
       </div>
     </Modal>
   );

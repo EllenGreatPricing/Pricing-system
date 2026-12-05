@@ -21,8 +21,10 @@ export function BrandLink({ to, product }: { to: string; product?: string }) {
   return (
     <Link to={to} className="brand" aria-label="Ellen Great Consulting, home">
       <BrandMark />
-      <span className="brand-name">Ellen Great</span>
-      {product && <span className="brand-product">{product}</span>}
+      <span className="brand-text">
+        <span className="brand-name">Ellen Great</span>
+        {product && <span className="brand-product">{product}</span>}
+      </span>
     </Link>
   );
 }

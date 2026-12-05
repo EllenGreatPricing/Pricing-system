@@ -1,5 +1,5 @@
 import { loadConfig } from '../config';
-import { createDatabase } from '../db/index';
+import { openDatabase } from '../db/index';
 import { migrate } from '../db/migrate';
 import { seedSuperAdmin } from '../db/seed';
 import { passwordSchema } from '../auth/passwords';
@@ -19,7 +19,7 @@ if (!check.success) {
 }
 
 const cfg = loadConfig();
-const db = await createDatabase(cfg.DATABASE_URL);
+const db = await openDatabase(cfg);
 await migrate(db, console.log);
 const s = await seedSuperAdmin(db, email, name, password);
 console.log(`SuperAdmin created: ${s.email} (${s.id}). Two-factor enrolment happens at first login.`);

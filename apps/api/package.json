@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
-    "migrate": "tsx src/db/migrate-cli.ts",
-    "seed:superadmin": "tsx src/scripts/seed-superadmin.ts",
-    "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json",
-    "seed:demo": "tsx src/scripts/seed-demo.ts",
-    "supabase:setup": "tsx src/scripts/supabase-setup.ts"
+    "dev": "node ../../node_modules/tsx/dist/cli.mjs watch src/server.ts",
+    "start": "node --import tsx src/server.ts",
+    "migrate": "node --import tsx src/db/migrate-cli.ts",
+    "seed:superadmin": "node --import tsx src/scripts/seed-superadmin.ts",
+    "test": "node ../../node_modules/vitest/vitest.mjs run",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "seed:demo": "node --import tsx src/scripts/seed-demo.ts",
+    "supabase:setup": "node --import tsx src/scripts/supabase-setup.ts"
   },
   "dependencies": {
     "@egf/engine": "*",

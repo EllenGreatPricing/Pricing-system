@@ -41,8 +41,8 @@ beforeAll(async () => {
     for (const s of (await h.call('GET', `/v1/businesses/${b.body.id}/submissions`, { token: h.superToken })).body.submissions) {
       await h.call('POST', `/v1/submissions/${s.id}/validate`, { token: consultantB.token });
     }
-    expect((await h.call('POST', `/v1/businesses/${b.body.id}/activate`, { token: h.superToken })).status).toBe(200);
     await h.call('PUT', `/v1/businesses/${b.body.id}/licence`, { token: h.superToken, body: { startsOn: '2026-01-01', expiresOn: '2099-12-31', status: 'active' } });
+    expect((await h.call('POST', `/v1/businesses/${b.body.id}/activate`, { token: h.superToken })).status).toBe(200);
     await h.call('POST', '/v1/auth/password/reset', { body: { token: h.lastTokenFor('beta@client.test'), password: PASSWORD } });
     const login = await h.call('POST', '/v1/auth/client/login', { body: { email: 'beta@client.test', password: PASSWORD } });
     return { id: b.body.id as string, email: 'beta@client.test', clientToken: login.body.accessToken as string, onboardingToken: tok };

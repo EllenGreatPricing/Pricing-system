@@ -19,7 +19,11 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
   route(app, 'GET', '/v1/staff', SUPER, async (req) => {
     const { limit, offset } = parse(paging, req.query);
     return req.tx(async (q) => {
-      const items = (await q.query(`SELECT ${PUBLIC_COLS} FROM staff_accounts ORDER BY full_name LIMIT $1 OFFSET $2`, [limit, offset])).rows;
+      const items = (
+        await q.query(
+          `SELECT ${PUBLIC_COLS}, (SELECT count(*)::int FROM businesses b WHERE b.assigned_consultant_id = staff_accounts.id AND b.workspace_status <> 'archived') AS assigned_businesses
+           FROM staff_accounts ORDER BY full_name LIMIT $1 OFFSET $2`, [limit, offset])
+      ).rows;
       const total = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM staff_accounts')).rows[0]!.n;
       return { items, total, limit, offset };
     });
@@ -117,8 +121,12 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       if (target.role === 'super_admin') throw forbidden('The SuperAdmin cannot be deactivated');
       const row = (await q.query(`UPDATE staff_accounts SET status = 'deactivated' WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])).rows[0];
       await q.query('UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [id]);
-      await audit(q, { ...req.auditActor(), action: 'staff.deactivate', entity: 'staff_accounts', entityId: id, after: row });
-      return row;
+      // These businesses now have no active consultant; they stay assigned (and flagged) until someone reassigns them.
+      const affectedBusinesses = (
+        await q.query(`SELECT id, business_name FROM businesses WHERE assigned_consultant_id = $1 AND workspace_status <> 'archived' ORDER BY business_name`, [id])
+      ).rows;
+      await audit(q, { ...req.auditActor(), action: 'staff.deactivate', entity: 'staff_accounts', entityId: id, after: { ...row, affectedBusinesses: affectedBusinesses.map((b) => b.id) } });
+      return { ...row, affectedBusinesses };
     });
   });
 

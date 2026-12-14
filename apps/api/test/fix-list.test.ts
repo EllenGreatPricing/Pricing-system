@@ -321,3 +321,179 @@ describe('M6: an approved overhead rate whose inputs change', () => {
     expect(revenue.body.overheadRateInputsChanged).toBe(true);
   });
 });
+
+// ── Phase 3: workflow ──────────────────────────────────────────────────
+const LICENCE = { licence: { startsOn: '2026-01-01', expiresOn: '2099-12-31' } };
+/** A business whose client has submitted `submit` and saved `draft` as drafts; the rest are never started. */
+async function onboarding(name: string, email: string, submit: string[], draft: string[] = []) {
+  const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: `${name} Owner`, businessName: name, contactEmail: email } });
+  const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
+  const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+  for (const s of submit) await h.call('PUT', `/v1/onboarding/submissions/${s}`, { headers, body: { payload: { note: 'ok' }, submit: true } });
+  for (const s of draft) await h.call('PUT', `/v1/onboarding/submissions/${s}`, { headers, body: { payload: { note: 'half done' } } });
+  const url = `/v1/businesses/${b.body.id}`;
+  const sections = async () => (await h.call('GET', `${url}/submissions`, { token: h.superToken })).body.sections as any[];
+  for (const s of await sections()) if (s.status === 'submitted') await h.call('POST', `/v1/submissions/${s.submissionId}/validate`, { token: h.superToken });
+  return { id: b.body.id as string, url, headers, sections };
+}
+const FOUR = ['business_profile', 'menu_products', 'ingredients_suppliers', 'operating_costs'];
+
+describe('F2: the activation gate counts the full list of sections', () => {
+  let biz: Awaited<ReturnType<typeof onboarding>>;
+
+  it('an unstarted section and a draft both block activation, and the review lists all five', async () => {
+    biz = await onboarding('Start-up Grill', 'startup@client.test', FOUR.slice(0, 3), ['operating_costs']);
+    expect((await biz.sections()).map((s) => [s.section, s.status])).toEqual([
+      ['business_profile', 'validated'], ['menu_products', 'validated'], ['ingredients_suppliers', 'validated'],
+      ['operating_costs', 'pending'], ['sales_history', 'not_started'],
+    ]);
+    const act = await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE });
+    expect(act.status).toBe(409);
+    expect(act.body.code).toBe('ONBOARDING_INCOMPLETE');
+    expect(act.body.message).toContain('Operating costs, Sales history');
+    expect(act.body.fields).toEqual({ operating_costs: 'pending', sales_history: 'not_started' });
+  });
+
+  it('after each is waived with a reason activation succeeds, and the reason is in the audit log', async () => {
+    expect((await h.call('POST', `${biz.url}/submissions/sales_history/waive`, { token: consultant.token, body: { reason: 'x' } })).status).toBe(404); // not their business
+    expect((await h.call('POST', `${biz.url}/submissions/sales_history/waive`, { token: h.superToken, body: {} })).status).toBe(400);
+    const w = await h.call('POST', `${biz.url}/submissions/sales_history/waive`, { token: h.superToken, body: { reason: 'Start-up: no sales history yet' } });
+    expect(w.status).toBe(200);
+    expect(w.body).toMatchObject({ status: 'waived', waived_reason: 'Start-up: no sales history yet' });
+    // The client can no longer fill in a waived section.
+    const put = await h.call('PUT', '/v1/onboarding/submissions/sales_history', { headers: biz.headers, body: { payload: {}, submit: true } });
+    expect(put.body.code).toBe('SECTION_WAIVED');
+    // A draft can be waived too, and a waiver can be taken back while onboarding is open.
+    expect((await h.call('POST', `${biz.url}/submissions/operating_costs/waive`, { token: h.superToken, body: { reason: 'Costs to be gathered on site' } })).status).toBe(200);
+    expect((await h.call('POST', `${biz.url}/submissions/operating_costs/unwaive`, { token: h.superToken })).body.status).toBe('pending');
+    expect((await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE })).body.code).toBe('ONBOARDING_INCOMPLETE');
+    await h.call('POST', `${biz.url}/submissions/operating_costs/waive`, { token: h.superToken, body: { reason: 'Costs to be gathered on site' } });
+    expect((await h.call('GET', biz.url, { token: h.superToken })).body.engagement_status).toBe('assessment_in_progress');
+
+    const act = await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE });
+    expect(act.status).toBe(200);
+    const log = await h.call('GET', `/v1/audit?business_id=${biz.id}&entity=submissions`, { token: h.superToken });
+    const waived = log.body.items.filter((e: any) => e.action === 'submission.waive').map((e: any) => e.after.reason);
+    expect(waived).toContain('Start-up: no sales history yet');
+    expect((await h.call('POST', `${biz.url}/submissions/sales_history/unwaive`, { token: h.superToken })).status).toBe(409);
+  });
+
+  it('F7: a suspended workspace shows as suspended in the business list, beside its engagement status', async () => {
+    expect((await h.call('POST', `${biz.url}/suspend`, { token: h.superToken })).status).toBe(200);
+    const row = (await h.call('GET', '/v1/businesses?search=Start-up', { token: h.superToken })).body.items[0];
+    expect(row).toMatchObject({ workspace_status: 'suspended', engagement_status: 'client_workspace_activated' });
+    // Suspended and Archived are workspace states, not engagement values someone sets by hand.
+    const cur = (await h.call('GET', biz.url, { token: h.superToken })).body;
+    expect((await h.call('PATCH', biz.url, { token: h.superToken, body: { rowVersion: cur.row_version, engagementStatus: 'suspended' } })).status).toBe(400);
+  });
+});
+
+describe('F4: activation and the licence', () => {
+  it('is refused with a clear message when there is no licence, and creates one when the SuperAdmin gives dates', async () => {
+    const biz = await onboarding('Licence Cafe', 'licence@client.test', [...FOUR, 'sales_history']);
+    const admin = await h.createStaff('admin', 'ws-admin@staff.test', { canManageWorkspaces: true, canAssignConsultants: true });
+    await h.call('PUT', `${biz.url}/assignment`, { token: h.superToken, body: { consultantId: null, adminIds: [admin.id] } });
+
+    const none = await h.call('POST', `${biz.url}/activate`, { token: admin.token });
+    expect(none.status).toBe(409);
+    expect(none.body.code).toBe('LICENCE_REQUIRED');
+    expect(none.body.message).toContain('Ask the SuperAdmin to set the licence');
+    // Setting the licence stays with the SuperAdmin until Ellen Great decides otherwise.
+    expect((await h.call('POST', `${biz.url}/activate`, { token: admin.token, body: LICENCE })).status).toBe(403);
+    expect((await h.call('GET', biz.url, { token: h.superToken })).body.workspace_status).toBe('pending');
+    expect((await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: { licence: { startsOn: '2026-06-01', expiresOn: '2026-01-01' } } })).status).toBe(400);
+
+    const act = await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE });
+    expect(act.status).toBe(200);
+    const after = (await h.call('GET', biz.url, { token: h.superToken })).body;
+    expect(after).toMatchObject({ workspace_status: 'active', licence_status: 'active' });
+    expect(after.licence.status).toBe('active');
+  });
+
+  it('an Admin activates once the SuperAdmin has set the licence', async () => {
+    const biz = await onboarding('Licensed Bakery', 'bakery@client.test', [...FOUR, 'sales_history']);
+    const admin = await h.staffLogin('ws-admin@staff.test');
+    const adminId = (await h.call('GET', '/v1/staff', { token: h.superToken })).body.items.find((s: any) => s.email === 'ws-admin@staff.test').id;
+    await h.call('PUT', `${biz.url}/assignment`, { token: h.superToken, body: { consultantId: null, adminIds: [adminId] } });
+    await h.call('PUT', `${biz.url}/licence`, { token: h.superToken, body: { startsOn: '2026-01-01', expiresOn: '2099-12-31', status: 'active' } });
+    expect((await h.call('POST', `${biz.url}/activate`, { token: admin })).status).toBe(200);
+  });
+});
+
+describe('F5: deactivating an assigned consultant', () => {
+  it('lists their businesses, and each shows no active consultant until reassigned', async () => {
+    const leaver = await h.createStaff('consultant', 'leaver@staff.test');
+    const biz = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Orphan Diner', contactEmail: 'orphan@client.test' } });
+    await h.call('PUT', `/v1/businesses/${biz.body.id}/assignment`, { token: h.superToken, body: { consultantId: leaver.id } });
+    const team = () => h.call('GET', '/v1/staff', { token: h.superToken });
+    expect((await team()).body.items.find((s: any) => s.id === leaver.id).assigned_businesses).toBe(1);
+
+    const off = await h.call('POST', `/v1/staff/${leaver.id}/deactivate`, { token: h.superToken });
+    expect(off.status).toBe(200);
+    expect(off.body.affectedBusinesses).toEqual([{ id: biz.body.id, business_name: 'Orphan Diner' }]);
+    const row = async () => (await h.call('GET', '/v1/businesses?search=Orphan', { token: h.superToken })).body.items[0];
+    expect(await row()).toMatchObject({ assigned_consultant_id: leaver.id, consultant_name: expect.any(String), consultant_active: false });
+    expect((await h.call('GET', `/v1/businesses/${biz.body.id}`, { token: h.superToken })).body.consultant_active).toBe(false);
+    // Businesses with an active consultant are not flagged.
+    expect((await h.call('GET', '/v1/businesses?search=Alpha', { token: h.superToken })).body.items[0].consultant_active).toBe(true);
+
+    await h.call('PUT', `/v1/businesses/${biz.body.id}/assignment`, { token: h.superToken, body: { consultantId: consultant.id } });
+    expect((await row()).consultant_active).toBe(true);
+  });
+});
+
+describe('F6: menu engineering needs two products to compare', () => {
+  const csv = (rows: string[]) => ['period,product,qty_sold,revenue', ...rows].join('\n') + '\n';
+  const sell = async (row: string) => {
+    const r = await h.call('POST', `${B()}/sales/import`, { token: consultant.token, headers: { 'content-type': 'text/csv' }, payload: csv([row]) });
+    expect(r.status).toBe(201);
+    const lines = (await h.call('GET', `${B()}/sales?period=2026-08`, { token: consultant.token })).body.items;
+    for (const l of lines.filter((x: any) => !x.reviewed)) {
+      await h.call('PATCH', `/v1/sales/${l.id}`, { token: consultant.token, body: { rowVersion: l.row_version, reviewed: true } });
+    }
+  };
+  const menu = () => h.call('GET', `${B()}/analysis/menu-engineering?period=2026-08`, { token: consultant.token });
+
+  it('with one reviewed, costed product the analysis is unavailable and says why', async () => {
+    const yam = await ingredient({ name: 'Yam', purchaseUnit: 'kg', qtyPerPack: '10', standardUnit: 'g', price: '8000' });
+    await recipeWith('Yam porridge', [{ ingredientId: yam.body.ingredient.id, qty: '500', unit: 'g' }]);
+    await recipeWith('Fried yam', [{ ingredientId: yam.body.ingredient.id, qty: '300', unit: 'g' }]);
+    await sell('2026-08,Yam porridge,40,120000');
+
+    const one = await menu();
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({ available: false, items: [], counts: { star: 0 } });
+    expect(one.body.reason).toMatch(/^Not enough products to compare: only Yam porridge /);
+    const dash = await h.call('GET', `${B()}/analysis/dashboard?period=2026-08`, { token: consultant.token });
+    expect(dash.body.menuEngineering).toMatchObject({ available: false, reason: one.body.reason });
+    // A menu engineering report for that month cannot be submitted either.
+    const rep = await h.call('POST', '/v1/reports', { token: consultant.token, body: { businessId: A.id, type: 'menu_engineering', title: 'August menu', period: '2026-08' } });
+    const sub = await h.call('POST', `/v1/reports/${rep.body.id}/submit`, { token: consultant.token });
+    expect(sub.status).toBe(409);
+    expect(JSON.stringify(sub.body)).toContain('Not enough products to compare');
+  });
+
+  it('a second product makes the comparison possible', async () => {
+    await sell('2026-08,Fried yam,10,20000');
+    const two = await menu();
+    expect(two.body.available).toBe(true);
+    expect(two.body.items.map((i: any) => i.name).sort()).toEqual(['Fried yam', 'Yam porridge']);
+  });
+});
+
+describe('L2: manual engagement changes', () => {
+  it('only Completed can be set by hand, from a point the workflow allows, and reopened', async () => {
+    const fresh = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Fresh Start', contactEmail: 'fresh@client.test' } });
+    const early = await h.call('PATCH', `/v1/businesses/${fresh.body.id}`, { token: h.superToken, body: { rowVersion: fresh.body.row_version, engagementStatus: 'completed' } });
+    expect(early.status).toBe(409);
+    expect(early.body.code).toBe('INVALID_TRANSITION');
+    const a = (await h.call('GET', B(), { token: h.superToken })).body;
+    expect(a.engagement_status).toBe('client_workspace_activated');
+    // An active workspace cannot be sent back to New Client.
+    expect((await h.call('PATCH', B(), { token: h.superToken, body: { rowVersion: a.row_version, engagementStatus: 'new_client' } })).status).toBe(400);
+    const done = await h.call('PATCH', B(), { token: h.superToken, body: { rowVersion: a.row_version, engagementStatus: 'completed' } });
+    expect(done.body.engagement_status).toBe('completed');
+    const reopened = await h.call('PATCH', B(), { token: h.superToken, body: { rowVersion: done.body.row_version, engagementStatus: 'client_workspace_activated' } });
+    expect(reopened.body.engagement_status).toBe('client_workspace_activated');
+  });
+});

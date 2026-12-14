@@ -249,7 +249,10 @@ export async function menuEngineeringFor(q: Queryable, businessId: string, perio
       salesReliable: l.reliable,
     })),
   );
-  if (!r.ok) return { period, error: r.errors.map((e) => e.message).join('; '), items: [], skipped: [], counts: { star: 0, plowhorse: 0, puzzle: 0, dog: 0 } };
+  if (!r.ok) {
+    const error = r.errors.map((e) => e.message).join('; ');
+    return { period, error, available: false, reason: error, items: [], skipped: [], counts: { star: 0, plowhorse: 0, puzzle: 0, dog: 0 } };
+  }
   const notes = (
     await q.query<{ product_id: string; observation: string; row_version: number }>(
       'SELECT product_id, observation, row_version FROM menu_observations WHERE business_id = $1 AND period = $2',
@@ -273,8 +276,15 @@ export async function menuEngineeringFor(q: Queryable, businessId: string, perio
   });
   const counts = { star: 0, plowhorse: 0, puzzle: 0, dog: 0 };
   for (const i of items) counts[i.class]++;
+  const single = r.value.unavailable === 'not_enough_products' ? lines.find((l) => l.reliable) : undefined;
+  const reason =
+    r.value.unavailable === 'not_enough_products'
+      ? `Not enough products to compare: only ${single?.name ?? 'one product'} has reviewed, costed sales this month, and menu engineering needs at least two`
+      : r.value.unavailable === 'no_eligible_products' ? 'No reviewed, costed sales for this month' : null;
   return {
     period,
+    available: reason === null,
+    reason,
     // Documented rule (spec 3.5.4): high means at or above the average across eligible items.
     rule: 'Popularity is quantity sold against the average quantity; contribution is contribution per unit against the average. At or above the average counts as high.',
     averageQty: r.value.averageQty?.toFixed(2) ?? null,
@@ -365,7 +375,7 @@ export async function dashboardFor(q: Queryable, businessId: string, period: str
         }
       : { available: false, reason: 'No costed sales for this month' },
     breakEven: be,
-    menuEngineering: menu.items.length ? { available: true, counts: menu.counts, skipped: menu.skipped.length } : { available: false, reason: 'No reviewed, costed sales for this month', skipped: menu.skipped.length },
+    menuEngineering: menu.available ? { available: true, counts: menu.counts, skipped: menu.skipped.length } : { available: false, reason: menu.reason, skipped: menu.skipped.length },
     // kept for older clients of this endpoint
     pricing: {
       products: products.filter((p) => p.pricing_id).length,

@@ -94,9 +94,8 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
     }
     const subs = await call('GET', `/v1/businesses/${id}/submissions`, { token: superToken });
     for (const s of subs.body.submissions) await call('POST', `/v1/submissions/${s.id}/validate`, { token: superToken });
-    const act = await call('POST', `/v1/businesses/${id}/activate`, { token: superToken });
+    const act = await call('POST', `/v1/businesses/${id}/activate`, { token: superToken, body: { licence: { startsOn: '2026-01-01', expiresOn: '2099-12-31' } } });
     if (act.status !== 200) throw new Error(`activate ${act.status} ${JSON.stringify(act.body)}`);
-    await call('PUT', `/v1/businesses/${id}/licence`, { token: superToken, body: { startsOn: '2026-01-01', expiresOn: '2099-12-31', status: 'active' } });
     await call('POST', '/v1/auth/password/reset', { body: { token: lastTokenFor(email), password: PASSWORD } });
     const login = await call('POST', '/v1/auth/client/login', { body: { email, password: PASSWORD } });
     if (login.status !== 200) throw new Error(`client login ${login.status} ${JSON.stringify(login.body)}`);

@@ -9,30 +9,64 @@ import { isoDate, paging, parse, rowVersion, uuid } from '../lib/validate';
 import { patchRow } from '../lib/rows';
 import { createPasswordToken } from './auth';
 import { sendEmail } from '../lib/notify';
-import { ENGAGEMENT_STATUSES, advanceEngagement, effectiveLicenceSql } from '../lib/engagement';
-import { badRequest, conflict, forbidden, notFound } from '../errors';
+import { advanceEngagement, effectiveLicenceSql } from '../lib/engagement';
+import { sectionsOutstanding } from './onboarding';
+import type { Queryable } from '../db/types';
+import { AppError, badRequest, conflict, forbidden, notFound } from '../errors';
 
 const ONBOARDING_LINK_DAYS = 14;
 const BIZ = { param: 'id' };
+
+/**
+ * Engagement statuses staff may set by hand, and from where (fix list L2, F7). Everything
+ * else follows the workflow. Suspended and Archived are workspace states, shown beside the
+ * engagement status, so they are not offered here.
+ */
+const MANUAL_ENGAGEMENT: Record<string, string[]> = {
+  completed: ['ready_for_handover', 'client_workspace_activated'],
+  client_workspace_activated: ['completed'], // reopening a completed engagement
+};
+
+const licenceBody = z.object({ startsOn: isoDate, expiresOn: isoDate, status: z.enum(['active', 'suspended', 'expired']), note: z.string().max(500).optional() });
+
+async function setLicence(q: Queryable, businessId: string, actorId: string | null | undefined, body: z.infer<typeof licenceBody>) {
+  if (body.expiresOn < body.startsOn) throw badRequest('Expiry must be on or after the start date', { expiresOn: 'Before start date' });
+  const before = (await q.query('SELECT * FROM licences WHERE business_id = $1 FOR UPDATE', [businessId])).rows[0] ?? null;
+  const event = JSON.stringify([{ at: new Date().toISOString(), by: actorId, startsOn: body.startsOn, expiresOn: body.expiresOn, status: body.status, note: body.note ?? null }]);
+  const after = before
+    ? (await q.query(
+        `UPDATE licences SET starts_on = $2, expires_on = $3, status = $4, history = history || $5::jsonb WHERE business_id = $1 RETURNING *`,
+        [businessId, body.startsOn, body.expiresOn, body.status, event])).rows[0]
+    : (await q.query(
+        `INSERT INTO licences (business_id, starts_on, expires_on, status, history, created_by) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING *`,
+        [businessId, body.startsOn, body.expiresOn, body.status, event, actorId])).rows[0];
+  await q.query('UPDATE businesses SET licence_status = $2 WHERE id = $1', [businessId, body.status]);
+  return { before, after };
+}
 
 export function businessRoutes(app: FastifyInstance, { mailer, config, storage }: AppDeps) {
   // RLS returns only the businesses this staff member may see.
   route(app, 'GET', '/v1/businesses', { auth: 'staff' }, async (req) => {
     const query = parse(paging.extend({ search: z.string().max(100).optional() }), req.query);
     return req.tx(async (q) => {
-      const where = query.search ? `WHERE business_name ILIKE $4 OR client_name ILIKE $4` : '';
+      const where = query.search ? `WHERE b.business_name ILIKE $4 OR b.client_name ILIKE $4` : '';
       const params: unknown[] = [query.limit, query.offset, config.APP_TIMEZONE];
       if (query.search) params.push(`%${query.search}%`);
       const items = (
         await q.query(
           `SELECT b.id, b.client_name, b.business_name, b.engagement_status, b.workspace_status,
                   ${effectiveLicenceSql('$3')} AS licence_status, l.expires_on AS licence_expires_on,
-                  b.assigned_consultant_id, b.updated_at, b.row_version
-           FROM businesses b LEFT JOIN licences l ON l.business_id = b.id ${where} ORDER BY b.business_name LIMIT $1 OFFSET $2`,
+                  b.assigned_consultant_id, c.full_name AS consultant_name,
+                  -- false when the assigned consultant has been deactivated: the business needs reassigning
+                  (c.status = 'active') AS consultant_active,
+                  b.updated_at, b.row_version
+           FROM businesses b LEFT JOIN licences l ON l.business_id = b.id
+                LEFT JOIN staff_accounts c ON c.id = b.assigned_consultant_id
+           ${where} ORDER BY b.business_name LIMIT $1 OFFSET $2`,
           params,
         )
       ).rows;
-      const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM businesses ${where.replaceAll('$4', '$1')}`,
+      const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM businesses b ${where.replaceAll('$4', '$1')}`,
         query.search ? [`%${query.search}%`] : [])).rows[0]!.n;
       return { items, total, limit: query.limit, offset: query.offset };
     });
@@ -81,8 +115,10 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     req.tx(async (q) => {
       const b = (
         await q.query(
-          `SELECT b.*, ${effectiveLicenceSql('$2')} AS licence_status
-           FROM businesses b LEFT JOIN licences l ON l.business_id = b.id WHERE b.id = $1`,
+          `SELECT b.*, ${effectiveLicenceSql('$2')} AS licence_status,
+                  c.full_name AS consultant_name, (c.status = 'active') AS consultant_active
+           FROM businesses b LEFT JOIN licences l ON l.business_id = b.id
+                LEFT JOIN staff_accounts c ON c.id = b.assigned_consultant_id WHERE b.id = $1`,
           [req.businessId, config.APP_TIMEZONE],
         )
       ).rows[0];
@@ -103,12 +139,22 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
         regNumber: z.string().max(100).nullable().optional(),
         contactEmail: z.string().email().optional(),
         contactPhone: z.string().max(50).nullable().optional(),
-        engagementStatus: z.enum(ENGAGEMENT_STATUSES).optional(),
+        engagementStatus: z.enum(['completed', 'client_workspace_activated']).optional(),
         internalNotes: z.string().max(5000).nullable().optional(),
       }),
       req.body,
     );
     return req.tx(async (q) => {
+      if (body.engagementStatus) {
+        const cur = (await q.query('SELECT engagement_status FROM businesses WHERE id = $1 FOR UPDATE', [req.businessId])).rows[0];
+        if (cur && cur.engagement_status !== body.engagementStatus && !MANUAL_ENGAGEMENT[body.engagementStatus]!.includes(cur.engagement_status)) {
+          throw conflict(
+            body.engagementStatus === 'completed'
+              ? 'An engagement can be marked completed once it is ready for handover or the client workspace is activated'
+              : 'Only a completed engagement can be reopened',
+            'INVALID_TRANSITION');
+        }
+      }
       const { before, after } = await patchRow(q, 'businesses', req.businessId!, body.rowVersion, {
         client_name: body.clientName, business_name: body.businessName, reg_number: body.regNumber,
         contact_email: body.contactEmail, contact_phone: body.contactPhone,
@@ -206,10 +252,29 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     );
 
   const manage = { roles: ['super_admin', 'admin'] as ('super_admin' | 'admin')[], perm: 'can_manage_workspaces' as const };
-  lifecycle('activate', ['pending'], 'active', manage, async (q, b) => {
-    const open = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM submissions WHERE business_id = $1 AND status <> 'validated'`, [b.id])).rows[0]!.n;
-    const total = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM submissions WHERE business_id = $1`, [b.id])).rows[0]!.n;
-    if (total === 0 || open > 0) throw conflict('Every onboarding submission must be validated before activation', 'ONBOARDING_INCOMPLETE');
+  lifecycle('activate', ['pending'], 'active', manage, async (q, b, req) => {
+    // Every section of the form, started or not, must be validated or waived (fix list F2).
+    const open = await sectionsOutstanding(q, b.id);
+    if (open.length) {
+      throw new AppError(409, 'ONBOARDING_INCOMPLETE',
+        `Every onboarding section must be validated or marked not applicable before activation. Still open: ${open.map((s) => s.title).join(', ')}`,
+        Object.fromEntries(open.map((s) => [s.section, s.status])));
+    }
+    // Without a licence the client would land in a read-only workspace with no explanation
+    // (fix list F4), so activation needs one: already set, or given here by the SuperAdmin.
+    const body = parse(z.object({ licence: z.object({ startsOn: isoDate, expiresOn: isoDate }).optional() }), req.body ?? {});
+    const existing = (await q.query('SELECT id FROM licences WHERE business_id = $1', [b.id])).rows[0];
+    if (body.licence) {
+      if (requireStaff(req).role !== 'super_admin') throw forbidden('Only the SuperAdmin can set the licence. Ask the SuperAdmin to set it, then activate.');
+      const { before, after } = await setLicence(q, b.id, req.auditActor().actorId, { ...body.licence, status: 'active', note: 'Set at activation' });
+      await audit(q, { ...req.auditActor(), businessId: b.id, action: 'licence.set', entity: 'licences', entityId: after.id, before, after });
+    } else if (!existing) {
+      throw conflict(
+        requireStaff(req).role === 'super_admin'
+          ? 'Set the licence start and end dates to activate: without a licence the client could only read.'
+          : 'This business has no licence yet, so the client could only read. Ask the SuperAdmin to set the licence, then activate.',
+        'LICENCE_REQUIRED');
+    }
     await q.query('UPDATE onboarding_links SET used_at = now() WHERE business_id = $1 AND used_at IS NULL AND revoked_at IS NULL', [b.id]);
     const client = (await q.query('SELECT id, email FROM client_accounts WHERE business_id = $1', [b.id])).rows[0];
     await advanceEngagement(q, b.id, 'client_workspace_activated');
@@ -284,22 +349,9 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
 
   // ── Licence (SuperAdmin) ─────────────────────────────────────────────
   route(app, 'PUT', '/v1/businesses/:id/licence', { auth: 'staff', roles: ['super_admin'], business: BIZ }, async (req) => {
-    const body = parse(
-      z.object({ startsOn: isoDate, expiresOn: isoDate, status: z.enum(['active', 'suspended', 'expired']), note: z.string().max(500).optional() }),
-      req.body,
-    );
-    if (body.expiresOn < body.startsOn) throw badRequest('Expiry must be on or after the start date', { expiresOn: 'Before start date' });
+    const body = parse(licenceBody, req.body);
     return req.tx(async (q) => {
-      const before = (await q.query('SELECT * FROM licences WHERE business_id = $1 FOR UPDATE', [req.businessId])).rows[0] ?? null;
-      const event = JSON.stringify([{ at: new Date().toISOString(), by: req.auditActor().actorId, startsOn: body.startsOn, expiresOn: body.expiresOn, status: body.status, note: body.note ?? null }]);
-      const after = before
-        ? (await q.query(
-            `UPDATE licences SET starts_on = $2, expires_on = $3, status = $4, history = history || $5::jsonb WHERE business_id = $1 RETURNING *`,
-            [req.businessId, body.startsOn, body.expiresOn, body.status, event])).rows[0]
-        : (await q.query(
-            `INSERT INTO licences (business_id, starts_on, expires_on, status, history, created_by) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING *`,
-            [req.businessId, body.startsOn, body.expiresOn, body.status, event, req.auditActor().actorId])).rows[0];
-      await q.query('UPDATE businesses SET licence_status = $2 WHERE id = $1', [req.businessId, body.status]);
+      const { before, after } = await setLicence(q, req.businessId!, req.auditActor().actorId, body);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'licence.set', entity: 'licences', entityId: after.id, before, after });
       return after;
     });

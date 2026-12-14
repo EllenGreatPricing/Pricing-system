@@ -11,6 +11,7 @@ import { AppError, badRequest, conflict, notFound } from '../errors';
 import { unitDimension } from '@egf/engine';
 import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
+import type { Queryable } from '../db/types';
 import { insertIngredient } from './costing';
 
 /**
@@ -65,7 +66,27 @@ export const ONBOARDING_FORMS: { section: string; title: string; intro: string; 
     ],
   },
 ];
-const SECTIONS = ONBOARDING_FORMS.map((f) => f.section) as [string, ...string[]];
+export const SECTIONS = ONBOARDING_FORMS.map((f) => f.section) as [string, ...string[]];
+
+/**
+ * Where each section of the full list stands. A section nobody has started has no row, so
+ * it is reported here as not_started instead of being left out (fix list F2).
+ */
+export async function sectionStates(q: Queryable, businessId: string) {
+  const rows = (await q.query('SELECT * FROM submissions WHERE business_id = $1', [businessId])).rows;
+  return ONBOARDING_FORMS.map((f) => {
+    const s = rows.find((r) => r.section === f.section);
+    return {
+      section: f.section, title: f.title, status: (s?.status ?? 'not_started') as string, submissionId: (s?.id ?? null) as string | null,
+      submittedAt: s?.submitted_at ?? null, validatedAt: s?.validated_at ?? null, requestedChanges: s?.requested_changes ?? null,
+      waivedReason: s?.waived_reason ?? null, waivedAt: s?.waived_at ?? null, importedAt: s?.imported_at ?? null,
+    };
+  });
+}
+const DONE = new Set(['validated', 'waived']);
+/** Sections still standing between this business and activation. */
+export const sectionsOutstanding = async (q: Queryable, businessId: string) =>
+  (await sectionStates(q, businessId)).filter((s) => !DONE.has(s.status));
 
 export const ALLOWED_MIME = new Set([
   'application/pdf', 'image/png', 'image/jpeg', 'text/csv',
@@ -98,6 +119,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     return req.tx(async (q) => {
       const existing = (await q.query('SELECT id, status FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
       if (existing?.status === 'validated') throw conflict('This section has been validated and can no longer be changed', 'ALREADY_VALIDATED');
+      if (existing?.status === 'waived') throw conflict('This section has been marked as not applicable to your business. Contact your consultant if that is wrong.', 'SECTION_WAIVED');
       const status = body.submit ? 'submitted' : existing?.status === 'correction_requested' ? 'correction_requested' : 'pending';
       const row = (
         await q.query(
@@ -111,7 +133,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       ).rows[0];
       const counts = (
         await q.query<{ submitted: number }>(
-          `SELECT count(*) FILTER (WHERE status IN ('submitted','validated'))::int AS submitted FROM submissions WHERE business_id = $1`,
+          `SELECT count(*) FILTER (WHERE status IN ('submitted','validated','waived'))::int AS submitted FROM submissions WHERE business_id = $1`,
           [req.businessId],
         )
       ).rows[0]!;
@@ -151,6 +173,8 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   route(app, 'GET', '/v1/businesses/:id/submissions', { auth: 'staff', business: { param: 'id' } }, async (req) =>
     req.tx(async (q) => ({
       submissions: (await q.query('SELECT * FROM submissions WHERE business_id = $1 ORDER BY section', [req.businessId])).rows,
+      // Every section of the form, started or not, in form order.
+      sections: await sectionStates(q, req.businessId!),
       documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, created_at, deleted_at FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
     })),
   );
@@ -184,9 +208,55 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       const after = (
         await q.query(`UPDATE submissions SET status = 'validated', validated_by = $2, validated_at = now(), requested_changes = NULL WHERE id = $1 RETURNING *`, [id, req.auditActor().actorId])
       ).rows[0];
-      const open = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM submissions WHERE business_id = $1 AND status <> 'validated'`, [req.businessId])).rows[0]!.n;
+      const open = (await sectionsOutstanding(q, req.businessId!)).length;
       await advanceEngagement(q, req.businessId!, open === 0 ? 'assessment_in_progress' : 'under_internal_review');
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.validate', entity: 'submissions', entityId: id });
+      return after;
+    });
+  });
+
+  // ── Not applicable (fix list F2) ─────────────────────────────────────
+  // A section that does not apply (a start-up has no sales history) is waived with a reason,
+  // whether or not the client started it. A waived section counts as done for activation.
+  const SECTION = { auth: 'staff', business: { param: 'id' } } as const;
+  const sectionParam = (req: { params: unknown }) => parse(z.object({ section: z.enum(SECTIONS) }), { section: (req.params as { section: string }).section }).section;
+
+  route(app, 'POST', '/v1/businesses/:id/submissions/:section/waive', SECTION, async (req) => {
+    const section = sectionParam(req);
+    const body = parse(z.object({ reason: z.string().trim().min(3, 'Give a reason').max(1000) }), req.body);
+    return req.tx(async (q) => {
+      const s = (await q.query('SELECT * FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
+      if (s?.status === 'validated') throw conflict('This section is already validated', 'INVALID_TRANSITION');
+      if (s?.status === 'waived') throw conflict('This section is already marked as not applicable', 'INVALID_TRANSITION');
+      const actor = req.auditActor().actorId;
+      const after = s
+        ? (await q.query(`UPDATE submissions SET status = 'waived', waived_reason = $2, waived_by = $3, waived_at = now(), requested_changes = NULL WHERE id = $1 RETURNING *`, [s.id, body.reason, actor])).rows[0]
+        : (await q.query(
+            `INSERT INTO submissions (business_id, section, status, waived_reason, waived_by, waived_at, created_by)
+             VALUES ($1, $2, 'waived', $3, $4, now(), $4) RETURNING *`, [req.businessId, section, body.reason, actor])).rows[0];
+      const states = await sectionStates(q, req.businessId!);
+      if (states.every((x) => DONE.has(x.status))) await advanceEngagement(q, req.businessId!, 'assessment_in_progress');
+      else if (states.every((x) => x.status === 'submitted' || DONE.has(x.status))) {
+        await setEngagementWithin(q, req.businessId!, 'information_submitted', ['new_client', 'onboarding_initiated', 'information_pending']);
+      }
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.waive', entity: 'submissions', entityId: after.id,
+        before: { status: s?.status ?? 'not_started' }, after: { status: 'waived', section, reason: body.reason } });
+      return after;
+    });
+  });
+
+  route(app, 'POST', '/v1/businesses/:id/submissions/:section/unwaive', SECTION, async (req) => {
+    const section = sectionParam(req);
+    return req.tx(async (q) => {
+      const s = (await q.query('SELECT * FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
+      if (!s || s.status !== 'waived') throw conflict('This section is not marked as not applicable', 'INVALID_TRANSITION');
+      const b = (await q.query('SELECT workspace_status FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      if (b.workspace_status !== 'pending') throw conflict('Onboarding is closed: this workspace is already activated', 'INVALID_TRANSITION');
+      // Whatever the client had entered is still there; the section goes back to them as a draft.
+      const after = (await q.query(`UPDATE submissions SET status = 'pending', waived_reason = NULL, waived_by = NULL, waived_at = NULL WHERE id = $1 RETURNING *`, [s.id])).rows[0];
+      await setEngagementWithin(q, req.businessId!, 'information_pending', ['information_submitted', 'under_internal_review', 'assessment_in_progress']);
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.unwaive', entity: 'submissions', entityId: s.id,
+        before: { status: 'waived', reason: s.waived_reason }, after: { status: 'pending', section } });
       return after;
     });
   });

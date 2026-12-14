@@ -69,8 +69,8 @@ for (const [section, payload] of Object.entries(payloads)) {
   await call('PUT', `/v1/onboarding/submissions/${section}`, { headers: onb, body: { payload, submit: true } });
 }
 for (const s of (await call('GET', `${B}/submissions`, { token: t })).submissions) await call('POST', `/v1/submissions/${s.id}/validate`, { token: t });
-await call('POST', `${B}/activate`, { token: t });
 await call('PUT', `${B}/licence`, { token: t, body: { startsOn: new Date().toISOString().slice(0, 10), expiresOn: new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10), status: 'active', note: 'First year' } });
+await call('POST', `${B}/activate`, { token: t });
 await call('POST', '/v1/auth/password/reset', { body: { token: tokenFor(CLIENT), password: PASSWORD } });
 
 // Ingredients.

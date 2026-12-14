@@ -144,7 +144,7 @@ export async function buildReportContent(
     analysis = { breakEven };
   } else if (report.type === 'menu_engineering') {
     const menuEngineering = await menuEngineeringFor(q, businessId, p);
-    if (!menuEngineering.items.length) blockers.push('No reviewed, costed sales for this month, so nothing can be classified');
+    if (!menuEngineering.available) blockers.push(`${menuEngineering.reason}, so nothing can be classified`);
     analysis = { menuEngineering };
   } else {
     const dashboard = await dashboardFor(q, businessId, p);

@@ -47,7 +47,13 @@ export type MenuEngineeringResult = {
   averageContribution: Dec | null;
   items: MenuItemResult[];
   skipped: string[];
+  /** Products with reliable sales. Fewer than two cannot be compared, so nothing is classified. */
+  eligible: number;
+  unavailable: 'no_eligible_products' | 'not_enough_products' | null;
 };
+
+/** A single product is always at its own average, so it would always read as a Star. */
+export const MENU_ENGINEERING_MIN_PRODUCTS = 2;
 
 export function menuEngineering(
   items: { id: string; qtySold: Num; contributionPerUnit: Num; salesReliable: boolean }[],
@@ -61,13 +67,20 @@ export function menuEngineering(
         qty: num(i.qtySold, `items.${i.id}.qtySold`, { min: 'zero' }),
         cm: num(i.contributionPerUnit, `items.${i.id}.contributionPerUnit`),
       }));
-    if (included.length === 0) return ok({ averageQty: null, averageContribution: null, items: [], skipped });
+    if (included.length < MENU_ENGINEERING_MIN_PRODUCTS) {
+      return ok({
+        averageQty: null, averageContribution: null, items: [], skipped, eligible: included.length,
+        unavailable: included.length === 0 ? 'no_eligible_products' : 'not_enough_products',
+      });
+    }
     const averageQty = sum(included.map((i) => i.qty)).div(included.length);
     const averageContribution = sum(included.map((i) => i.cm)).div(included.length);
     return ok({
       averageQty,
       averageContribution,
       skipped,
+      eligible: included.length,
+      unavailable: null,
       items: included.map((i): MenuItemResult => {
         const popularity = i.qty.gte(averageQty) ? 'high' : 'low';
         const profitability = i.cm.gte(averageContribution) ? 'high' : 'low';

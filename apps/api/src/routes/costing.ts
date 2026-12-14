@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, RouteHandlerMethod } from 'fastify';
-import { ENGINE_VERSION, competitorStats, convertUnit, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
+import { D, ENGINE_VERSION, type ExpenseFrequency, competitorStats, convertUnit, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
 import type { AppDeps } from '../app';
 import { route, type Access } from '../guard';
 import type { Queryable } from '../db/types';
@@ -114,6 +114,7 @@ export async function insertIngredient(q: Queryable, businessId: string, actor: 
 
 export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   retireRoutes(app);
+  packagingRoutes(app);
   scoped(app, 'GET', '/ingredients', { client: true }, async (req) => {
     const f = parse(z.object({ limit: z.coerce.number().int().min(1).max(5000).default(5000), offset: z.coerce.number().int().min(0).default(0), search: z.string().max(100).optional(), retired }), req.query);
     return req.tx(async (q) => {
@@ -237,7 +238,10 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     unitCost: nonNegative.optional(),
     purchaseQty: positive.nullable().optional(),
     purchasePrice: nonNegative.nullable().optional(),
-  }).refine((i) => i.unitCost !== undefined || (i.purchaseQty && i.purchasePrice), { message: 'Enter a unit cost, or the quantity bought and the price paid', path: ['unitCost'] });
+    // Packaging can point at the business's shared packaging record instead (fix list M7).
+    packagingItemId: uuid.nullable().optional(),
+  }).refine((i) => i.packagingItemId || i.unitCost !== undefined || (i.purchaseQty && i.purchasePrice), { message: 'Enter a unit cost, or the quantity bought and the price paid', path: ['unitCost'] })
+    .refine((i) => !i.packagingItemId || i.kind === 'packaging', { message: 'Only packaging lines can use a packaging item', path: ['packagingItemId'] });
   const recipeFields = {
     name: z.string().min(1).max(200),
     category: z.string().max(100).nullable().optional(),
@@ -278,8 +282,20 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     for (const l of lines) {
       await q.query('INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [businessId, recipeId, l.ingredientId, l.qty, l.unit, actor]);
     }
+    const packIds = [...new Set(items.map((i) => i.packagingItemId).filter((x): x is string => !!x))];
+    const packs = packIds.length
+      ? (await q.query<{ id: string; cost_per_unit: string }>('SELECT id, cost_per_unit FROM packaging_items WHERE id = ANY($1::uuid[]) AND business_id = $2 AND archived_at IS NULL', [packIds, businessId])).rows
+      : [];
+    if (packs.length !== packIds.length) throw badRequest('One or more packaging items were not found or have been retired', { directCosts: 'Unknown or retired packaging item' });
     for (const i of items) {
       let unitCost = i.unitCost;
+      const pack = packs.find((p) => p.id === i.packagingItemId);
+      if (pack) {
+        await q.query(
+          'INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, packaging_item_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+          [businessId, recipeId, i.kind, i.description, i.qty, new D(pack.cost_per_unit).toFixed(4), pack.id, actor]);
+        continue;
+      }
       if (i.purchaseQty && i.purchasePrice) {
         // Cost per unit = total purchase price ÷ units purchased (spec 2.3.3).
         const r = costPerStandardUnit(i.purchasePrice, 1, i.purchaseQty);
@@ -328,7 +344,8 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
              'actual_margin_pct', p.actual_margin_pct::text, 'food_cost_pct', p.food_cost_pct::text,
              'current_overhead_amount', p.current_overhead_amount::text, 'current_total_cost', p.current_total_cost::text,
              'current_profit', p.current_profit::text, 'current_margin_pct', p.current_margin_pct::text,
-             'current_status', p.current_status) END AS pricing
+             'current_status', p.current_status, 'price_assessments', p.price_assessments,
+             'overhead_per_batch', p.overhead_per_batch::text, 'total_cost_per_batch', p.total_cost_per_batch::text) END AS pricing
            FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id
            WHERE r.business_id = $1 AND (r.archived_at IS NOT NULL) = $2 ORDER BY lower(r.name)`,
           [req.businessId, f.retired],
@@ -371,7 +388,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
         await writeLines(
           q, id,
           body.lines ?? current.lines.map((l: any) => ({ ingredientId: l.ingredient_id, qty: l.qty, unit: l.unit })),
-          body.directCosts ?? current.directCosts.map((d: any) => ({ kind: d.kind, description: d.description, qty: d.qty, unitCost: d.unit_cost, purchaseQty: d.purchase_qty, purchasePrice: d.purchase_price })),
+          body.directCosts ?? current.directCosts.map((d: any) => ({ kind: d.kind, description: d.description, qty: d.qty, unitCost: d.unit_cost, packagingItemId: d.packaging_item_id, purchaseQty: d.purchase_qty, purchasePrice: d.purchase_price })),
           req.auditActor().actorId, req.businessId!,
         );
       }
@@ -451,8 +468,8 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
         [id, copy.id, req.auditActor().actorId],
       );
       await q.query(
-        `INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, purchase_qty, purchase_price, created_by)
-         SELECT business_id, $2, kind, description, qty, unit_cost, purchase_qty, purchase_price, $3 FROM direct_cost_items WHERE recipe_id = $1`,
+        `INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, purchase_qty, purchase_price, packaging_item_id, created_by)
+         SELECT business_id, $2, kind, description, qty, unit_cost, purchase_qty, purchase_price, packaging_item_id, $3 FROM direct_cost_items WHERE recipe_id = $1`,
         [id, copy.id, req.auditActor().actorId],
       );
       const recalculated = await recalculate(q, req.businessId!, { entity: 'recipe', id: copy.id });
@@ -494,7 +511,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   });
 
   // ── Overhead ─────────────────────────────────────────────────────────
-  const monthly = (amount: unknown, frequency: 'weekly' | 'monthly' | 'quarterly' | 'annual') => {
+  const monthly = (amount: unknown, frequency: ExpenseFrequency) => {
     const r = monthlyEquivalent(amount as string, frequency);
     if (!r.ok) throw badRequest(r.errors.map((e) => e.message).join('; '), { amount: 'Invalid amount' });
     return r.value.toFixed(4);
@@ -504,8 +521,9 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     category: z.string().max(100).nullable().optional(),
     amount: nonNegative,
     period,
-    // Weekly, quarterly and annual costs recur from `period` onwards at their monthly equivalent (spec 2.4.2).
-    frequency: z.enum(['weekly', 'monthly', 'quarterly', 'annual']).default('monthly'),
+    // Daily, weekly, fortnightly, quarterly and annual costs recur from `period` onwards at their monthly
+    // equivalent (spec 2.4.2). A monthly entry or a one-off counts in its own month only.
+    frequency: z.enum(['daily', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'annual', 'one_off']).default('monthly'),
     notes: z.string().max(2000).nullable().optional(),
     classification: z.enum(['overhead', 'direct']),
     costBehaviour: z.enum(['fixed', 'variable', 'unclassified']).default('unclassified'),
@@ -686,11 +704,16 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       const recipe = (await q.query('SELECT id, archived_at FROM recipes WHERE id = $1', [recipeId])).rows[0];
       if (!recipe) throw notFound('Recipe');
       refuseRetired(recipe);
-      const existing = (await q.query('SELECT id, row_version FROM pricing WHERE recipe_id = $1', [recipeId])).rows[0];
+      const existing = (await q.query('SELECT id, row_version, created_by FROM pricing WHERE recipe_id = $1 FOR UPDATE', [recipeId])).rows[0];
       let before = null;
       if (existing) {
-        if (b.rowVersion === undefined) throw badRequest('rowVersion is required when updating pricing', { rowVersion: 'Required' });
-        ({ before } = await patchRow(q, 'pricing', existing.id, b.rowVersion, changes, Object.keys(changes)));
+        // The row made automatically at first costing (fix list L8) holds nothing anyone typed,
+        // so the first save needs no version; every later one does.
+        const first = existing.created_by === null && b.rowVersion === undefined;
+        if (first) await q.query('UPDATE pricing SET created_by = $2 WHERE id = $1', [existing.id, req.auditActor().actorId]);
+        else if (b.rowVersion === undefined) throw badRequest('rowVersion is required when updating pricing', { rowVersion: 'Required' });
+        const version = first ? (await q.query<{ row_version: number }>('SELECT row_version FROM pricing WHERE id = $1', [existing.id])).rows[0]!.row_version : b.rowVersion!;
+        ({ before } = await patchRow(q, 'pricing', existing.id, version, changes, Object.keys(changes)));
       } else {
         const cols = Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== undefined));
         const keys = ['business_id', 'recipe_id', 'created_by', ...Object.keys(cols)];
@@ -780,12 +803,95 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
 }
 
 /**
+ * Packaging bought once and used by many recipes (spec 2.3.3, 2.9.4; fix list M7). A recipe's
+ * packaging line points at an item and gives a quantity; changing the item's price or pack
+ * recalculates every recipe that uses it and names them in the response.
+ */
+function packagingRoutes(app: FastifyInstance) {
+  const fields = {
+    name: z.string().trim().min(1).max(200),
+    purchaseUnit: z.string().trim().min(1).max(30).default('pack'),
+    packCount: positive.default('1'),
+    unitsPerPack: positive,
+    price: nonNegative,
+    supplier: z.string().max(200).nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
+  };
+  const cost = (price: unknown, packs: unknown, units: unknown) => {
+    const r = costPerStandardUnit(price as string, packs as string, units as string);
+    if (!r.ok) throw badRequest(r.errors.map((e) => e.message).join('; '), { price: 'Invalid' });
+    return r.value.toFixed(6);
+  };
+  const unique = async <T>(fn: () => Promise<T>) => {
+    try { return await fn(); } catch (err) {
+      if ((err as { code?: string }).code === '23505') throw conflict('A packaging item with this name already exists', 'DUPLICATE');
+      throw err;
+    }
+  };
+
+  scoped(app, 'GET', '/packaging-items', { client: false }, async (req) => {
+    const f = parse(z.object({ retired }), req.query);
+    return req.tx(async (q) => ({
+      items: (
+        await q.query(
+          `SELECT k.*, (SELECT count(DISTINCT d.recipe_id)::int FROM direct_cost_items d JOIN recipes r ON r.id = d.recipe_id
+                        WHERE d.packaging_item_id = k.id AND r.archived_at IS NULL) AS used_in_recipes
+           FROM packaging_items k WHERE k.business_id = $1 AND (k.archived_at IS NOT NULL) = $2 ORDER BY lower(k.name)`, [req.businessId, f.retired])
+      ).rows,
+    }));
+  });
+
+  scoped(app, 'POST', '/packaging-items', { client: false }, async (req, reply) => {
+    const b = parse(z.object(fields), req.body);
+    const row = await req.tx((q) => unique(async () => {
+      const k = (
+        await q.query(
+          `INSERT INTO packaging_items (business_id, name, purchase_unit, pack_count, units_per_pack, price, cost_per_unit, supplier, notes, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+          [req.businessId, b.name, b.purchaseUnit, b.packCount, b.unitsPerPack, b.price, cost(b.price, b.packCount, b.unitsPerPack), b.supplier ?? null, b.notes ?? null, req.auditActor().actorId])
+      ).rows[0];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'packaging_item.create', entity: 'packaging_items', entityId: k.id, after: k });
+      return k;
+    }));
+    return reply.code(201).send(row);
+  });
+
+  route(app, 'PATCH', '/v1/packaging-items/:id', entity('packaging_items', false), async (req) => {
+    const id = (req.params as { id: string }).id;
+    const b = parse(z.object({ rowVersion, name: fields.name.optional(), purchaseUnit: z.string().trim().min(1).max(30).optional(), packCount: positive.optional(),
+      unitsPerPack: positive.optional(), price: nonNegative.optional(), supplier: fields.supplier, notes: fields.notes }), req.body);
+    return req.tx((q) => unique(async () => {
+      const cur = (await q.query('SELECT * FROM packaging_items WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (!cur) throw notFound('Packaging item');
+      refuseRetired(cur);
+      const costPerUnit = cost(b.price ?? cur.price, b.packCount ?? cur.pack_count, b.unitsPerPack ?? cur.units_per_pack);
+      const { before, after } = await patchRow(q, 'packaging_items', id, b.rowVersion, {
+        name: b.name, purchase_unit: b.purchaseUnit, pack_count: b.packCount, units_per_pack: b.unitsPerPack, price: b.price,
+        cost_per_unit: costPerUnit, supplier: b.supplier, notes: b.notes,
+      }, ['name', 'purchase_unit', 'pack_count', 'units_per_pack', 'price', 'cost_per_unit', 'supplier', 'notes']);
+      const recalculated = [];
+      let recipes: { id: string; name: string }[] = [];
+      if (String(before.cost_per_unit) !== String(after.cost_per_unit)) {
+        await q.query('UPDATE direct_cost_items SET unit_cost = round($2::numeric, 4) WHERE packaging_item_id = $1', [id, after.cost_per_unit]);
+        recipes = (await q.query<{ id: string; name: string }>(
+          `SELECT DISTINCT r.id, r.name FROM direct_cost_items d JOIN recipes r ON r.id = d.recipe_id
+           WHERE d.packaging_item_id = $1 AND r.archived_at IS NULL ORDER BY r.name`, [id])).rows;
+        for (const r of recipes) recalculated.push(...(await recalculate(q, req.businessId!, { entity: 'recipe', id: r.id })));
+      }
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'packaging_item.update', entity: 'packaging_items', entityId: id, before,
+        after: { ...after, recalculatedRecipes: recipes.map((r) => r.name) } });
+      return { packagingItem: after, recipes, recalculated };
+    }));
+  });
+}
+
+/**
  * Retire, restore and merge (spec 2.1.10, 3.6.2). Nothing is deleted: a retired record keeps
  * its history and stays in every approved version and released report that names it, but it
  * leaves lists, new reports, analyses and counts until it is restored.
  */
 function retireRoutes(app: FastifyInstance) {
-  const KINDS = { ingredients: 'ingredient', recipes: 'recipe', expenses: 'expense', competitors: 'competitor' } as const;
+  const KINDS = { ingredients: 'ingredient', recipes: 'recipe', expenses: 'expense', competitors: 'competitor', packaging_items: 'packaging item' } as const;
   const id = (req: FastifyRequest) => (req.params as { id: string }).id;
   const liveRecipesUsing = async (q: Queryable, ingredientId: string) =>
     (await q.query<{ name: string }>(
@@ -801,6 +907,11 @@ function retireRoutes(app: FastifyInstance) {
         if (table === 'ingredients') {
           const used = await liveRecipesUsing(q, row.id);
           if (used.length) throw new AppError(409, 'IN_USE', `${row.name} is used in ${used.length} recipe(s). Remove it from them, retire them, or merge it into another ingredient.`, { recipes: used.slice(0, 10).join(', ') });
+        }
+        if (table === 'packaging_items') {
+          const used = (await q.query<{ name: string }>(
+            `SELECT DISTINCT r.name FROM direct_cost_items d JOIN recipes r ON r.id = d.recipe_id WHERE d.packaging_item_id = $1 AND r.archived_at IS NULL ORDER BY 1`, [row.id])).rows.map((r) => r.name);
+          if (used.length) throw new AppError(409, 'IN_USE', `${row.name} is used in ${used.length} recipe(s). Remove it from them or retire them first.`, { recipes: used.slice(0, 10).join(', ') });
         }
         const after = (await q.query(`UPDATE ${table} SET archived_at = now(), archived_by = $2 WHERE id = $1 RETURNING *`, [row.id, req.auditActor().actorId])).rows[0];
         if (table === 'expenses' && row.classification === 'overhead') await flagRatesFor(q, req.businessId!, [row.period], row.frequency);

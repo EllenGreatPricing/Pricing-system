@@ -173,7 +173,9 @@ export function analysisRoutes(app: FastifyInstance, _deps: AppDeps) {
   const filterQuery = (req: FastifyRequest) => parse(z.object({ period, category: z.string().max(100).optional(), productId: uuid.optional() }), req.query);
 
   route(app, 'GET', '/v1/businesses/:id/analysis/sales-performance', STAFF_BIZ, async (req) => {
-    const f = filterQuery(req);
+    // `toPeriod` makes it a from-to range of months (fix list L15).
+    const f = { ...filterQuery(req), ...parse(z.object({ toPeriod: period.optional() }), req.query) };
+    if (f.toPeriod && f.toPeriod < f.period) throw badRequest('The last month must be the same as or after the first', { toPeriod: 'Before the first month' });
     return req.tx((q) => salesPerformanceFor(q, req.businessId!, f.period, f));
   });
 

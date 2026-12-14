@@ -497,3 +497,139 @@ describe('L2: manual engagement changes', () => {
     expect(reopened.body.engagement_status).toBe('client_workspace_activated');
   });
 });
+
+// ── Phase 4: costing ───────────────────────────────────────────────────
+describe('M4: break-even and unclassified expenses', () => {
+  const be = (extra = '') => h.call('GET', `${B()}/analysis/break-even?period=2026-08${extra}`, { token: consultant.token });
+
+  it('says so instead of showing 0 units, and warns once a fixed cost exists', async () => {
+    const loose = await h.call('POST', `${B()}/expenses`, { token: consultant.token, body: { description: 'Generator hire', amount: '50000', period: '2026-08', classification: 'direct' } });
+    expect(loose.body.cost_behaviour).toBe('unclassified');
+    const refused = await be();
+    expect(refused.body).toMatchObject({ code: 'UNCLASSIFIED_EXPENSES', unclassifiedExpenses: { count: 1, total: '50000.00' }, recordedFixedCosts: '0.00' });
+    expect(refused.body.error).toContain('not yet classified as fixed or variable');
+    expect(refused.body.breakEvenQuantity).toBeUndefined();
+    // A what-if with a stated fixed cost still runs.
+    expect((await be('&fixedCosts=10000')).body.breakEvenQuantity).toBeDefined();
+
+    await h.call('POST', `${B()}/expenses`, { token: consultant.token, body: { description: 'Stall rent', amount: '20000', period: '2026-08', classification: 'direct', costBehaviour: 'fixed' } });
+    const warned = await be();
+    expect(warned.body.fixedCosts).toBe('20000.00');
+    expect(warned.body.warnings).toContain('UNCLASSIFIED_EXPENSES');
+    expect(warned.body.unclassifiedExpenses.count).toBe(1);
+
+    await h.call('PATCH', `/v1/expenses/${loose.body.id}`, { token: consultant.token, body: { rowVersion: loose.body.row_version, costBehaviour: 'fixed' } });
+    const clean = await be();
+    expect(clean.body.fixedCosts).toBe('70000.00');
+    expect(clean.body.warnings).not.toContain('UNCLASSIFIED_EXPENSES');
+  });
+});
+
+describe('L8, M5, M13, L9: pricing', () => {
+  let akara: any;
+  const pricing = async () => (await h.call('GET', `/v1/recipes/${akara.id}`, { token: consultant.token })).body.pricing;
+
+  it('L8: a recipe has a suggested price at the 20% default as soon as it is costed', async () => {
+    const beans = await ingredient({ name: 'Beans', purchaseUnit: 'kg', qtyPerPack: '10', standardUnit: 'g', price: '20000' });
+    const r = await recipeWith('Akara', [{ ingredientId: beans.body.ingredient.id, qty: '500', unit: 'g' }], { expectedOutput: '4', expectedSaleableOutput: '4' });
+    akara = r.body.recipe;
+    expect(akara.direct_cost_per_unit).toBe('250.0000');
+    expect(akara.pricing).toMatchObject({ target_margin: '0.200000', overhead_rate: '0.120000', calc_errors: null });
+    expect(akara.pricing.suggested_price).toBe('367.6471'); // 250 ÷ (1 − 0.12 − 0.20)
+  });
+
+  it('M5: saving a proposed price shows its profit and margin beside the other two, and the assessed price stays', async () => {
+    const before = await pricing();
+    const put = await h.call('PUT', `/v1/recipes/${akara.id}/pricing`, { token: consultant.token, body: { currentPrice: '400', proposedPrice: '500' } });
+    expect(put.status).toBe(200);
+    const p = put.body.pricing;
+    expect(p).toMatchObject({ evaluated_price_type: 'rounded', evaluated_price: before.evaluated_price });
+    expect(p.price_assessments.proposed).toMatchObject({
+      price: '500.0000', overhead: '60.0000', totalCost: '310.0000', profit: '190.0000', marginPct: '38.0000',
+      foodCostPct: '50.0000', overheadPct: '12.0000', directCostPct: '50.0000', totalCostPct: '62.0000', status: 'profit',
+    });
+    expect(p.price_assessments.current).toMatchObject({ price: '400.0000', overhead: '48.0000', totalCost: '298.0000', profit: '102.0000', marginPct: '25.5000', foodCostPct: '62.5000' });
+    expect(p.price_assessments.suggested).toMatchObject({ price: '367.6500', marginPct: expect.any(String), foodCostPct: expect.any(String) });
+    // The automatic row needed no version for its first save; every later save does.
+    expect((await h.call('PUT', `/v1/recipes/${akara.id}/pricing`, { token: consultant.token, body: { proposedPrice: '550' } })).status).toBe(400);
+  });
+
+  it('M13: overhead and total cost per batch are stored, and total per batch ÷ saleable output is the total per unit', async () => {
+    const p = await pricing();
+    expect(Number(p.overhead_per_batch)).toBeCloseTo(Number(p.overhead_amount) * 4, 3);
+    expect(Number(p.total_cost_per_batch) / 4).toBeCloseTo(Number(p.total_cost), 3);
+    expect(Number(p.total_cost_per_batch)).toBeGreaterThan(1000); // direct cost of the batch is 1,000
+  });
+
+  it('L9: when pricing cannot be calculated no earlier figure stays beside the error', async () => {
+    const p = await pricing();
+    const bad = await h.call('PUT', `/v1/recipes/${akara.id}/pricing`, { token: consultant.token, body: { rowVersion: p.row_version, proposedPrice: null, evaluatedPriceType: 'proposed' } });
+    expect(bad.body.pricing.calc_errors[0].code).toBe('NO_EVALUATED_PRICE');
+    expect(bad.body.pricing).toMatchObject({
+      suggested_price: null, rounded_price: null, evaluated_price: null, total_cost: null, profit: null, actual_margin_pct: null,
+      profitability_status: null, current_profit: null, price_assessments: null, total_cost_per_batch: null,
+    });
+    const fixed = await h.call('PUT', `/v1/recipes/${akara.id}/pricing`, { token: consultant.token, body: { rowVersion: bad.body.pricing.row_version, evaluatedPriceType: 'rounded' } });
+    expect(fixed.body.pricing.suggested_price).toBe('367.6471');
+  });
+});
+
+describe('M7: shared packaging items', () => {
+  it('changing one container price updates every recipe that uses it and lists them as recalculated', async () => {
+    const bowl = await h.call('POST', `${B()}/packaging-items`, { token: consultant.token, body: { name: 'Takeaway bowl', purchaseUnit: 'sleeve', unitsPerPack: '50', price: '5000', supplier: 'Idumota' } });
+    expect(bowl.status).toBe(201);
+    expect(bowl.body.cost_per_unit).toBe('100.000000');
+    expect((await h.call('POST', `${B()}/packaging-items`, { token: consultant.token, body: { name: 'takeaway bowl', unitsPerPack: '10', price: '1' } })).status).toBe(409);
+    expect((await h.call('GET', '/v1/me/packaging-items', { token: A.clientToken })).status).toBe(404);
+
+    const salt = await ingredient({ name: 'Salt', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '1000' });
+    const line = [{ ingredientId: salt.body.ingredient.id, qty: '100', unit: 'g' }];
+    const pack = (qty: string) => ({ directCosts: [{ kind: 'packaging', description: 'Takeaway bowl', qty, packagingItemId: bowl.body.id }] });
+    const one = await recipeWith('Bowl meal', line, pack('1'));
+    const two = await recipeWith('Family bowl', line, pack('2'));
+    expect(one.body.recipe).toMatchObject({ packaging_cost: '100.0000', direct_cost_per_unit: '200.0000' });
+    expect(two.body.recipe.packaging_cost).toBe('200.0000');
+    // Labour cannot borrow a packaging record.
+    expect((await recipeWith('Wrong kind', line, { directCosts: [{ kind: 'labour', description: 'x', qty: '1', packagingItemId: bowl.body.id }] })).status).toBe(400);
+
+    const dearer = await h.call('PATCH', `/v1/packaging-items/${bowl.body.id}`, { token: consultant.token, body: { rowVersion: bowl.body.row_version, price: '6000' } });
+    expect(dearer.status).toBe(200);
+    expect(dearer.body.packagingItem.cost_per_unit).toBe('120.000000');
+    expect(dearer.body.recipes.map((r: any) => r.name)).toEqual(['Bowl meal', 'Family bowl']);
+    expect(dearer.body.recalculated.filter((r: any) => r.entity === 'recipes' && r.ok).map((r: any) => r.id).sort()).toEqual([one.body.recipe.id, two.body.recipe.id].sort());
+    expect((await h.call('GET', `/v1/recipes/${one.body.recipe.id}`, { token: consultant.token })).body).toMatchObject({ packaging_cost: '120.0000', direct_cost_per_unit: '220.0000' });
+    expect((await h.call('GET', `/v1/recipes/${two.body.recipe.id}`, { token: consultant.token })).body.packaging_cost).toBe('240.0000');
+
+    const list = await h.call('GET', `${B()}/packaging-items`, { token: consultant.token });
+    expect(list.body.items[0]).toMatchObject({ name: 'Takeaway bowl', used_in_recipes: 2 });
+    // In use, so it cannot be retired from under the recipes.
+    expect((await h.call('POST', `/v1/packaging_items/${bowl.body.id}/retire`, { token: consultant.token, body: {} })).body.code).toBe('IN_USE');
+  });
+});
+
+describe('L15: sales performance over a range of months', () => {
+  it('accepts a from-to range and adds the months together', async () => {
+    const csv = 'period,product,qty_sold,revenue\n2026-09,Fried yam,5,10000\n';
+    expect((await h.call('POST', `${B()}/sales/import`, { token: consultant.token, headers: { 'content-type': 'text/csv' }, payload: csv })).status).toBe(201);
+    const month = await h.call('GET', `${B()}/analysis/sales-performance?period=2026-08`, { token: consultant.token });
+    const range = await h.call('GET', `${B()}/analysis/sales-performance?period=2026-08&toPeriod=2026-09`, { token: consultant.token });
+    expect(range.body).toMatchObject({ period: '2026-08', toPeriod: '2026-09' });
+    expect(Number(range.body.totalRevenue)).toBe(Number(month.body.totalRevenue) + 10000);
+    expect(range.body.items.find((i: any) => i.name === 'Fried yam').qtySold).toBe('15');
+    expect((await h.call('GET', `${B()}/analysis/sales-performance?period=2026-09&toPeriod=2026-08`, { token: consultant.token })).status).toBe(400);
+  });
+});
+
+describe('L17: expense frequencies', () => {
+  it('daily, fortnightly and one-off each carry a monthly equivalent, and a one-off counts in its own month only', async () => {
+    const add = async (description: string, amount: string, frequency: string) =>
+      (await h.call('POST', `${B()}/expenses`, { token: consultant.token, body: { description, amount, frequency, period: '2026-06', classification: 'direct', costBehaviour: 'fixed' } })).body;
+    expect((await add('Security guard', '1200', 'daily')).monthly_amount).toBe('36500.0000');
+    expect((await add('Waste collection', '6000', 'fortnightly')).monthly_amount).toBe('13000.0000');
+    expect((await add('Signboard', '90000', 'one_off')).monthly_amount).toBe('90000.0000');
+    expect((await h.call('POST', `${B()}/expenses`, { token: consultant.token, body: { description: 'x', amount: '1', frequency: 'hourly', period: '2026-06', classification: 'direct' } })).status).toBe(400);
+    const fixed = async (period: string) => (await h.call('GET', `${B()}/analysis/break-even?period=${period}`, { token: consultant.token })).body.recordedFixedCosts;
+    expect(await fixed('2026-06')).toBe('139500.00');
+    expect(await fixed('2026-07')).toBe('49500.00');
+  });
+});

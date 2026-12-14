@@ -68,6 +68,10 @@ export async function recalculate(q: Queryable, businessId: string, changed: Cha
     recipeIds = [changed.recipeId];
     pricingOnly = true;
   } else {
+    // Costed recipes from before pricing rows were created automatically get theirs now (fix list L8).
+    await q.query(
+      `INSERT INTO pricing (business_id, recipe_id) SELECT business_id, id FROM recipes
+       WHERE business_id = $1 AND direct_cost_per_unit IS NOT NULL AND archived_at IS NULL ON CONFLICT (recipe_id) DO NOTHING`, [businessId]);
     recipeIds = (await q.query<{ recipe_id: string }>('SELECT recipe_id FROM pricing WHERE business_id = $1', [businessId])).rows.map((r) => r.recipe_id);
     pricingOnly = true;
   }
@@ -78,7 +82,13 @@ export async function recalculate(q: Queryable, businessId: string, changed: Cha
 
   const rate = await approvedOverheadRate(q, businessId);
   for (const rid of recipeIds) {
-    if (!pricingOnly) out.push(await recalcRecipe(q, rid));
+    if (!pricingOnly) {
+      const costed = await recalcRecipe(q, rid);
+      out.push(costed);
+      // Fix list L8: a recipe gets its suggested price as soon as it has a cost, at the default
+      // 20% target margin (the column default), without waiting for someone to save one.
+      if (costed.ok) await q.query('INSERT INTO pricing (business_id, recipe_id) VALUES ($1, $2) ON CONFLICT (recipe_id) DO NOTHING', [businessId, rid]);
+    }
     const p = await recalcPricing(q, rid, rate);
     if (p) out.push(p);
   }
@@ -196,8 +206,14 @@ async function recalcRecipe(q: Queryable, id: string): Promise<RecalculatedOutpu
       lineCosts.push(cost);
       await q.query('UPDATE recipe_lines SET line_cost = $2 WHERE id = $1', [l.id, money(cost)]);
     }
-    const items = (await q.query('SELECT id, kind, qty, unit_cost FROM direct_cost_items WHERE recipe_id = $1', [id])).rows;
-    const amount = (i: any) => new D(i.qty).times(i.unit_cost);
+    const items = (
+      await q.query(
+        `SELECT d.id, d.kind, d.qty, d.unit_cost, k.price AS item_price, k.pack_count AS item_packs, k.units_per_pack AS item_units
+         FROM direct_cost_items d LEFT JOIN packaging_items k ON k.id = d.packaging_item_id WHERE d.recipe_id = $1`, [id])
+    ).rows;
+    // A line that points at a shared packaging item is costed from that item's purchase, at full precision (§2.3.3).
+    const amount = (i: any) =>
+      new D(i.qty).times(i.item_price !== null ? must(costPerStandardUnit(i.item_price, i.item_packs, i.item_units), 'packaging') : i.unit_cost);
     const direct = must(
       totalDirectCost({
         ingredients: lineCosts,
@@ -234,7 +250,7 @@ async function recalcRecipe(q: Queryable, id: string): Promise<RecalculatedOutpu
 async function recalcPricing(q: Queryable, recipeId: string, rate: string | null): Promise<RecalculatedOutput | null> {
   const p = (await q.query('SELECT * FROM pricing WHERE recipe_id = $1', [recipeId])).rows[0];
   if (!p) return null;
-  const r = (await q.query('SELECT direct_cost_per_unit, ingredient_cost_per_unit, packaging_cost_per_unit, stale, status FROM recipes WHERE id = $1', [recipeId])).rows[0];
+  const r = (await q.query('SELECT direct_cost_per_unit, ingredient_cost_per_unit, packaging_cost_per_unit, expected_saleable_output, stale, status FROM recipes WHERE id = $1', [recipeId])).rows[0];
   try {
     if (!r || r.direct_cost_per_unit === null || r.stale) {
       throw new CalcError([{ code: 'RECIPE_NOT_COSTED', message: 'The recipe cost must be calculated first' }]);
@@ -267,6 +283,29 @@ async function recalcPricing(q: Queryable, recipeId: string, rate: string | null
     if (r.status === 'approved' && p.suggested_price !== null && money(suggested) !== String(p.suggested_price)) {
       await q.query('UPDATE recipes SET changed_since_approval = true WHERE id = $1', [recipeId]);
     }
+    // Fix list M5: the same full breakdown at each price, so they can be read side by side
+    // whichever one is being assessed. Nothing here changes the assessed price.
+    const assess = (price: Dec | string | null) => {
+      if (price === null || !new D(price).gt(0)) return null;
+      const pb = must(priceBreakdown(price, direct, rate), 'price breakdown');
+      const total = new D(direct).plus(pb.overhead);
+      const m = must(actualMargin(price, total));
+      return {
+        price: money(new D(price)), overhead: money(pb.overhead), totalCost: money(total), profit: money(pb.profit),
+        marginPct: m.toFixed(4), foodCostPct: must(foodCostPercent(r.ingredient_cost_per_unit, price)).toFixed(4),
+        packagingCostPct: must(costPercent(r.packaging_cost_per_unit ?? 0, price)).toFixed(4),
+        overheadPct: must(costPercent(pb.overhead, price)).toFixed(4),
+        directCostPct: must(costPercent(direct, price)).toFixed(4),
+        totalCostPct: must(costPercent(total, price)).toFixed(4),
+        status: must(profitability(price, total)).status, marginStatus: must(marginStatus(m, p.target_margin)),
+      };
+    };
+    const assessments = {
+      suggested: assess(roundMoney(suggested, 2)), rounded: assess(rounded),
+      current: assess(p.current_price), proposed: assess(p.proposed_price),
+    };
+    // Fix list M13: per-unit figures times the saleable output (§2.5.5).
+    const output = new D(r.expected_saleable_output);
     // The same verdict at today's selling price, when one is recorded.
     let current: (string | null)[] = [null, null, null, null, null];
     if (p.current_price !== null && new D(p.current_price).gt(0)) {
@@ -283,15 +322,26 @@ async function recalcPricing(q: Queryable, recipeId: string, rate: string | null
          overhead_amount = $6, total_cost = $7, profit = $8, actual_margin_pct = $9, food_cost_pct = $10,
          profitability_status = $11, current_overhead_amount = $12, current_total_cost = $13, current_profit = $14,
          current_margin_pct = $15, current_status = $16, packaging_cost_pct = $17, overhead_pct = $18, direct_cost_pct = $19,
-         total_cost_pct = $20, margin_status = $21, calc_errors = NULL, stale = false, calculated_at = now() WHERE id = $1`,
+         total_cost_pct = $20, margin_status = $21, price_assessments = $22, overhead_per_batch = $23, total_cost_per_batch = $24,
+         calc_errors = NULL, stale = false, calculated_at = now() WHERE id = $1`,
       [p.id, money(suggested), money(new D(rounded)), money(new D(evaluated)), rate, money(b.overhead), money(totalCost),
        money(b.profit), margin.toFixed(4), food.toFixed(4), status.status, ...current,
-       packPct.toFixed(4), overheadPct.toFixed(4), directPct.toFixed(4), totalPct.toFixed(4), target],
+       packPct.toFixed(4), overheadPct.toFixed(4), directPct.toFixed(4), totalPct.toFixed(4), target,
+       JSON.stringify(assessments), money(b.overhead.times(output)), money(totalCost.times(output))],
     );
     return { entity: 'pricing', id: p.id, ok: true };
   } catch (err) {
     if (!(err instanceof CalcError)) throw err;
-    await q.query('UPDATE pricing SET calc_errors = $2 WHERE id = $1', [p.id, JSON.stringify(err.errors)]);
+    // An approved costing that had a price and now has none has moved (§2.9.5).
+    if (p.suggested_price !== null) await q.query(`UPDATE recipes SET changed_since_approval = true WHERE id = $1 AND status = 'approved'`, [recipeId]);
+    // Fix list L9: no earlier figure is left standing beside the error.
+    await q.query(
+      `UPDATE pricing SET calc_errors = $2, suggested_price = NULL, rounded_price = NULL, evaluated_price = NULL, overhead_rate = NULL,
+         overhead_amount = NULL, total_cost = NULL, profit = NULL, actual_margin_pct = NULL, food_cost_pct = NULL, profitability_status = NULL,
+         current_overhead_amount = NULL, current_total_cost = NULL, current_profit = NULL, current_margin_pct = NULL, current_status = NULL,
+         packaging_cost_pct = NULL, overhead_pct = NULL, direct_cost_pct = NULL, total_cost_pct = NULL, margin_status = NULL,
+         price_assessments = NULL, overhead_per_batch = NULL, total_cost_per_batch = NULL WHERE id = $1`,
+      [p.id, JSON.stringify(err.errors)]);
     return { entity: 'pricing', id: p.id, ok: false, errors: err.errors };
   }
 }

@@ -21,6 +21,9 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
               p.actual_margin_pct, p.food_cost_pct, p.profitability_status, p.current_total_cost, p.current_profit,
               p.current_margin_pct, p.current_status, p.stale AS pricing_stale, p.calc_errors AS pricing_errors,
               p.packaging_cost_pct, p.overhead_pct, p.direct_cost_pct, p.total_cost_pct, p.margin_status,
+              p.price_assessments, p.overhead_per_batch, p.total_cost_per_batch,
+              -- false for the row made automatically at first costing, which nobody has priced yet
+              (p.created_by IS NOT NULL) AS pricing_set,
               r.description, r.packaging_cost_per_unit, r.changed_since_approval,
               -- L14: whether this costing was approved as it stands, or is still work in progress
               CASE WHEN r.status = 'approved' AND NOT r.changed_since_approval THEN 'approved'
@@ -79,7 +82,8 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const blockers = withDetail.flatMap((r) => {
     const reason = (e: any) => (Array.isArray(e) && e[0]?.message ? `: ${e[0].message}` : '');
     if (r.stale || r.calc_errors) return [`${r.name}: the cost is not calculated${reason(r.calc_errors)}`];
-    if (r.target_margin !== null && (r.pricing_stale || r.pricing_errors)) return [`${r.name}: the price is not calculated${reason(r.pricing_errors)}`];
+    // A product nobody has priced yet does not hold up a costing report; one that has been priced must calculate.
+    if (r.pricing_set && (r.pricing_stale || r.pricing_errors)) return [`${r.name}: the price is not calculated${reason(r.pricing_errors)}`];
     return [];
   });
 

@@ -90,15 +90,23 @@ export function totalDirectCost(input: DirectCostInput): Result<DirectCostBreakd
   });
 }
 
-export type ExpenseFrequency = 'weekly' | 'monthly' | 'quarterly' | 'annual';
+export type ExpenseFrequency = 'daily' | 'weekly' | 'fortnightly' | 'monthly' | 'quarterly' | 'annual' | 'one_off';
 
-/** §2.4.2 Monthly equivalent: annual ÷ 12, quarterly ÷ 3, weekly × 52 ÷ 12. */
+/**
+ * §2.4.2 Monthly equivalent: annual ÷ 12, quarterly ÷ 3, weekly × 52 ÷ 12,
+ * fortnightly × 26 ÷ 12, daily × 365 ÷ 12. A one-off cost counts in full in its own month.
+ */
 export function monthlyEquivalent(amount: Num, frequency: ExpenseFrequency): Result<Dec> {
   return guard(() => {
     const a = num(amount, 'amount', { min: 'zero' });
     switch (frequency) {
       case 'monthly':
+      case 'one_off':
         return ok(a);
+      case 'daily':
+        return ok(a.times(365).div(12));
+      case 'fortnightly':
+        return ok(a.times(26).div(12));
       case 'annual':
         return ok(a.div(12));
       case 'quarterly':

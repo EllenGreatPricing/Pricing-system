@@ -276,8 +276,11 @@ describe('sales and analysis (phase 3)', () => {
     const replaced = await importSales(A.id, csv(['2026-10,Stew,120,600000']), '?onDuplicate=replace');
     expect(replaced.body).toMatchObject({ imported: 1, replaced: 1 });
     const perf = await h.call('GET', `/v1/businesses/${A.id}/analysis/sales-performance?period=2026-10`, { token: h.superToken });
-    expect(perf.body.totalQty).toBe('120');
-    expect(perf.body.items[0]).toMatchObject({ name: 'Stew', averagePrice: '5000.00', revenueSharePct: '100.00' });
+    // The unmatched line is still money taken: it counts in the totals on its own line (fix list L15).
+    expect(perf.body.totalQty).toBe('125');
+    expect(perf.body).toMatchObject({ totalRevenue: '610000.00', matchedRevenue: '600000.00' });
+    expect(perf.body.items[0]).toMatchObject({ name: 'Stew', averagePrice: '5000.00', revenueSharePct: '98.36' });
+    expect(perf.body.unmatched).toEqual({ lines: 1, qtySold: '5', revenue: '10000.00', revenueSharePct: '1.64' });
     expect(perf.body.unmatchedSalesLines).toBe(1);
   });
 

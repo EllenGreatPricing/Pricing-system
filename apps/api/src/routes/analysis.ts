@@ -28,8 +28,8 @@ async function insertSale(q: Queryable, businessId: string, actor: string | null
   const match = (
     await q.query<{ id: string }>(
       s.productId
-        ? 'SELECT id FROM recipes WHERE id = $1 AND business_id = $2'
-        : 'SELECT id FROM recipes WHERE lower(name) = lower($1) AND business_id = $2 LIMIT 1',
+        ? 'SELECT id FROM recipes WHERE id = $1 AND business_id = $2 AND archived_at IS NULL'
+        : 'SELECT id FROM recipes WHERE lower(name) = lower($1) AND business_id = $2 AND archived_at IS NULL LIMIT 1',
       [s.productId ?? s.productName, businessId],
     )
   ).rows[0];
@@ -142,7 +142,7 @@ export function analysisRoutes(app: FastifyInstance, _deps: AppDeps) {
     const b = parse(z.object({ rowVersion, productId: uuid.nullable().optional(), reviewed: z.boolean().optional(), qtySold: nonNegative.optional(), revenue: nonNegative.optional() }), req.body);
     return req.tx(async (q) => {
       if (b.productId) {
-        const ok = (await q.query('SELECT 1 FROM recipes WHERE id = $1 AND business_id = $2', [b.productId, req.businessId])).rows.length;
+        const ok = (await q.query('SELECT 1 FROM recipes WHERE id = $1 AND business_id = $2 AND archived_at IS NULL', [b.productId, req.businessId])).rows.length;
         if (!ok) throw badRequest('Product not found', { productId: 'Unknown product' });
       }
       const live = (await q.query('SELECT voided_at FROM sales_summaries WHERE id = $1', [id])).rows[0];

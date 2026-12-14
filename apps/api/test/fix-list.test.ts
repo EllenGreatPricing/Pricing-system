@@ -9,6 +9,8 @@ import { setup, teardown, PASSWORD, type Harness } from './helpers';
 let h: Harness;
 let consultant: { id: string; token: string };
 let A: Awaited<ReturnType<Harness['activeBusiness']>>;
+let rentId: string;
+let rateId: string;
 
 beforeAll(async () => {
   h = await setup();
@@ -106,6 +108,8 @@ describe('H2: client export is built from an allowlist', () => {
       await h.call('PUT', `${B()}/licence`, { token: h.superToken, body: { startsOn: '2026-01-01', expiresOn: '2099-12-31', status: 'active', note: 'SECRET-LICENCE-NOTE' } }),
     ];
     expect(plant.map((p) => p.status)).toEqual([201, 201, 200, 201, 200]);
+    rentId = plant[1]!.body.id;
+    rateId = plant[3]!.body.overheadRate.id;
 
     const json = await fetchFile((await downloadExport('/v1/me/export', A.clientToken)).url!);
     const csv = await downloadExport('/v1/me/export', A.clientToken, { format: 'csv' });
@@ -171,5 +175,149 @@ describe('M3: line costs keep full precision', () => {
     const r = await recipeWith('Precision', [{ ingredientId: ing.id, qty: '3', unit: 'kg' }]);
     expect(r.body.recipe.lines[0].line_cost).toBe('100.0000');
     expect(r.body.recipe.direct_cost_per_unit).toBe('100.0000');
+  });
+});
+
+describe('M8, F3: retire and restore', () => {
+  let uncosted: any;
+  let reportId: string;
+
+  it('F3: an uncosted product blocks a report until it is retired, then the report names it as not included', async () => {
+    uncosted = (await recipeWith('Uncosted moi-moi', [])).body.recipe;
+    expect(uncosted.calc_errors[0].code).toBe('NO_INGREDIENTS');
+    const before = (await h.call('GET', `${B()}/analysis/dashboard?period=2026-11`, { token: consultant.token })).body.overview.products;
+    const report = await h.call('POST', '/v1/reports', { token: consultant.token, body: { businessId: A.id, type: 'costing', title: 'Costing report' } });
+    reportId = report.body.id;
+    const blocked = await h.call('POST', `/v1/reports/${reportId}/submit`, { token: consultant.token });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.fields.blockers).toContain('Uncosted moi-moi');
+
+    const retire = await h.call('POST', `/v1/recipes/${uncosted.id}/retire`, { token: consultant.token, body: { reason: 'Not sold any more' } });
+    expect(retire.status).toBe(200);
+    const submitted = await h.call('POST', `/v1/reports/${reportId}/submit`, { token: consultant.token });
+    expect(submitted.status).toBe(200);
+    expect(submitted.body.content.notIncluded).toEqual([{ name: 'Uncosted moi-moi', reason: 'Retired' }]);
+    expect(submitted.body.content.warnings.join(' ')).toContain('Uncosted moi-moi');
+    expect(submitted.body.content.recipes.map((r: any) => r.name)).not.toContain('Uncosted moi-moi');
+    // It no longer counts on the dashboard or shows in the list, for staff or the client.
+    expect((await h.call('GET', `${B()}/analysis/dashboard?period=2026-11`, { token: consultant.token })).body.overview.products).toBe(before - 1);
+    expect((await h.call('GET', `${B()}/recipes`, { token: consultant.token })).body.items.map((r: any) => r.name)).not.toContain('Uncosted moi-moi');
+    expect((await h.call('GET', '/v1/me/recipes', { token: A.clientToken })).body.items.map((r: any) => r.name)).not.toContain('Uncosted moi-moi');
+    expect((await h.call('GET', `${B()}/recipes?retired=true`, { token: consultant.token })).body.items.map((r: any) => r.name)).toEqual(['Uncosted moi-moi']);
+    const log = await h.call('GET', `/v1/audit?business_id=${A.id}&entity=recipes`, { token: h.superToken });
+    expect(log.body.items.find((e: any) => e.action === 'recipe.retire').after.reason).toBe('Not sold any more');
+  });
+
+  it('a retired record cannot be edited, and can be restored', async () => {
+    const current = (await h.call('GET', `/v1/recipes/${uncosted.id}`, { token: consultant.token })).body;
+    const edit = await h.call('PATCH', `/v1/recipes/${uncosted.id}`, { token: consultant.token, body: { rowVersion: current.row_version, name: 'Renamed' } });
+    expect(edit.status).toBe(409);
+    expect(edit.body.code).toBe('RETIRED');
+    expect((await h.call('POST', `/v1/recipes/${uncosted.id}/restore`, { token: consultant.token })).status).toBe(200);
+    expect((await h.call('GET', `${B()}/recipes`, { token: consultant.token })).body.items.map((r: any) => r.name)).toContain('Uncosted moi-moi');
+    await h.call('POST', `/v1/recipes/${uncosted.id}/retire`, { token: consultant.token }); // leave it out of later reports
+    // A client cannot retire anything.
+    expect((await h.call('POST', `/v1/recipes/${uncosted.id}/restore`, { token: A.clientToken })).status).toBe(403);
+  });
+
+  it('an ingredient a live recipe uses cannot be retired; expenses and competitor records can', async () => {
+    const ing = (await ingredient({ name: 'Onion', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '900' })).body.ingredient;
+    const r = (await recipeWith('Onion rings', [{ ingredientId: ing.id, qty: '100', unit: 'g' }])).body.recipe;
+    const refused = await h.call('POST', `/v1/ingredients/${ing.id}/retire`, { token: consultant.token });
+    expect(refused.status).toBe(409);
+    expect(refused.body.fields.recipes).toContain('Onion rings');
+    await h.call('POST', `/v1/recipes/${r.id}/retire`, { token: consultant.token });
+    expect((await h.call('POST', `/v1/ingredients/${ing.id}/retire`, { token: consultant.token })).status).toBe(200);
+    // The recipe cannot come back while its ingredient is retired.
+    expect((await h.call('POST', `/v1/recipes/${r.id}/restore`, { token: consultant.token })).status).toBe(409);
+    expect((await h.call('GET', `${B()}/ingredients`, { token: consultant.token })).body.items.map((i: any) => i.name)).not.toContain('Onion');
+
+    const exp = (await h.call('POST', `${B()}/expenses`, { token: consultant.token, body: { description: 'Old generator', amount: '5000', period: '2026-10', classification: 'overhead' } })).body;
+    expect((await h.call('POST', `/v1/expenses/${exp.id}/retire`, { token: consultant.token })).status).toBe(200);
+    expect((await h.call('GET', `${B()}/expenses`, { token: consultant.token })).body.items.map((e: any) => e.description)).not.toContain('Old generator');
+    expect((await h.call('GET', `${B()}/expenses?retired=true`, { token: consultant.token })).body.items.map((e: any) => e.description)).toEqual(['Old generator']);
+  });
+
+  it('L14: a report marks each costing approved or draft, and keeps the content of a rejected submission', async () => {
+    const report = (await h.call('GET', `/v1/reports/${reportId}`, { token: consultant.token })).body;
+    expect(report.content.recipes.every((r: any) => r.costing_status === 'draft')).toBe(true);
+    expect(report.content.warnings.join(' ')).toMatch(/not yet approved/);
+    const names = report.content.recipes.map((r: any) => r.name);
+    expect((await h.call('POST', `/v1/reports/${reportId}/reject`, { token: h.superToken, body: { reason: 'Check the stew' } })).status).toBe(200);
+    expect((await h.call('POST', `/v1/reports/${reportId}/submit`, { token: consultant.token })).body.version_no).toBe(2);
+    const kept = await h.call('GET', `/v1/reports/${reportId}/rejected-versions`, { token: consultant.token });
+    expect(kept.body.items).toHaveLength(1);
+    expect(kept.body.items[0]).toMatchObject({ version_no: 1, reason: 'Check the stew' });
+    expect(kept.body.items[0].content.recipes.map((r: any) => r.name)).toEqual(names);
+    expect((await h.call('GET', `/v1/reports/${reportId}/rejected-versions`, { token: A.clientToken })).status).toBe(403);
+  });
+});
+
+describe('U4: merging duplicate ingredients', () => {
+  it('merging two "Rice" records leaves one, with every recipe line pointing at it', async () => {
+    const keep = (await ingredient({ name: 'Rice', purchaseUnit: 'kg', qtyPerPack: '50', standardUnit: 'g', price: '90000' })).body.ingredient;
+    const dup = (await ingredient({ name: 'rice ', purchaseUnit: 'kg', qtyPerPack: '25', standardUnit: 'g', price: '46000' })).body.ingredient;
+    const r1 = (await recipeWith('Fried rice', [{ ingredientId: dup.id, qty: '1', unit: 'kg' }])).body.recipe;
+    const r2 = (await recipeWith('White rice', [{ ingredientId: keep.id, qty: '500', unit: 'g' }])).body.recipe;
+    expect(r1.lines[0].line_cost).toBe('1840.0000');
+    expect((await h.call('GET', `${B()}/ingredients/duplicates`, { token: consultant.token })).body.groups.map((g: any) => g.normalized)).toContain('rice');
+
+    const merged = await h.call('POST', `/v1/ingredients/${dup.id}/merge-into`, { token: consultant.token, body: { targetId: keep.id } });
+    expect(merged.status).toBe(200);
+    expect(merged.body.linesMoved).toBe(1);
+    expect((await h.call('GET', `${B()}/ingredients/duplicates`, { token: consultant.token })).body.groups.map((g: any) => g.normalized)).not.toContain('rice');
+    const live = (await h.call('GET', `${B()}/ingredients?search=rice`, { token: consultant.token })).body.items.filter((i: any) => i.name.trim().toLowerCase() === 'rice');
+    expect(live.map((i: any) => i.id)).toEqual([keep.id]);
+    for (const id of [r1.id, r2.id]) {
+      const recipe = (await h.call('GET', `/v1/recipes/${id}`, { token: consultant.token })).body;
+      expect(recipe.lines.map((l: any) => l.ingredient_id)).toEqual([keep.id]);
+    }
+    // Recosted at the kept record's price: 1 kg at 90,000 per 50 kg.
+    expect((await h.call('GET', `/v1/recipes/${r1.id}`, { token: consultant.token })).body.lines[0].line_cost).toBe('1800.0000');
+    const gone = (await h.call('GET', `${B()}/ingredients?retired=true`, { token: consultant.token })).body.items.find((i: any) => i.id === dup.id);
+    expect(gone.merged_into_id).toBe(keep.id);
+  });
+
+  it('refuses a merge that would leave a recipe line in a unit the kept ingredient cannot use', async () => {
+    const solid = (await ingredient({ name: 'Stock cube', purchaseUnit: 'pc', qtyPerPack: '50', standardUnit: 'pc', price: '2500' })).body.ingredient;
+    const liquid = (await ingredient({ name: 'Stock', purchaseUnit: 'l', qtyPerPack: '1', standardUnit: 'ml', price: '1000' })).body.ingredient;
+    await recipeWith('Broth', [{ ingredientId: liquid.id, qty: '200', unit: 'ml' }]);
+    const r = await h.call('POST', `/v1/ingredients/${liquid.id}/merge-into`, { token: consultant.token, body: { targetId: solid.id } });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('INCOMPATIBLE_UNITS');
+  });
+});
+
+describe('M6: an approved overhead rate whose inputs change', () => {
+  it('editing September rent flags the rate on the overhead list and on each recipe', async () => {
+    expect((await h.call('POST', `${B()}/overhead-rate/approve`, { token: consultant.token, body: { overheadRateId: rateId } })).status).toBe(200);
+    const recipes = () => h.call('GET', `${B()}/recipes`, { token: consultant.token });
+    expect((await recipes()).body.overheadRate).toMatchObject({ id: rateId, inputsChanged: false });
+
+    const rent = (await h.call('GET', `${B()}/expenses`, { token: consultant.token })).body.items.find((e: any) => e.id === rentId);
+    // A note is not an input: no flag.
+    const note = await h.call('PATCH', `/v1/expenses/${rentId}`, { token: consultant.token, body: { rowVersion: rent.row_version, notes: 'Landlord called' } });
+    expect(note.body.overheadRateInputsChanged).toBe(false);
+    const edit = await h.call('PATCH', `/v1/expenses/${rentId}`, { token: consultant.token, body: { rowVersion: note.body.row_version, amount: '120000' } });
+    expect(edit.body.overheadRateInputsChanged).toBe(true);
+
+    const rates = (await h.call('GET', `${B()}/overhead-rates`, { token: consultant.token })).body.items;
+    expect(rates.find((r: any) => r.id === rateId).inputs_changed_at).not.toBeNull();
+    const list = await recipes();
+    expect(list.body.overheadRate.inputsChanged).toBe(true);
+    expect((await h.call('GET', `/v1/recipes/${list.body.items[0].id}`, { token: consultant.token })).body.overheadRate.inputsChanged).toBe(true);
+    // The old rate stays in use until a new one is approved.
+    expect(list.body.overheadRate.rate).toBe('0.100000');
+
+    const next = await h.call('POST', `${B()}/overhead-rate/calculate`, { token: consultant.token, body: { fromPeriod: '2026-09', toPeriod: '2026-09' } });
+    await h.call('POST', `${B()}/overhead-rate/approve`, { token: consultant.token, body: { overheadRateId: next.body.overheadRate.id } });
+    expect((await recipes()).body.overheadRate).toMatchObject({ rate: '0.120000', inputsChanged: false });
+  });
+
+  it('a change outside the rate period raises no flag; revenue inside it does', async () => {
+    const outside = await h.call('POST', `${B()}/expenses`, { token: consultant.token, body: { description: 'December diesel', amount: '9000', period: '2026-12', classification: 'overhead' } });
+    expect(outside.body.overheadRateInputsChanged).toBe(false);
+    const revenue = await h.call('PUT', `${B()}/revenue/2026-09`, { token: consultant.token, body: { revenue: '1200000' } });
+    expect(revenue.body.overheadRateInputsChanged).toBe(true);
   });
 });

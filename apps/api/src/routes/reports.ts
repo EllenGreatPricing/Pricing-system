@@ -172,6 +172,13 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       const id = (req.params as { id: string }).id;
       const r = await lockReport(q, id);
       expectStatus(r, ['review'], 'reject');
+      // L14: the figures that were reviewed and turned down are kept as their own version,
+      // because resubmitting replaces the report's working content.
+      await q.query(
+        `INSERT INTO versions (business_id, entity, entity_id, version_no, snapshot, engine_version, approved_by)
+         VALUES ($1, 'reports_rejected', $2, $3, $4, $5, $6)`,
+        [req.businessId, id, r.version_no, JSON.stringify({ reason: body.reason, content: r.content }), r.content?.engineVersion ?? ENGINE_VERSION, req.auditActor().actorId],
+      );
       const after = (
         await q.query(`UPDATE reports SET status = 'rejected', rejection_reason = $2, reviewed_by = $3 WHERE id = $1 RETURNING *`, [id, body.reason, req.auditActor().actorId])
       ).rows[0];
@@ -211,6 +218,23 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
           `SELECT r.id, r.version_no, r.status, r.approved_by, r.approved_at, r.released_at, r.snapshot_version_id, v.engine_version
            FROM reports r LEFT JOIN versions v ON v.id = r.snapshot_version_id
            WHERE r.series_id = (SELECT series_id FROM reports WHERE id = $1) ORDER BY r.version_no`,
+          [(req.params as { id: string }).id],
+        )
+      ).rows,
+    })),
+  );
+
+  // Content that was submitted for review and rejected, newest first (L14). Staff only.
+  route(app, 'GET', '/v1/reports/:id/rejected-versions', REPORT, async (req) =>
+    req.tx(async (q) => ({
+      items: (
+        await q.query(
+          `SELECT v.id, v.entity_id AS report_id, v.version_no, v.approved_at AS rejected_at, v.approved_by AS rejected_by,
+                  v.snapshot->>'reason' AS reason, v.snapshot->'content' AS content
+           FROM versions v
+           WHERE v.entity = 'reports_rejected'
+             AND v.entity_id IN (SELECT id FROM reports WHERE series_id = (SELECT series_id FROM reports WHERE id = $1))
+           ORDER BY v.approved_at DESC`,
           [(req.params as { id: string }).id],
         )
       ).rows,

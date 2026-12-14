@@ -42,7 +42,7 @@ export async function salesLines(q: Queryable, businessId: string, period: strin
       `SELECT s.product_id, r.name, r.category, sum(s.qty_sold)::text AS qty, sum(s.revenue)::text AS revenue,
               bool_and(s.reviewed) AS reviewed, r.direct_cost_per_unit, r.stale
        FROM sales_summaries s JOIN recipes r ON r.id = s.product_id
-       WHERE s.business_id = $1 AND s.period = $2 AND s.matched AND s.voided_at IS NULL
+       WHERE s.business_id = $1 AND s.period = $2 AND s.matched AND s.voided_at IS NULL AND r.archived_at IS NULL
          AND ($3::text IS NULL OR r.category = $3) AND ($4::uuid IS NULL OR r.id = $4)
        GROUP BY s.product_id, r.name, r.category, r.direct_cost_per_unit, r.stale
        ORDER BY lower(r.name)`,
@@ -79,7 +79,7 @@ export async function fixedCostsFor(q: Queryable, businessId: string, period: st
   const t = (
     await q.query<{ t: string }>(
       `SELECT COALESCE(sum(COALESCE(e.monthly_amount, e.amount)), 0)::text AS t FROM expenses e
-       WHERE e.business_id = $1 AND e.cost_behaviour = 'fixed' AND ${expenseAppliesSql('e', '$2')}`,
+       WHERE e.business_id = $1 AND e.cost_behaviour = 'fixed' AND e.archived_at IS NULL AND ${expenseAppliesSql('e', '$2')}`,
       [businessId, period],
     )
   ).rows[0]!.t;
@@ -297,7 +297,7 @@ export async function dashboardFor(q: Queryable, businessId: string, period: str
               p.id AS pricing_id, p.stale AS pricing_stale, p.suggested_price, p.current_price, p.proposed_price,
               p.evaluated_price, p.profitability_status, p.current_status
        FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id
-       WHERE r.business_id = $1 AND ($2::text IS NULL OR r.category = $2) AND ($3::uuid IS NULL OR r.id = $3)
+       WHERE r.business_id = $1 AND r.archived_at IS NULL AND ($2::text IS NULL OR r.category = $2) AND ($3::uuid IS NULL OR r.id = $3)
        ORDER BY lower(r.name)`,
       [businessId, filter.category ?? null, filter.productId ?? null],
     )
@@ -319,7 +319,7 @@ export async function dashboardFor(q: Queryable, businessId: string, period: str
   const named = (ids: string[]) => ids.map((id) => ({ productId: id, name: contrib.items.find((i) => i.productId === id)?.name ?? sales.items.find((i) => i.productId === id)?.name }));
   const margins = contrib.items.filter((i) => i.contributionMarginPct).map((i) => new D(i.contributionMarginPct!));
   const categories = (
-    await q.query<{ category: string }>(`SELECT DISTINCT category FROM recipes WHERE business_id = $1 AND category IS NOT NULL AND category <> '' ORDER BY 1`, [businessId])
+    await q.query<{ category: string }>(`SELECT DISTINCT category FROM recipes WHERE business_id = $1 AND archived_at IS NULL AND category IS NOT NULL AND category <> '' ORDER BY 1`, [businessId])
   ).rows.map((r) => r.category);
 
   return {

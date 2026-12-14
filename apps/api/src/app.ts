@@ -8,7 +8,7 @@ import { TokenService } from './auth/tokens';
 import { registerGuard, route } from './guard';
 import { AppError } from './errors';
 import { createStorage, type Storage } from './lib/storage';
-import { OutboxMailer, type Mailer } from './lib/mailer';
+import { createMailer, type Mailer } from './lib/mailer';
 import { JobQueue } from './services/export';
 import { authRoutes } from './routes/auth';
 import { staffRoutes } from './routes/staff';
@@ -44,7 +44,7 @@ export async function buildApp(opts: {
     config: opts.config,
     db: opts.db,
     tokens: new TokenService(opts.config.JWT_SECRET),
-    mailer: opts.mailer ?? new OutboxMailer((m) => app.log.info(m)),
+    mailer: opts.mailer ?? createMailer(opts.config, { info: (m) => app.log.info(m), error: (o, m) => app.log.error(o, m) }),
     storage: opts.storage ?? createStorage(opts.config),
     queue: new JobQueue((err) => app.log.error({ err }, 'background job failed')),
   };
@@ -93,6 +93,12 @@ export async function buildApp(opts: {
 
   registerGuard(app, deps.db, deps.tokens, opts.config);
   route(app, 'GET', '/health', { auth: 'public' }, async () => ({ ok: true }));
+  // What the screens need to know before anyone signs in. Nothing here is secret.
+  route(app, 'GET', '/v1/config', { auth: 'public' }, async () => ({
+    emailEnabled: deps.mailer.enabled,
+    timezone: opts.config.APP_TIMEZONE,
+    supportContact: opts.config.SUPPORT_CONTACT ?? null,
+  }));
   authRoutes(app, deps);
   staffRoutes(app, deps);
   businessRoutes(app, deps);

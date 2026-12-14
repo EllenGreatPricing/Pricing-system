@@ -8,6 +8,7 @@ import { randomToken } from '../lib/crypto';
 import { paging, parse, rowVersion } from '../lib/validate';
 import { patchRow } from '../lib/rows';
 import { createPasswordToken } from './auth';
+import { sendEmail } from '../lib/notify';
 import { conflict, forbidden, notFound } from '../errors';
 
 const SUPER = { auth: 'staff', roles: ['super_admin'] } as const;
@@ -52,15 +53,32 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       ).rows[0];
       const token = await createPasswordToken(q, 'staff', s.id, 72);
       await audit(q, { ...req.auditActor(), action: 'staff.create', entity: 'staff_accounts', entityId: s.id, after: s });
-      await mailer.send({
+      const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+      const mail = await sendEmail(q, mailer, {
         to: body.email,
         template: 'staff_invite',
         subject: 'Your staff account',
-        text: `Set your password: ${config.APP_BASE_URL}/reset-password?token=${token} (valid for 72 hours)`,
+        text: `Set your password: ${url} (valid for 72 hours)`,
       });
-      return s;
+      // When no email went out, the SuperAdmin passes the link on by hand.
+      return { ...s, emailDelivered: mail.delivered, setPasswordUrl: mail.delivered ? null : url, linkValidHours: 72 };
     });
     return reply.code(201).send(row);
+  });
+
+  // A fresh set-password link: for an invitation that expired or never arrived, or a forgotten password.
+  route(app, 'POST', '/v1/staff/:id/password-link', SUPER, async (req) => {
+    const { id } = req.params as { id: string };
+    return req.tx(async (q) => {
+      const target = (await q.query('SELECT id, email, status FROM staff_accounts WHERE id = $1', [id])).rows[0];
+      if (!target) throw notFound('Staff account');
+      if (target.status !== 'active') throw conflict('Reactivate this account before sending a link', 'INVALID_TRANSITION');
+      const token = await createPasswordToken(q, 'staff', id, 72);
+      const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+      const mail = await sendEmail(q, mailer, { to: target.email, template: 'password_reset', subject: 'Set your password', text: `Set your password: ${url} (valid for 72 hours)` });
+      await audit(q, { ...req.auditActor(), action: 'staff.password_link', entity: 'staff_accounts', entityId: id, after: { emailDelivered: mail.delivered } });
+      return { emailDelivered: mail.delivered, setPasswordUrl: mail.delivered ? null : url, linkValidHours: 72 };
+    });
   });
 
   route(app, 'PATCH', '/v1/staff/:id', SUPER, async (req) => {

@@ -1,18 +1,87 @@
+import nodemailer from 'nodemailer';
+import type { Config } from '../config';
+
 export type Mail = { to: string; template: string; subject: string; text: string };
 
+/**
+ * What happened to a message. Only `sent` means it left for the recipient's inbox;
+ * screens word themselves from this and never say "emailed" otherwise.
+ */
+export type MailResult = { status: 'sent' | 'failed' | 'skipped'; delivered: boolean };
+
 export interface Mailer {
-  send(mail: Mail): Promise<void>;
+  /** Whether this system sends email at all. False means links are copied from the screen. */
+  readonly enabled: boolean;
+  send(mail: Mail): Promise<MailResult>;
 }
 
+const SENT: MailResult = { status: 'sent', delivered: true };
+const SKIPPED: MailResult = { status: 'skipped', delivered: false };
+const FAILED: MailResult = { status: 'failed', delivered: false };
+
 /**
- * Development and test mailer: keeps an outbox in memory and logs. Swap for a
- * provider-backed mailer (SES, Postmark, Resend...) in staging/production.
+ * Development and test mailer: keeps an outbox in memory and logs the subject line.
+ * Nothing leaves the machine, so it reports messages as not delivered unless a test
+ * asks it to stand in for a working provider.
  */
 export class OutboxMailer implements Mailer {
   outbox: Mail[] = [];
-  constructor(private log: (m: string) => void = () => {}) {}
+  enabled: boolean;
+  constructor(
+    private log: (m: string) => void = () => {},
+    opts: { delivers?: boolean } = {},
+  ) {
+    this.enabled = opts.delivers ?? false;
+  }
   async send(mail: Mail) {
     this.outbox.push(mail);
     this.log(`[mail] to=${mail.to} template=${mail.template} subject="${mail.subject}"`);
+    return this.enabled ? SENT : SKIPPED;
   }
+}
+
+/** Email switched off on purpose (MAIL_DRIVER=off): staff copy each link from the screen. */
+export class OffMailer implements Mailer {
+  readonly enabled = false;
+  async send() {
+    return SKIPPED;
+  }
+}
+
+/** Any provider that speaks SMTP (Brevo, Postmark, SES, Resend, Google Workspace...). */
+export class SmtpMailer implements Mailer {
+  readonly enabled = true;
+  private transport: nodemailer.Transporter;
+  constructor(
+    private opts: { host: string; port: number; secure: boolean; user?: string; password?: string; from: string },
+    private onError: (err: unknown, mail: Mail) => void = () => {},
+  ) {
+    this.transport = nodemailer.createTransport({
+      host: opts.host,
+      port: opts.port,
+      secure: opts.secure,
+      auth: opts.user ? { user: opts.user, pass: opts.password ?? '' } : undefined,
+    });
+  }
+  async send(mail: Mail) {
+    try {
+      await this.transport.sendMail({ from: this.opts.from, to: mail.to, subject: mail.subject, text: mail.text });
+      return SENT;
+    } catch (err) {
+      // A failed message never fails the action that triggered it: the caller shows the link instead.
+      this.onError(err, mail);
+      return FAILED;
+    }
+  }
+}
+
+export function createMailer(cfg: Config, log: { info(m: string): void; error(o: unknown, m: string): void }): Mailer {
+  if (cfg.MAIL_DRIVER === 'smtp') {
+    return new SmtpMailer(
+      { host: cfg.SMTP_HOST!, port: cfg.SMTP_PORT, secure: cfg.SMTP_SECURE ?? cfg.SMTP_PORT === 465, user: cfg.SMTP_USER, password: cfg.SMTP_PASSWORD, from: cfg.MAIL_FROM! },
+      (err, mail) => log.error({ err, template: mail.template }, 'email could not be sent'),
+    );
+  }
+  if (cfg.MAIL_DRIVER === 'off') return new OffMailer();
+  return new OutboxMailer((m) => log.info(m));
 }

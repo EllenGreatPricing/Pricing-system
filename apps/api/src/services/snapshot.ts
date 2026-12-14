@@ -65,7 +65,8 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const ingredients = (
     await q.query(
       `SELECT name, category, purchase_unit, pack_count, qty_per_pack, standard_unit, price, price_date, purchased_std_qty,
-              cost_per_standard_unit, usable_qty, yield_pct, loss_pct, yield_method, usable_unit_cost, costing_method, supplier
+              cost_per_standard_unit, usable_qty, yield_pct, loss_pct, yield_method, usable_unit_cost, costing_method, supplier,
+              custom_unit, custom_unit_qty, custom_unit_content
        FROM ingredients WHERE business_id = $1 ORDER BY lower(name)`,
       [businessId],
     )

@@ -10,6 +10,7 @@ import { newTotpSecret, otpauthUrl, verifyTotp } from '../auth/totp';
 import { audit } from '../lib/audit';
 import { randomToken, sha256 } from '../lib/crypto';
 import { parse } from '../lib/validate';
+import { sendEmail } from '../lib/notify';
 import { AppError, unauthorized } from '../errors';
 
 const credentials = z.object({ email: z.string().email().max(320), password: z.string().min(1).max(200) });
@@ -231,15 +232,20 @@ export function authRoutes(app: FastifyInstance, deps: AppDeps) {
       await audit(q, { actorType: 'anonymous', actorId: acct?.id ?? null, action: 'password.forgot', after: { accountType: body.accountType }, outcome: acct ? 'success' : 'denied', ip: req.ip });
       if (!acct) return;
       const token = await createPasswordToken(q, body.accountType, acct.id, 1);
-      await mailer.send({
+      await sendEmail(q, mailer, {
         to: body.email,
         template: 'password_reset',
         subject: 'Reset your password',
         text: `Reset your password: ${config.APP_BASE_URL}/reset-password?token=${token} (valid for 1 hour)`,
       });
     });
-    // Same answer whether or not the account exists.
-    return reply.code(202).send({ message: 'If that account exists, a reset link has been sent.' });
+    // Same answer whether or not the account exists. Whether this system sends email at all is not a secret.
+    return reply.code(202).send({
+      emailEnabled: mailer.enabled,
+      message: mailer.enabled
+        ? 'If that account exists, a reset link has been sent.'
+        : 'This system does not send email. Ask your administrator for a new sign-in link.',
+    });
   });
 
   route(app, 'POST', '/v1/auth/password/reset', PUBLIC, async (req, reply) => {

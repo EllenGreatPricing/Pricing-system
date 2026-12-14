@@ -22,6 +22,7 @@
     "decimal.js": "^10.4.3",
     "fastify": "^5.4.0",
     "jose": "^6.0.11",
+    "nodemailer": "^7.0.13",
     "otpauth": "^9.4.0",
     "pg": "^8.16.0",
     "zod": "^3.25.67"
@@ -29,6 +30,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.4",
     "@types/node": "^22.15.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.15.4",
     "tsx": "^4.20.3",
     "typescript": "^5.8.3",

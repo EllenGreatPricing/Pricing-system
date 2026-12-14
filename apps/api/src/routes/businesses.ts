@@ -8,6 +8,7 @@ import { randomToken, sha256 } from '../lib/crypto';
 import { isoDate, paging, parse, rowVersion, uuid } from '../lib/validate';
 import { patchRow } from '../lib/rows';
 import { createPasswordToken } from './auth';
+import { sendEmail } from '../lib/notify';
 import { ENGAGEMENT_STATUSES, advanceEngagement, effectiveLicenceSql } from '../lib/engagement';
 import { badRequest, conflict, forbidden, notFound } from '../errors';
 
@@ -166,14 +167,12 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       ).rows[0];
       await advanceEngagement(q, req.businessId!, 'onboarding_initiated');
       const url = `${config.APP_BASE_URL}/onboarding?token=${token}`;
-      await q.query(
-        `INSERT INTO notifications (recipient_type, recipient, business_id, template, payload, status, sent_at)
-         VALUES ('email', $1, $2, 'onboarding_link', $3, 'sent', now())`,
-        [b.contact_email, req.businessId, JSON.stringify({ businessName: b.business_name, expiresAt: link.expires_at })],
-      );
-      await mailer.send({ to: b.contact_email, template: 'onboarding_link', subject: `Onboarding for ${b.business_name}`, text: `Start onboarding: ${url}` });
-      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'onboarding.link', entity: 'onboarding_links', entityId: link.id });
-      return { url, expiresAt: link.expires_at };
+      const mail = await sendEmail(q, mailer, {
+        to: b.contact_email, template: 'onboarding_link', subject: `Onboarding for ${b.business_name}`, text: `Start onboarding: ${url}`,
+        businessId: req.businessId, payload: { businessName: b.business_name, expiresAt: link.expires_at },
+      });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'onboarding.link', entity: 'onboarding_links', entityId: link.id, after: { emailDelivered: mail.delivered } });
+      return { url, expiresAt: link.expires_at, emailDelivered: mail.delivered, sentTo: b.contact_email };
     });
     return reply.code(201).send(result);
   });
@@ -184,7 +183,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     from: string[],
     to: string,
     access: { roles: ('super_admin' | 'admin')[]; perm?: 'can_manage_workspaces' },
-    extra?: (q: import('../db/types').Queryable, b: any) => Promise<void>,
+    extra?: (q: import('../db/types').Queryable, b: any, req: import('fastify').FastifyRequest) => Promise<Record<string, unknown> | void>,
   ) =>
     route(app, 'POST', `/v1/businesses/:id/${action}`, { auth: 'staff', business: BIZ, ...access }, async (req) =>
       req.tx(async (q) => {
@@ -193,7 +192,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
         if (!from.includes(b.workspace_status)) {
           throw conflict(`Cannot ${action} a workspace that is ${b.workspace_status}`, 'INVALID_TRANSITION');
         }
-        if (extra) await extra(q, b);
+        const more = extra ? await extra(q, b, req) : undefined;
         const after = (
           await q.query(
             `UPDATE businesses SET workspace_status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE NULL END
@@ -202,7 +201,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
           )
         ).rows[0];
         await audit(q, { ...req.auditActor(), businessId: req.businessId, action: `workspace.${action}`, entity: 'businesses', entityId: req.businessId, before: { workspace_status: b.workspace_status }, after: { workspace_status: to } });
-        return after;
+        return { ...after, ...(more ?? {}) };
       }),
     );
 
@@ -214,11 +213,15 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     await q.query('UPDATE onboarding_links SET used_at = now() WHERE business_id = $1 AND used_at IS NULL AND revoked_at IS NULL', [b.id]);
     const client = (await q.query('SELECT id, email FROM client_accounts WHERE business_id = $1', [b.id])).rows[0];
     await advanceEngagement(q, b.id, 'client_workspace_activated');
-    if (client) {
-      const token = await createPasswordToken(q, 'client', client.id, 24 * 7);
-      await mailer.send({ to: client.email, template: 'workspace_activated', subject: 'Your workspace is ready',
-        text: `Set your password to sign in: ${config.APP_BASE_URL}/reset-password?token=${token} (valid for 7 days)` });
-    }
+    if (!client) return;
+    const token = await createPasswordToken(q, 'client', client.id, 24 * 7);
+    const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+    const mail = await sendEmail(q, mailer, {
+      to: client.email, template: 'workspace_activated', subject: 'Your workspace is ready',
+      text: `Set your password to sign in: ${url} (valid for 7 days)`, businessId: b.id,
+    });
+    // When no email went out, whoever activated passes the link to the client by hand.
+    return { emailDelivered: mail.delivered, setPasswordUrl: mail.delivered ? null : url, sentTo: client.email, linkValidDays: 7 };
   });
   lifecycle('suspend', ['active'], 'suspended', manage);
   lifecycle('reactivate', ['suspended'], 'active', manage);
@@ -261,6 +264,23 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
           return after;
         }));
   }
+
+  // A fresh set-password link for the client: the activation link expired, never arrived, or the password is forgotten.
+  route(app, 'POST', '/v1/businesses/:id/client-account/password-link',
+    { auth: 'staff', roles: ['super_admin', 'admin'], perm: 'can_manage_workspaces', business: BIZ },
+    async (req) =>
+      req.tx(async (q) => {
+        const c = (await q.query('SELECT id, email, status FROM client_accounts WHERE business_id = $1', [req.businessId])).rows[0];
+        if (!c) throw notFound('Client account');
+        if (c.status === 'disabled') throw conflict('Enable the client account before sending a link', 'INVALID_TRANSITION');
+        const b = (await q.query('SELECT workspace_status FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+        if (b.workspace_status === 'pending') throw conflict('The client signs in after the workspace is activated', 'INVALID_TRANSITION');
+        const token = await createPasswordToken(q, 'client', c.id, 24 * 7);
+        const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+        const mail = await sendEmail(q, mailer, { to: c.email, template: 'password_reset', subject: 'Set your password', text: `Set your password to sign in: ${url} (valid for 7 days)`, businessId: req.businessId });
+        await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'client_account.password_link', entity: 'client_accounts', entityId: c.id, after: { emailDelivered: mail.delivered } });
+        return { emailDelivered: mail.delivered, setPasswordUrl: mail.delivered ? null : url, sentTo: c.email, linkValidDays: 7 };
+      }));
 
   // ── Licence (SuperAdmin) ─────────────────────────────────────────────
   route(app, 'PUT', '/v1/businesses/:id/licence', { auth: 'staff', roles: ['super_admin'], business: BIZ }, async (req) => {

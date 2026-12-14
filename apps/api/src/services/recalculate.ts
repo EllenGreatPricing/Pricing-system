@@ -17,6 +17,7 @@ import {
   totalDirectCost,
   usableUnitCost,
   yieldMetrics,
+  type CustomUnit,
   type Dec,
   type EngineError,
   type Result,
@@ -94,38 +95,58 @@ export async function approvedOverheadRate(q: Queryable, businessId: string): Pr
   return r?.rate ?? null;
 }
 
+type IngredientRow = {
+  price: string; pack_count: string; qty_per_pack: string; purchase_unit: string; standard_unit: string;
+  density_g_per_ml: string | null; costing_method: string; usable_qty: string | null; yield_pct: string | null;
+  custom_unit: string | null; custom_unit_qty: string | null; custom_unit_content: string | null;
+};
+
+const customUnit = (i: Pick<IngredientRow, 'custom_unit' | 'custom_unit_qty' | 'custom_unit_content'>): CustomUnit | null =>
+  i.custom_unit ? { name: i.custom_unit, qty: i.custom_unit_qty!, unit: i.custom_unit_content! } : null;
+
+/**
+ * An ingredient's unit costs at full precision, straight from its price and quantities.
+ * Recipes cost their lines from this, never from the rounded figure stored for display:
+ * with a small standard unit (mg) the stored six decimals would lose money (spec 2.10.5).
+ */
+function ingredientCosts(ing: IngredientRow) {
+  const density = ing.density_g_per_ml ?? undefined;
+  const custom = customUnit(ing);
+  // Price per purchase unit (e.g. per litre, or per carton), then per standard unit (e.g. per ml). §2.1.5
+  const perPurchaseUnit = must(costPerStandardUnit(ing.price, ing.pack_count, ing.qty_per_pack), 'pack cost');
+  const perStandard = must(convertUnitCost(perPurchaseUnit, ing.purchase_unit, ing.standard_unit, density, custom), 'unit conversion');
+  const purchasedStd = must(
+    convertUnit(new D(ing.pack_count).times(ing.qty_per_pack), ing.purchase_unit, ing.standard_unit, density, custom),
+    'unit conversion',
+  );
+  // §2.1.8 The method chosen on the record decides which cost recipes use.
+  let usable = perStandard;
+  let yieldPct: Dec | null = ing.yield_pct === null ? null : new D(ing.yield_pct);
+  if (ing.costing_method === 'direct_usable') {
+    if (ing.usable_qty === null) {
+      throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the usable quantity for direct usable costing', field: 'usable_qty' }]);
+    }
+    // Yield % = usable ÷ purchased × 100; refuses a usable quantity above what was bought. §2.1.6
+    yieldPct = must(yieldMetrics(purchasedStd, ing.usable_qty), 'yield').yieldPct;
+    usable = must(usableUnitCost(ing.price, ing.usable_qty), 'usable cost');
+  } else if (ing.costing_method === 'yield_adjusted') {
+    if (yieldPct === null) {
+      throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the yield percentage for yield-adjusted costing', field: 'yield_pct' }]);
+    }
+    if (yieldPct.lte(0) || yieldPct.gt(100)) {
+      throw new CalcError([{ code: 'INVALID_YIELD', message: 'Yield must be above 0% and no more than 100%', field: 'yield_pct' }]);
+    }
+    // Price ÷ usable quantity; the trimming loss is inside this cost and is never charged again. §2.1.6
+    usable = must(usableUnitCost(ing.price, purchasedStd.times(yieldPct).div(100)), 'yield');
+  }
+  return { perStandard, usable, purchasedStd, yieldPct, custom, density };
+}
+
 async function recalcIngredient(q: Queryable, id: string): Promise<RecalculatedOutput> {
   const ing = (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0];
   if (!ing) return { entity: 'ingredients', id, ok: false, errors: [{ code: 'NOT_FOUND', message: 'Ingredient not found' }] };
   try {
-    const density = ing.density_g_per_ml ?? undefined;
-    // Price per purchase unit (e.g. per litre), then per standard unit (e.g. per ml). §2.1.5
-    const perPurchaseUnit = must(costPerStandardUnit(ing.price, ing.pack_count, ing.qty_per_pack), 'pack cost');
-    const perStandard = must(convertUnitCost(perPurchaseUnit, ing.purchase_unit, ing.standard_unit, density), 'unit conversion');
-    const purchasedStd = must(
-      convertUnit(new D(ing.pack_count).times(ing.qty_per_pack), ing.purchase_unit, ing.standard_unit, density),
-      'unit conversion',
-    );
-    // §2.1.8 The method chosen on the record decides which cost recipes use.
-    let usable = perStandard;
-    let yieldPct: Dec | null = ing.yield_pct === null ? null : new D(ing.yield_pct);
-    if (ing.costing_method === 'direct_usable') {
-      if (ing.usable_qty === null) {
-        throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the usable quantity for direct usable costing', field: 'usable_qty' }]);
-      }
-      // Yield % = usable ÷ purchased × 100; refuses a usable quantity above what was bought. §2.1.6
-      yieldPct = must(yieldMetrics(purchasedStd, ing.usable_qty), 'yield').yieldPct;
-      usable = must(usableUnitCost(ing.price, ing.usable_qty), 'usable cost');
-    } else if (ing.costing_method === 'yield_adjusted') {
-      if (yieldPct === null) {
-        throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the yield percentage for yield-adjusted costing', field: 'yield_pct' }]);
-      }
-      if (yieldPct.lte(0) || yieldPct.gt(100)) {
-        throw new CalcError([{ code: 'INVALID_YIELD', message: 'Yield must be above 0% and no more than 100%', field: 'yield_pct' }]);
-      }
-      // Price ÷ usable quantity; the trimming loss is inside this cost and is never charged again. §2.1.6
-      usable = must(usableUnitCost(ing.price, purchasedStd.times(yieldPct).div(100)), 'yield');
-    }
+    const { perStandard, usable, purchasedStd, yieldPct } = ingredientCosts(ing);
     const lossPct = yieldPct === null ? null : new D(100).minus(yieldPct);
     await q.query(
       `UPDATE ingredients SET cost_per_standard_unit = $2, usable_unit_cost = $3, purchased_std_qty = $4, yield_pct = $5, loss_pct = $6,
@@ -146,7 +167,9 @@ async function recalcRecipe(q: Queryable, id: string): Promise<RecalculatedOutpu
   try {
     const lines = (
       await q.query(
-        `SELECT l.id, l.qty, l.unit, i.name, i.standard_unit, i.usable_unit_cost, i.density_g_per_ml, i.stale
+        `SELECT l.id, l.qty, l.unit, i.name, i.standard_unit, i.usable_unit_cost, i.density_g_per_ml, i.stale,
+                i.price, i.pack_count, i.qty_per_pack, i.purchase_unit, i.costing_method, i.usable_qty, i.yield_pct,
+                i.custom_unit, i.custom_unit_qty, i.custom_unit_content
          FROM recipe_lines l JOIN ingredients i ON i.id = l.ingredient_id WHERE l.recipe_id = $1`,
         [id],
       )
@@ -160,8 +183,16 @@ async function recalcRecipe(q: Queryable, id: string): Promise<RecalculatedOutpu
       if (l.usable_unit_cost === null) {
         throw new CalcError([{ code: 'INGREDIENT_NOT_COSTED', message: `${l.name} has no calculated cost`, field: l.id }]);
       }
-      const inStd = must(convertUnit(l.qty, l.unit, l.standard_unit, l.density_g_per_ml ?? undefined), l.name);
-      const cost = must(ingredientCost(inStd, l.usable_unit_cost), l.name); // §2.2.5
+      // Full precision from the ingredient's own price and quantities, not the stored six-decimal figure (§2.10.5).
+      let unitCost: Dec;
+      try {
+        unitCost = ingredientCosts(l).usable;
+      } catch (err) {
+        if (!(err instanceof CalcError)) throw err;
+        throw new CalcError([{ code: 'INGREDIENT_NOT_COSTED', message: `${l.name} has no calculated cost`, field: l.id }]);
+      }
+      const inStd = must(convertUnit(l.qty, l.unit, l.standard_unit, l.density_g_per_ml ?? undefined, customUnit(l)), l.name);
+      const cost = must(ingredientCost(inStd, unitCost), l.name); // §2.2.5
       lineCosts.push(cost);
       await q.query('UPDATE recipe_lines SET line_cost = $2 WHERE id = $1', [l.id, money(cost)]);
     }

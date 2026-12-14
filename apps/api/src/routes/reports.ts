@@ -6,6 +6,7 @@ import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
 import { advanceEngagement } from '../lib/engagement';
+import { sendEmail } from '../lib/notify';
 import { paging, parse, period, uuid } from '../lib/validate';
 import { ANALYSIS_REPORT_TYPES, REPORT_TYPES, buildReportContent } from '../services/snapshot';
 import { AppError, badRequest, conflict, notFound } from '../errors';
@@ -156,14 +157,12 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       // Forward only: a later engagement stage (activated, completed) is never pulled back.
       await advanceEngagement(q, req.businessId!, 'ready_for_handover');
       const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
-      await q.query(
-        `INSERT INTO notifications (recipient_type, recipient, business_id, template, payload, status, sent_at)
-         VALUES ('email', $1, $2, 'report_released', $3, 'sent', now())`,
-        [b.contact_email, req.businessId, JSON.stringify({ title: r.title, version: r.version_no })],
-      );
-      await mailer.send({ to: b.contact_email, template: 'report_released', subject: `New report: ${r.title}`, text: `A new report, "${r.title}", is ready in your workspace.` });
-      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.release', entity: 'reports', entityId: id });
-      return after;
+      const mail = await sendEmail(q, mailer, {
+        to: b.contact_email, template: 'report_released', subject: `New report: ${r.title}`, text: `A new report, "${r.title}", is ready in your workspace.`,
+        businessId: req.businessId, payload: { title: r.title, version: r.version_no },
+      });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.release', entity: 'reports', entityId: id, after: { emailDelivered: mail.delivered } });
+      return { ...after, emailDelivered: mail.delivered, sentTo: b.contact_email };
     }),
   );
 

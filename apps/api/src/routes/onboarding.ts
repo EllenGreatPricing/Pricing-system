@@ -5,6 +5,7 @@ import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
 import { parse } from '../lib/validate';
+import { sendEmail } from '../lib/notify';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import { unitDimension } from '@egf/engine';
@@ -167,10 +168,10 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       await setEngagementWithin(q, req.businessId!, 'information_pending', ['onboarding_initiated', 'information_pending', 'information_submitted', 'under_internal_review']);
       const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
       // Client-facing text only: the requested changes, never internal notes.
-      await mailer.send({ to: b.contact_email, template: 'correction_requested', subject: `Changes requested for ${b.business_name}`,
-        text: `Please update the "${s.section}" section of your onboarding: ${body.requestedChanges}` });
+      const mail = await sendEmail(q, mailer, { to: b.contact_email, template: 'correction_requested', subject: `Changes requested for ${b.business_name}`,
+        text: `Please update the "${s.section}" section of your onboarding: ${body.requestedChanges}`, businessId: req.businessId, payload: { section: s.section } });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.request_correction', entity: 'submissions', entityId: id, before: { status: s.status }, after: { status: after.status } });
-      return after;
+      return { ...after, emailDelivered: mail.delivered, sentTo: b.contact_email };
     });
   });
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, RouteHandlerMethod } from 'fastify';
-import { ENGINE_VERSION, competitorStats, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension } from '@egf/engine';
+import { ENGINE_VERSION, competitorStats, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
 import type { AppDeps } from '../app';
 import { route, type Access } from '../guard';
 import type { Queryable } from '../db/types';
@@ -14,6 +14,12 @@ import { badRequest, conflict, forbidden, notFound } from '../errors';
 
 // ── Shared ─────────────────────────────────────────────────────────────
 const unit = z.string().min(1).max(20).refine((u) => unitDimension(u) !== null, 'Unknown unit');
+/** A built-in unit or the ingredient's own pack unit; which one is checked against the ingredient. */
+const anyUnit = z.string().trim().min(1).max(20);
+const customUnitName = z.string().trim().regex(/^[A-Za-z][A-Za-z0-9 -]{0,19}$/, 'Use a short name such as tin, bag or carton');
+export const customUnitOf = (i: { custom_unit?: string | null; custom_unit_qty?: unknown; custom_unit_content?: string | null }) =>
+  i.custom_unit ? { name: i.custom_unit, qty: i.custom_unit_qty as string, unit: i.custom_unit_content as string } : null;
+const sameUnit = (a: string, b: string | null | undefined) => !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 const rate = decimal.refine((v) => Number(v) >= 0 && Number(v) < 1, 'Use a fraction between 0 and 1 (0.2 = 20%)');
 const isClient = (req: FastifyRequest) => req.actor.kind === 'client';
 
@@ -37,7 +43,11 @@ const ingredientFields = {
   name: z.string().min(1).max(200),
   category: z.string().max(100).nullable().optional(),
   purchaseQty: nonNegative.nullable().optional(),
-  purchaseUnit: unit,
+  purchaseUnit: anyUnit,
+  // Spec 2.1.3: the ingredient's own pack unit (tin, bag, carton...) and what one of it holds.
+  customUnit: customUnitName.nullable().optional(),
+  customUnitQty: positive.nullable().optional(),
+  customUnitContent: unit.nullable().optional(),
   packCount: positive.default('1'),
   qtyPerPack: positive,
   standardUnit: unit,
@@ -59,7 +69,24 @@ const COLUMN: Record<string, string> = {
   qtyPerPack: 'qty_per_pack', standardUnit: 'standard_unit', price: 'price', usableQty: 'usable_qty', yieldPct: 'yield_pct',
   yieldMethod: 'yield_method', densityGPerMl: 'density_g_per_ml', costingMethod: 'costing_method', priceDate: 'price_date',
   supplier: 'supplier', notes: 'notes',
+  customUnit: 'custom_unit', customUnitQty: 'custom_unit_qty', customUnitContent: 'custom_unit_content',
 };
+
+/** Checks an ingredient's units as they will be stored: the pack unit is complete and usable, and every unit is known. */
+function checkIngredientUnits(i: { purchase_unit: string; standard_unit: string; custom_unit?: string | null; custom_unit_qty?: unknown; custom_unit_content?: string | null }) {
+  const parts = [i.custom_unit, i.custom_unit_qty, i.custom_unit_content].filter((v) => v !== null && v !== undefined);
+  if (parts.length !== 0 && parts.length !== 3) {
+    throw badRequest('A pack unit needs a name, a quantity and a unit', { customUnit: 'Give the name, how much one holds, and the unit' });
+  }
+  const custom = customUnitOf(i);
+  if (custom) {
+    const v = validateCustomUnit(custom);
+    if (!v.ok) throw badRequest(v.errors[0]!.message, { [v.errors[0]!.field === 'unit' ? 'customUnitContent' : v.errors[0]!.field === 'qty' ? 'customUnitQty' : 'customUnit']: v.errors[0]!.message });
+  }
+  if (unitDimension(i.purchase_unit) === null && !sameUnit(i.purchase_unit, i.custom_unit)) {
+    throw badRequest(`Unknown unit "${i.purchase_unit}". Add it as this ingredient's pack unit to use it.`, { purchaseUnit: 'Unknown unit' });
+  }
+}
 /** Fields a client may change on an ingredient (spec: permitted fields only). */
 const CLIENT_INGREDIENT_FIELDS = ['price', 'price_date', 'supplier', 'pack_count', 'qty_per_pack', 'purchase_qty'];
 const toColumns = (o: Record<string, unknown>) =>
@@ -67,6 +94,7 @@ const toColumns = (o: Record<string, unknown>) =>
 
 export async function insertIngredient(q: Queryable, businessId: string, actor: string | null, body: z.input<typeof ingredientCreate>) {
   const base = toColumns(body);
+  checkIngredientUnits({ purchase_unit: body.purchaseUnit, standard_unit: body.standardUnit, custom_unit: body.customUnit, custom_unit_qty: body.customUnitQty, custom_unit_content: body.customUnitContent });
   const cols = { ...base, costing_method: body.costingMethod ?? inferMethod(base), business_id: businessId, created_by: actor };
   const keys = Object.keys(cols);
   const row = (
@@ -110,6 +138,13 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     }
     return req.tx(async (q) => {
       const { before, after } = await patchRow(q, 'ingredients', id, body.rowVersion, changes, Object.values(COLUMN));
+      checkIngredientUnits(after);
+      if (before.custom_unit && !sameUnit(before.custom_unit, after.custom_unit)) {
+        const used = (await q.query<{ name: string }>(
+          `SELECT DISTINCT r.name FROM recipe_lines l JOIN recipes r ON r.id = l.recipe_id WHERE l.ingredient_id = $1 AND lower(l.unit) = lower($2) ORDER BY 1 LIMIT 5`,
+          [id, before.custom_unit])).rows;
+        if (used.length) throw conflict(`Recipes still measure this ingredient in "${before.custom_unit}": ${used.map((u) => u.name).join(', ')}. Change those lines first.`, 'UNIT_IN_USE');
+      }
       if (body.costingMethod === undefined && ('usable_qty' in changes || 'yield_pct' in changes) && inferMethod(after) !== after.costing_method) {
         await q.query('UPDATE ingredients SET costing_method = $2 WHERE id = $1', [id, inferMethod(after)]);
       }
@@ -146,7 +181,16 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
         usableQty: blank(r.usable_qty), yieldPct: blank(r.yield_pct), yieldMethod: blank(r.yield_method),
         densityGPerMl: blank(r.density_g_per_ml), priceDate: blank(r.price_date), supplier: blank(r.supplier),
         costingMethod: blank(r.costing_method), notes: blank(r.notes),
+        customUnit: blank(r.custom_unit), customUnitQty: blank(r.custom_unit_qty), customUnitContent: blank(r.custom_unit_content),
       });
+      if (res.success) {
+        try {
+          checkIngredientUnits({ purchase_unit: res.data.purchaseUnit, standard_unit: res.data.standardUnit, custom_unit: res.data.customUnit, custom_unit_qty: res.data.customUnitQty, custom_unit_content: res.data.customUnitContent });
+        } catch (err) {
+          errors.push({ row: i + 2, fields: (err as { fields?: Record<string, string> }).fields ?? { purchaseUnit: 'Unknown unit' } });
+          return null;
+        }
+      }
       if (!res.success) errors.push({ row: i + 2, fields: Object.fromEntries(res.error.issues.map((x) => [x.path.join('.'), x.message])) });
       return res.success ? res.data : null;
     });
@@ -176,7 +220,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   );
 
   // ── Recipes ──────────────────────────────────────────────────────────
-  const lineSchema = z.object({ ingredientId: uuid, qty: positive, unit });
+  const lineSchema = z.object({ ingredientId: uuid, qty: positive, unit: anyUnit });
   const costItem = z.object({
     kind: z.enum(['packaging', 'labour', 'other']),
     description: z.string().min(1).max(200),
@@ -212,8 +256,15 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   async function writeLines(q: Queryable, recipeId: string, lines: z.infer<typeof lineSchema>[], items: z.infer<typeof costItem>[], actor: string | null, businessId: string) {
     const ids = [...new Set(lines.map((l) => l.ingredientId))];
     // Foreign keys bypass RLS, so check explicitly that every ingredient is this tenant's.
-    const found = (await q.query('SELECT id FROM ingredients WHERE id = ANY($1::uuid[]) AND business_id = $2', [ids, businessId])).rows.length;
-    if (found !== ids.length) throw badRequest('One or more ingredients were not found', { lines: 'Unknown ingredient' });
+    const found = (await q.query<{ id: string; name: string; custom_unit: string | null }>('SELECT id, name, custom_unit FROM ingredients WHERE id = ANY($1::uuid[]) AND business_id = $2', [ids, businessId])).rows;
+    if (found.length !== ids.length) throw badRequest('One or more ingredients were not found', { lines: 'Unknown ingredient' });
+    for (const l of lines) {
+      const ing = found.find((f) => f.id === l.ingredientId)!;
+      // A line may use a built-in unit or that ingredient's own pack unit (spec 2.1.3).
+      if (unitDimension(l.unit) === null && !sameUnit(l.unit, ing.custom_unit)) {
+        throw badRequest(`"${l.unit}" is not a unit ${ing.name} can be measured in`, { lines: `Unknown unit "${l.unit}" for ${ing.name}` });
+      }
+    }
     await q.query('DELETE FROM recipe_lines WHERE recipe_id = $1', [recipeId]);
     await q.query('DELETE FROM direct_cost_items WHERE recipe_id = $1', [recipeId]);
     for (const l of lines) {

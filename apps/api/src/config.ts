@@ -30,13 +30,32 @@ const schema = z.object({
   // Requests per minute per IP on sign-in, password and onboarding-link routes.
   RATE_LIMIT_AUTH_PER_MINUTE: z.coerce.number().int().min(1).default(20),
   RATE_LIMIT_ONBOARDING_PER_MINUTE: z.coerce.number().int().min(1).default(120),
+  // Email. "smtp" sends through any provider; "off" sends nothing and staff copy each link from the screen;
+  // "log" (development only) writes the subject line to the log. Production must choose smtp or off.
+  MAIL_DRIVER: z.enum(['log', 'smtp', 'off']).optional(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASSWORD: z.string().optional(),
+  // The sender, for example: Ellen Great Consulting <no-reply@example.com>
+  MAIL_FROM: z.string().optional(),
+  // Shown on error screens and in emails: who a user should contact for help.
+  SUPPORT_CONTACT: z.string().max(200).optional(),
 });
 
-export type Config = z.infer<typeof schema>;
+export type Config = Omit<z.infer<typeof schema>, 'MAIL_DRIVER'> & { MAIL_DRIVER: 'log' | 'smtp' | 'off' };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   // Hosting dashboards save an unset variable as an empty string.
-  const cfg = schema.parse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== '')));
+  const parsed = schema.parse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== '')));
+  if (parsed.NODE_ENV === 'production' && (!parsed.MAIL_DRIVER || parsed.MAIL_DRIVER === 'log')) {
+    throw new Error('MAIL_DRIVER must be set in production: "smtp" to send email, or "off" to copy links from the screen');
+  }
+  const cfg: Config = { ...parsed, MAIL_DRIVER: parsed.MAIL_DRIVER ?? 'log' };
+  if (cfg.MAIL_DRIVER === 'smtp' && !(cfg.SMTP_HOST && cfg.MAIL_FROM)) {
+    throw new Error('MAIL_DRIVER=smtp needs SMTP_HOST and MAIL_FROM');
+  }
   if (cfg.STORAGE_DRIVER === 'supabase' && !(cfg.SUPABASE_URL && cfg.SUPABASE_SECRET_KEY)) {
     throw new Error('STORAGE_DRIVER=supabase needs SUPABASE_URL and SUPABASE_SECRET_KEY');
   }

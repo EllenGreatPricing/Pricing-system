@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convertUnit, convertUnitCost, costPerStandardUnit, unitDimension } from '../src';
+import { convertUnit, convertUnitCost, costPerStandardUnit, unitDimension, validateCustomUnit } from '../src';
 import { errCode, v } from './helpers';
 
 
@@ -57,5 +57,33 @@ describe('costPerStandardUnit (spec 2.1.5)', () => {
     expect(errCode(costPerStandardUnit(52000, 0, 20))).toBe('DIVIDE_BY_ZERO');
     expect(errCode(costPerStandardUnit(52000, 1, 0))).toBe('DIVIDE_BY_ZERO');
     expect(errCode(costPerStandardUnit(-1, 1, 20))).toBe('NEGATIVE_NOT_ALLOWED');
+  });
+});
+
+describe('pack and custom units (spec 2.1.3)', () => {
+  const carton = { name: 'carton', qty: 20, unit: 'l' }; // 1 carton of 4 x 5 L
+  const tin = { name: 'Tin', qty: 1, unit: 'pc' };
+  it('converts a named pack to its content and back', () => {
+    expect(v(convertUnit(1, 'carton', 'ml', undefined, carton)).toString()).toBe('20000');
+    expect(v(convertUnit(10, 'l', 'carton', undefined, carton)).toString()).toBe('0.5');
+    expect(v(convertUnit('0.5', 'tin', 'pc', undefined, tin)).toString()).toBe('0.5');
+  });
+  it('converts a price per pack into a price per standard unit', () => {
+    // 52,000 per carton of 20 L is 2.60 per ml
+    expect(v(convertUnitCost(52000, 'carton', 'ml', undefined, carton)).toString()).toBe('2.6');
+  });
+  it('still refuses a pack name the ingredient does not define', () => {
+    expect(errCode(convertUnit(1, 'sachet', 'g', undefined, carton))).toBe('UNKNOWN_UNIT');
+    expect(errCode(convertUnit(1, 'carton', 'g'))).toBe('UNKNOWN_UNIT');
+  });
+  it('keeps dimensions apart: a carton of litres is not a weight without a density', () => {
+    expect(errCode(convertUnit(1, 'carton', 'kg', undefined, carton))).toBe('INCOMPATIBLE_UNITS');
+    expect(v(convertUnit(1, 'carton', 'kg', '0.92', carton)).toString()).toBe('18.4');
+  });
+  it('validates the definition', () => {
+    expect(validateCustomUnit(carton).ok).toBe(true);
+    expect(errCode(validateCustomUnit({ name: 'kg', qty: 1, unit: 'g' }))).toBe('INVALID_CUSTOM_UNIT');
+    expect(errCode(validateCustomUnit({ name: 'tin', qty: 1, unit: 'tin' }))).toBe('UNKNOWN_UNIT');
+    expect(validateCustomUnit({ name: 'tin', qty: 0, unit: 'g' }).ok).toBe(false);
   });
 });

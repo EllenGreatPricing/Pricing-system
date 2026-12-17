@@ -45,18 +45,46 @@ export function unitDimension(unit: string): Dimension | null {
   return c ? UNITS[c]!.dim : null;
 }
 
-function lookup(unit: string, field: string) {
+/**
+ * A unit that belongs to one ingredient (spec 2.1.3): a pack such as a tin, bag, carton,
+ * bottle or sachet, or any other name the business buys or measures in. One of it holds
+ * `qty` of `unit`, which must be a built-in unit: 1 carton = 20 l, 1 tin = 400 g, 1 tin = 1 pc.
+ */
+export type CustomUnit = { name: string; qty: Num; unit: string };
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether a custom unit can be used: a name that is not a built-in unit, a positive quantity and a built-in content unit. */
+export function validateCustomUnit(custom: CustomUnit): Result<true> {
+  return guard(() => {
+    if (typeof custom.name !== 'string' || custom.name.trim() === '') abort('INVALID_CUSTOM_UNIT', 'Give the unit a name', 'name');
+    if (canonical(custom.name)) abort('INVALID_CUSTOM_UNIT', `"${custom.name}" is already a standard unit`, 'name');
+    if (!canonical(custom.unit)) abort('UNKNOWN_UNIT', `Unknown unit "${custom.unit}"`, 'unit');
+    num(custom.qty, 'qty', { min: 'positive' });
+    return ok(true as const);
+  });
+}
+
+/** A built-in unit, or the ingredient's own unit resolved to its content. `times` is how many of `def` one `unit` holds. */
+function lookup(unit: string, field: string, custom?: CustomUnit | null): { def: { dim: Dimension; toBase: string }; times: Dec } {
   const c = canonical(unit);
-  if (!c) abort('UNKNOWN_UNIT', `Unknown unit "${unit}"`, field);
-  return UNITS[c]!;
+  if (c) return { def: UNITS[c]!, times: new D(1) };
+  if (custom && typeof unit === 'string' && sameName(unit, custom.name)) {
+    const content = canonical(custom.unit);
+    if (!content) abort('UNKNOWN_UNIT', `Unknown unit "${custom.unit}"`, field);
+    return { def: UNITS[content]!, times: num(custom.qty, 'customUnit.qty', { min: 'positive' }) };
+  }
+  return abort('UNKNOWN_UNIT', `Unknown unit "${unit}"`, field);
 }
 
 /** Ratio (mul ÷ div) such that qty_in_from × mul ÷ div = qty_in_to. Kept as a pair so we multiply before dividing. */
-function factor(from: string, to: string, density?: Num): { mul: Dec; div: Dec } {
-  const f = lookup(from, 'from');
-  const t = lookup(to, 'to');
-  const fromBase = new D(f.toBase);
-  const toBase = new D(t.toBase);
+function factor(from: string, to: string, density?: Num, custom?: CustomUnit | null): { mul: Dec; div: Dec } {
+  const fl = lookup(from, 'from', custom);
+  const tl = lookup(to, 'to', custom);
+  const f = fl.def;
+  const t = tl.def;
+  const fromBase = new D(f.toBase).times(fl.times);
+  const toBase = new D(t.toBase).times(tl.times);
   if (f.dim === t.dim) return { mul: fromBase, div: toBase };
   const massVolume = (a: Dimension, b: Dimension) =>
     (a === 'weight' && b === 'volume') || (a === 'volume' && b === 'weight');
@@ -73,19 +101,19 @@ function factor(from: string, to: string, density?: Num): { mul: Dec; div: Dec }
     : { mul: fromBase, div: rho.times(toBase) };
 }
 
-export function convertUnit(qty: Num, from: string, to: string, densityGPerMl?: Num): Result<Dec> {
+export function convertUnit(qty: Num, from: string, to: string, densityGPerMl?: Num, custom?: CustomUnit | null): Result<Dec> {
   return guard(() => {
     const q = num(qty, 'qty');
-    const f = factor(from, to, densityGPerMl);
+    const f = factor(from, to, densityGPerMl, custom);
     return ok(q.times(f.mul).div(f.div));
   });
 }
 
 /** Convert a cost per `from` unit into a cost per `to` unit (₦2,600 per L → ₦2.60 per ml). */
-export function convertUnitCost(costPerFromUnit: Num, from: string, to: string, densityGPerMl?: Num): Result<Dec> {
+export function convertUnitCost(costPerFromUnit: Num, from: string, to: string, densityGPerMl?: Num, custom?: CustomUnit | null): Result<Dec> {
   return guard(() => {
     const c = num(costPerFromUnit, 'cost', { min: 'zero' });
-    const f = factor(from, to, densityGPerMl);
+    const f = factor(from, to, densityGPerMl, custom);
     return ok(c.times(f.div).div(f.mul));
   });
 }

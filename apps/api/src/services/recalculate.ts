@@ -17,11 +17,13 @@ import {
   totalDirectCost,
   usableUnitCost,
   yieldMetrics,
+  type CustomUnit,
   type Dec,
   type EngineError,
   type Result,
 } from '@egf/engine';
 import type { Queryable } from '../db/types';
+import { audit } from '../lib/audit';
 
 export type Changed =
   | { entity: 'ingredient'; id: string }
@@ -53,6 +55,31 @@ function must<T>(r: Result<T>, context?: string): T {
  * with its errors recorded, rather than holding a wrong number.
  */
 export async function recalculate(q: Queryable, businessId: string, changed: Changed): Promise<RecalculatedOutput[]> {
+  const out = await recalculateChain(q, businessId, changed);
+  if (out.length) await auditRecalculation(q, businessId, changed, out);
+  return out;
+}
+
+const TRIGGER_TABLE = { ingredient: 'ingredients', recipe: 'recipes', pricing: 'recipes', overhead_rate: 'overhead_rates' } as const;
+
+/**
+ * Fix list M12: one audit entry per recalculation, naming what set it off and every record
+ * it recalculated. Written by whoever made the change, in the same transaction.
+ */
+async function auditRecalculation(q: Queryable, businessId: string, changed: Changed, out: RecalculatedOutput[]) {
+  const ctx = (await q.query<{ role: string; actor: string }>(`SELECT current_setting('app.role', true) AS role, current_setting('app.actor_id', true) AS actor`)).rows[0]!;
+  const actorType = ['super_admin', 'admin', 'consultant'].includes(ctx.role) ? 'staff' : ctx.role === 'client' ? 'client' : ctx.role === 'onboarding' ? 'onboarding' : 'system';
+  const entityId = changed.entity === 'ingredient' || changed.entity === 'recipe' ? changed.id : changed.entity === 'pricing' ? changed.recipeId : null;
+  await audit(q, {
+    actorType, actorId: ctx.actor || null, businessId, action: 'recalculate', entity: TRIGGER_TABLE[changed.entity], entityId,
+    after: {
+      trigger: changed.entity,
+      affected: out.map((o) => ({ entity: o.entity, id: o.id, ok: o.ok, ...(o.errors?.length ? { errors: o.errors.map((e) => e.code) } : {}) })),
+    },
+  });
+}
+
+async function recalculateChain(q: Queryable, businessId: string, changed: Changed): Promise<RecalculatedOutput[]> {
   const out: RecalculatedOutput[] = [];
   let recipeIds: string[] = [];
   let pricingOnly = false;
@@ -67,6 +94,10 @@ export async function recalculate(q: Queryable, businessId: string, changed: Cha
     recipeIds = [changed.recipeId];
     pricingOnly = true;
   } else {
+    // Costed recipes from before pricing rows were created automatically get theirs now (fix list L8).
+    await q.query(
+      `INSERT INTO pricing (business_id, recipe_id) SELECT business_id, id FROM recipes
+       WHERE business_id = $1 AND direct_cost_per_unit IS NOT NULL AND archived_at IS NULL ON CONFLICT (recipe_id) DO NOTHING`, [businessId]);
     recipeIds = (await q.query<{ recipe_id: string }>('SELECT recipe_id FROM pricing WHERE business_id = $1', [businessId])).rows.map((r) => r.recipe_id);
     pricingOnly = true;
   }
@@ -77,7 +108,13 @@ export async function recalculate(q: Queryable, businessId: string, changed: Cha
 
   const rate = await approvedOverheadRate(q, businessId);
   for (const rid of recipeIds) {
-    if (!pricingOnly) out.push(await recalcRecipe(q, rid));
+    if (!pricingOnly) {
+      const costed = await recalcRecipe(q, rid);
+      out.push(costed);
+      // Fix list L8: a recipe gets its suggested price as soon as it has a cost, at the default
+      // 20% target margin (the column default), without waiting for someone to save one.
+      if (costed.ok) await q.query('INSERT INTO pricing (business_id, recipe_id) VALUES ($1, $2) ON CONFLICT (recipe_id) DO NOTHING', [businessId, rid]);
+    }
     const p = await recalcPricing(q, rid, rate);
     if (p) out.push(p);
   }
@@ -94,38 +131,58 @@ export async function approvedOverheadRate(q: Queryable, businessId: string): Pr
   return r?.rate ?? null;
 }
 
+type IngredientRow = {
+  price: string; pack_count: string; qty_per_pack: string; purchase_unit: string; standard_unit: string;
+  density_g_per_ml: string | null; costing_method: string; usable_qty: string | null; yield_pct: string | null;
+  custom_unit: string | null; custom_unit_qty: string | null; custom_unit_content: string | null;
+};
+
+const customUnit = (i: Pick<IngredientRow, 'custom_unit' | 'custom_unit_qty' | 'custom_unit_content'>): CustomUnit | null =>
+  i.custom_unit ? { name: i.custom_unit, qty: i.custom_unit_qty!, unit: i.custom_unit_content! } : null;
+
+/**
+ * An ingredient's unit costs at full precision, straight from its price and quantities.
+ * Recipes cost their lines from this, never from the rounded figure stored for display:
+ * with a small standard unit (mg) the stored six decimals would lose money (spec 2.10.5).
+ */
+function ingredientCosts(ing: IngredientRow) {
+  const density = ing.density_g_per_ml ?? undefined;
+  const custom = customUnit(ing);
+  // Price per purchase unit (e.g. per litre, or per carton), then per standard unit (e.g. per ml). §2.1.5
+  const perPurchaseUnit = must(costPerStandardUnit(ing.price, ing.pack_count, ing.qty_per_pack), 'pack cost');
+  const perStandard = must(convertUnitCost(perPurchaseUnit, ing.purchase_unit, ing.standard_unit, density, custom), 'unit conversion');
+  const purchasedStd = must(
+    convertUnit(new D(ing.pack_count).times(ing.qty_per_pack), ing.purchase_unit, ing.standard_unit, density, custom),
+    'unit conversion',
+  );
+  // §2.1.8 The method chosen on the record decides which cost recipes use.
+  let usable = perStandard;
+  let yieldPct: Dec | null = ing.yield_pct === null ? null : new D(ing.yield_pct);
+  if (ing.costing_method === 'direct_usable') {
+    if (ing.usable_qty === null) {
+      throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the usable quantity for direct usable costing', field: 'usable_qty' }]);
+    }
+    // Yield % = usable ÷ purchased × 100; refuses a usable quantity above what was bought. §2.1.6
+    yieldPct = must(yieldMetrics(purchasedStd, ing.usable_qty), 'yield').yieldPct;
+    usable = must(usableUnitCost(ing.price, ing.usable_qty), 'usable cost');
+  } else if (ing.costing_method === 'yield_adjusted') {
+    if (yieldPct === null) {
+      throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the yield percentage for yield-adjusted costing', field: 'yield_pct' }]);
+    }
+    if (yieldPct.lte(0) || yieldPct.gt(100)) {
+      throw new CalcError([{ code: 'INVALID_YIELD', message: 'Yield must be above 0% and no more than 100%', field: 'yield_pct' }]);
+    }
+    // Price ÷ usable quantity; the trimming loss is inside this cost and is never charged again. §2.1.6
+    usable = must(usableUnitCost(ing.price, purchasedStd.times(yieldPct).div(100)), 'yield');
+  }
+  return { perStandard, usable, purchasedStd, yieldPct, custom, density };
+}
+
 async function recalcIngredient(q: Queryable, id: string): Promise<RecalculatedOutput> {
   const ing = (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0];
   if (!ing) return { entity: 'ingredients', id, ok: false, errors: [{ code: 'NOT_FOUND', message: 'Ingredient not found' }] };
   try {
-    const density = ing.density_g_per_ml ?? undefined;
-    // Price per purchase unit (e.g. per litre), then per standard unit (e.g. per ml). §2.1.5
-    const perPurchaseUnit = must(costPerStandardUnit(ing.price, ing.pack_count, ing.qty_per_pack), 'pack cost');
-    const perStandard = must(convertUnitCost(perPurchaseUnit, ing.purchase_unit, ing.standard_unit, density), 'unit conversion');
-    const purchasedStd = must(
-      convertUnit(new D(ing.pack_count).times(ing.qty_per_pack), ing.purchase_unit, ing.standard_unit, density),
-      'unit conversion',
-    );
-    // §2.1.8 The method chosen on the record decides which cost recipes use.
-    let usable = perStandard;
-    let yieldPct: Dec | null = ing.yield_pct === null ? null : new D(ing.yield_pct);
-    if (ing.costing_method === 'direct_usable') {
-      if (ing.usable_qty === null) {
-        throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the usable quantity for direct usable costing', field: 'usable_qty' }]);
-      }
-      // Yield % = usable ÷ purchased × 100; refuses a usable quantity above what was bought. §2.1.6
-      yieldPct = must(yieldMetrics(purchasedStd, ing.usable_qty), 'yield').yieldPct;
-      usable = must(usableUnitCost(ing.price, ing.usable_qty), 'usable cost');
-    } else if (ing.costing_method === 'yield_adjusted') {
-      if (yieldPct === null) {
-        throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the yield percentage for yield-adjusted costing', field: 'yield_pct' }]);
-      }
-      if (yieldPct.lte(0) || yieldPct.gt(100)) {
-        throw new CalcError([{ code: 'INVALID_YIELD', message: 'Yield must be above 0% and no more than 100%', field: 'yield_pct' }]);
-      }
-      // Price ÷ usable quantity; the trimming loss is inside this cost and is never charged again. §2.1.6
-      usable = must(usableUnitCost(ing.price, purchasedStd.times(yieldPct).div(100)), 'yield');
-    }
+    const { perStandard, usable, purchasedStd, yieldPct } = ingredientCosts(ing);
     const lossPct = yieldPct === null ? null : new D(100).minus(yieldPct);
     await q.query(
       `UPDATE ingredients SET cost_per_standard_unit = $2, usable_unit_cost = $3, purchased_std_qty = $4, yield_pct = $5, loss_pct = $6,
@@ -146,7 +203,9 @@ async function recalcRecipe(q: Queryable, id: string): Promise<RecalculatedOutpu
   try {
     const lines = (
       await q.query(
-        `SELECT l.id, l.qty, l.unit, i.name, i.standard_unit, i.usable_unit_cost, i.density_g_per_ml, i.stale
+        `SELECT l.id, l.qty, l.unit, i.name, i.standard_unit, i.usable_unit_cost, i.density_g_per_ml, i.stale,
+                i.price, i.pack_count, i.qty_per_pack, i.purchase_unit, i.costing_method, i.usable_qty, i.yield_pct,
+                i.custom_unit, i.custom_unit_qty, i.custom_unit_content
          FROM recipe_lines l JOIN ingredients i ON i.id = l.ingredient_id WHERE l.recipe_id = $1`,
         [id],
       )
@@ -160,13 +219,27 @@ async function recalcRecipe(q: Queryable, id: string): Promise<RecalculatedOutpu
       if (l.usable_unit_cost === null) {
         throw new CalcError([{ code: 'INGREDIENT_NOT_COSTED', message: `${l.name} has no calculated cost`, field: l.id }]);
       }
-      const inStd = must(convertUnit(l.qty, l.unit, l.standard_unit, l.density_g_per_ml ?? undefined), l.name);
-      const cost = must(ingredientCost(inStd, l.usable_unit_cost), l.name); // §2.2.5
+      // Full precision from the ingredient's own price and quantities, not the stored six-decimal figure (§2.10.5).
+      let unitCost: Dec;
+      try {
+        unitCost = ingredientCosts(l).usable;
+      } catch (err) {
+        if (!(err instanceof CalcError)) throw err;
+        throw new CalcError([{ code: 'INGREDIENT_NOT_COSTED', message: `${l.name} has no calculated cost`, field: l.id }]);
+      }
+      const inStd = must(convertUnit(l.qty, l.unit, l.standard_unit, l.density_g_per_ml ?? undefined, customUnit(l)), l.name);
+      const cost = must(ingredientCost(inStd, unitCost), l.name); // §2.2.5
       lineCosts.push(cost);
       await q.query('UPDATE recipe_lines SET line_cost = $2 WHERE id = $1', [l.id, money(cost)]);
     }
-    const items = (await q.query('SELECT id, kind, qty, unit_cost FROM direct_cost_items WHERE recipe_id = $1', [id])).rows;
-    const amount = (i: any) => new D(i.qty).times(i.unit_cost);
+    const items = (
+      await q.query(
+        `SELECT d.id, d.kind, d.qty, d.unit_cost, k.price AS item_price, k.pack_count AS item_packs, k.units_per_pack AS item_units
+         FROM direct_cost_items d LEFT JOIN packaging_items k ON k.id = d.packaging_item_id WHERE d.recipe_id = $1`, [id])
+    ).rows;
+    // A line that points at a shared packaging item is costed from that item's purchase, at full precision (§2.3.3).
+    const amount = (i: any) =>
+      new D(i.qty).times(i.item_price !== null ? must(costPerStandardUnit(i.item_price, i.item_packs, i.item_units), 'packaging') : i.unit_cost);
     const direct = must(
       totalDirectCost({
         ingredients: lineCosts,
@@ -203,7 +276,7 @@ async function recalcRecipe(q: Queryable, id: string): Promise<RecalculatedOutpu
 async function recalcPricing(q: Queryable, recipeId: string, rate: string | null): Promise<RecalculatedOutput | null> {
   const p = (await q.query('SELECT * FROM pricing WHERE recipe_id = $1', [recipeId])).rows[0];
   if (!p) return null;
-  const r = (await q.query('SELECT direct_cost_per_unit, ingredient_cost_per_unit, packaging_cost_per_unit, stale, status FROM recipes WHERE id = $1', [recipeId])).rows[0];
+  const r = (await q.query('SELECT direct_cost_per_unit, ingredient_cost_per_unit, packaging_cost_per_unit, expected_saleable_output, stale, status FROM recipes WHERE id = $1', [recipeId])).rows[0];
   try {
     if (!r || r.direct_cost_per_unit === null || r.stale) {
       throw new CalcError([{ code: 'RECIPE_NOT_COSTED', message: 'The recipe cost must be calculated first' }]);
@@ -236,6 +309,29 @@ async function recalcPricing(q: Queryable, recipeId: string, rate: string | null
     if (r.status === 'approved' && p.suggested_price !== null && money(suggested) !== String(p.suggested_price)) {
       await q.query('UPDATE recipes SET changed_since_approval = true WHERE id = $1', [recipeId]);
     }
+    // Fix list M5: the same full breakdown at each price, so they can be read side by side
+    // whichever one is being assessed. Nothing here changes the assessed price.
+    const assess = (price: Dec | string | null) => {
+      if (price === null || !new D(price).gt(0)) return null;
+      const pb = must(priceBreakdown(price, direct, rate), 'price breakdown');
+      const total = new D(direct).plus(pb.overhead);
+      const m = must(actualMargin(price, total));
+      return {
+        price: money(new D(price)), overhead: money(pb.overhead), totalCost: money(total), profit: money(pb.profit),
+        marginPct: m.toFixed(4), foodCostPct: must(foodCostPercent(r.ingredient_cost_per_unit, price)).toFixed(4),
+        packagingCostPct: must(costPercent(r.packaging_cost_per_unit ?? 0, price)).toFixed(4),
+        overheadPct: must(costPercent(pb.overhead, price)).toFixed(4),
+        directCostPct: must(costPercent(direct, price)).toFixed(4),
+        totalCostPct: must(costPercent(total, price)).toFixed(4),
+        status: must(profitability(price, total)).status, marginStatus: must(marginStatus(m, p.target_margin)),
+      };
+    };
+    const assessments = {
+      suggested: assess(roundMoney(suggested, 2)), rounded: assess(rounded),
+      current: assess(p.current_price), proposed: assess(p.proposed_price),
+    };
+    // Fix list M13: per-unit figures times the saleable output (§2.5.5).
+    const output = new D(r.expected_saleable_output);
     // The same verdict at today's selling price, when one is recorded.
     let current: (string | null)[] = [null, null, null, null, null];
     if (p.current_price !== null && new D(p.current_price).gt(0)) {
@@ -252,15 +348,26 @@ async function recalcPricing(q: Queryable, recipeId: string, rate: string | null
          overhead_amount = $6, total_cost = $7, profit = $8, actual_margin_pct = $9, food_cost_pct = $10,
          profitability_status = $11, current_overhead_amount = $12, current_total_cost = $13, current_profit = $14,
          current_margin_pct = $15, current_status = $16, packaging_cost_pct = $17, overhead_pct = $18, direct_cost_pct = $19,
-         total_cost_pct = $20, margin_status = $21, calc_errors = NULL, stale = false, calculated_at = now() WHERE id = $1`,
+         total_cost_pct = $20, margin_status = $21, price_assessments = $22, overhead_per_batch = $23, total_cost_per_batch = $24,
+         calc_errors = NULL, stale = false, calculated_at = now() WHERE id = $1`,
       [p.id, money(suggested), money(new D(rounded)), money(new D(evaluated)), rate, money(b.overhead), money(totalCost),
        money(b.profit), margin.toFixed(4), food.toFixed(4), status.status, ...current,
-       packPct.toFixed(4), overheadPct.toFixed(4), directPct.toFixed(4), totalPct.toFixed(4), target],
+       packPct.toFixed(4), overheadPct.toFixed(4), directPct.toFixed(4), totalPct.toFixed(4), target,
+       JSON.stringify(assessments), money(b.overhead.times(output)), money(totalCost.times(output))],
     );
     return { entity: 'pricing', id: p.id, ok: true };
   } catch (err) {
     if (!(err instanceof CalcError)) throw err;
-    await q.query('UPDATE pricing SET calc_errors = $2 WHERE id = $1', [p.id, JSON.stringify(err.errors)]);
+    // An approved costing that had a price and now has none has moved (§2.9.5).
+    if (p.suggested_price !== null) await q.query(`UPDATE recipes SET changed_since_approval = true WHERE id = $1 AND status = 'approved'`, [recipeId]);
+    // Fix list L9: no earlier figure is left standing beside the error.
+    await q.query(
+      `UPDATE pricing SET calc_errors = $2, suggested_price = NULL, rounded_price = NULL, evaluated_price = NULL, overhead_rate = NULL,
+         overhead_amount = NULL, total_cost = NULL, profit = NULL, actual_margin_pct = NULL, food_cost_pct = NULL, profitability_status = NULL,
+         current_overhead_amount = NULL, current_total_cost = NULL, current_profit = NULL, current_margin_pct = NULL, current_status = NULL,
+         packaging_cost_pct = NULL, overhead_pct = NULL, direct_cost_pct = NULL, total_cost_pct = NULL, margin_status = NULL,
+         price_assessments = NULL, overhead_per_batch = NULL, total_cost_per_batch = NULL WHERE id = $1`,
+      [p.id, JSON.stringify(err.errors)]);
     return { entity: 'pricing', id: p.id, ok: false, errors: err.errors };
   }
 }

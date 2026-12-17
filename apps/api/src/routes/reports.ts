@@ -6,6 +6,7 @@ import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
 import { advanceEngagement } from '../lib/engagement';
+import { notifyStaff, sendEmail } from '../lib/notify';
 import { paging, parse, period, uuid } from '../lib/validate';
 import { ANALYSIS_REPORT_TYPES, REPORT_TYPES, buildReportContent } from '../services/snapshot';
 import { AppError, badRequest, conflict, notFound } from '../errors';
@@ -116,6 +117,8 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
         )
       ).rows[0];
       await advanceEngagement(q, req.businessId!, 'internal_review_and_approval');
+      await notifyStaff(q, { event: 'report_submitted', businessId: req.businessId!, audience: ['approvers'], exclude: req.auditActor().actorId,
+        payload: { reportId: id, title: r.title, versionNo: after.version_no } });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.submit', entity: 'reports', entityId: id, before: { status: r.status }, after: { status: 'review', version_no: after.version_no } });
       return after;
     }),
@@ -142,6 +145,10 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
           [id, v.id, actor],
         )
       ).rows[0];
+      if (r.created_by) {
+        await notifyStaff(q, { event: 'report_approved', businessId: req.businessId!, audience: [{ staffIds: [r.created_by] }], exclude: actor,
+          payload: { reportId: id, title: r.title, versionNo: r.version_no } });
+      }
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.approve', entity: 'reports', entityId: id, after: { status: 'approved', snapshot_version_id: v.id } });
       return after;
     }),
@@ -156,14 +163,12 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       // Forward only: a later engagement stage (activated, completed) is never pulled back.
       await advanceEngagement(q, req.businessId!, 'ready_for_handover');
       const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
-      await q.query(
-        `INSERT INTO notifications (recipient_type, recipient, business_id, template, payload, status, sent_at)
-         VALUES ('email', $1, $2, 'report_released', $3, 'sent', now())`,
-        [b.contact_email, req.businessId, JSON.stringify({ title: r.title, version: r.version_no })],
-      );
-      await mailer.send({ to: b.contact_email, template: 'report_released', subject: `New report: ${r.title}`, text: `A new report, "${r.title}", is ready in your workspace.` });
-      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.release', entity: 'reports', entityId: id });
-      return after;
+      const mail = await sendEmail(q, mailer, {
+        to: b.contact_email, template: 'report_released', subject: `New report: ${r.title}`, text: `A new report, "${r.title}", is ready in your workspace.`,
+        businessId: req.businessId, payload: { title: r.title, version: r.version_no },
+      });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.release', entity: 'reports', entityId: id, after: { emailDelivered: mail.delivered } });
+      return { ...after, emailDelivered: mail.delivered, sentTo: b.contact_email };
     }),
   );
 
@@ -173,6 +178,13 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       const id = (req.params as { id: string }).id;
       const r = await lockReport(q, id);
       expectStatus(r, ['review'], 'reject');
+      // L14: the figures that were reviewed and turned down are kept as their own version,
+      // because resubmitting replaces the report's working content.
+      await q.query(
+        `INSERT INTO versions (business_id, entity, entity_id, version_no, snapshot, engine_version, approved_by)
+         VALUES ($1, 'reports_rejected', $2, $3, $4, $5, $6)`,
+        [req.businessId, id, r.version_no, JSON.stringify({ reason: body.reason, content: r.content }), r.content?.engineVersion ?? ENGINE_VERSION, req.auditActor().actorId],
+      );
       const after = (
         await q.query(`UPDATE reports SET status = 'rejected', rejection_reason = $2, reviewed_by = $3 WHERE id = $1 RETURNING *`, [id, body.reason, req.auditActor().actorId])
       ).rows[0];
@@ -218,6 +230,23 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
     })),
   );
 
+  // Content that was submitted for review and rejected, newest first (L14). Staff only.
+  route(app, 'GET', '/v1/reports/:id/rejected-versions', REPORT, async (req) =>
+    req.tx(async (q) => ({
+      items: (
+        await q.query(
+          `SELECT v.id, v.entity_id AS report_id, v.version_no, v.approved_at AS rejected_at, v.approved_by AS rejected_by,
+                  v.snapshot->>'reason' AS reason, v.snapshot->'content' AS content
+           FROM versions v
+           WHERE v.entity = 'reports_rejected'
+             AND v.entity_id IN (SELECT id FROM reports WHERE series_id = (SELECT series_id FROM reports WHERE id = $1))
+           ORDER BY v.approved_at DESC`,
+          [(req.params as { id: string }).id],
+        )
+      ).rows,
+    })),
+  );
+
   // ── Client: released reports only (also enforced by a restrictive RLS policy) ──
   // Earlier released versions stay listed beside the latest one (spec 1.12).
   route(app, 'GET', '/v1/me/reports', { auth: 'client' }, async (req) =>
@@ -248,4 +277,27 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       return r;
     }),
   );
+
+  // ── Downloads (fix list M12) ─────────────────────────────────────────
+  // The report is printed or saved as CSV in the browser; the print and CSV buttons call
+  // this first so each copy that leaves the system is in the audit trail (spec 1.11).
+  const download = z.object({ format: z.enum(['print', 'csv']) });
+  route(app, 'POST', '/v1/reports/:id/download', REPORT, async (req) => {
+    const { format } = parse(download, req.body);
+    return req.tx(async (q) => {
+      const r = (await q.query('SELECT id, version_no, status FROM reports WHERE id = $1', [(req.params as { id: string }).id])).rows[0];
+      if (!r) throw notFound('Report');
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.download', entity: 'reports', entityId: r.id, after: { format, version_no: r.version_no, status: r.status } });
+      return { recorded: true };
+    });
+  });
+  route(app, 'POST', '/v1/me/reports/:id/download', { auth: 'client' }, async (req) => {
+    const { format } = parse(download, req.body);
+    return req.tx(async (q) => {
+      const r = (await q.query(`SELECT id, version_no FROM reports WHERE id = $1 AND status = 'released'`, [(req.params as { id: string }).id])).rows[0];
+      if (!r) throw notFound('Report');
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.download', entity: 'reports', entityId: r.id, after: { format, version_no: r.version_no } });
+      return { recorded: true };
+    });
+  });
 }

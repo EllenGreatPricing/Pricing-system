@@ -4,12 +4,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, endSession, errorMessage } from '../../lib/api';
 import { dateTime, humanize } from '../../lib/format';
 import { can, useMe, type StaffMe } from '../../lib/scope';
+import { LinkNotice } from '../../components/LinkNotice';
+import { useConfirm } from '../../components/Confirm';
 import { Banner, Button, ErrorBanner, Field, Input, Loading, Modal, PageBand, Panel, Select, Status, useToast } from '../../components/ui';
 
 type Member = {
   id: string; email: string; full_name: string; role: string; status: string; totp_enabled: boolean; last_login_at: string | null;
   can_approve_reports: boolean; can_assign_consultants: boolean; can_manage_workspaces: boolean; row_version: number;
+  assigned_businesses: number;
 };
+type LinkResult = { emailDelivered: boolean; setPasswordUrl: string | null; linkValidHours: number; sentTo: string };
 
 const PERMS = [
   { key: 'can_approve_reports', body: 'canApproveReports', label: 'Approve and release reports', roles: ['admin', 'consultant'] },
@@ -21,7 +25,10 @@ export function Team() {
   const me = useMe<StaffMe>();
   const qc = useQueryClient();
   const toast = useToast();
+  const confirmStep = useConfirm();
   const [inviting, setInviting] = useState(false);
+  const [link, setLink] = useState<LinkResult | null>(null);
+  const [affected, setAffected] = useState<{ name: string; businesses: { id: string; business_name: string }[] } | null>(null);
   const list = useQuery({ queryKey: ['staff'], queryFn: () => api<{ items: Member[] }>('/v1/staff?limit=200'), enabled: !!me.data && can.superAdmin(me.data) });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['staff'] }); qc.invalidateQueries({ queryKey: ['staff-directory'] }); };
 
@@ -31,8 +38,13 @@ export function Team() {
     onError: (e) => toast(e instanceof Error ? e.message : 'Could not save permissions', 'error'),
   });
   const deactivate = useMutation({
-    mutationFn: (m: Member) => api(`/v1/staff/${m.id}/deactivate`, { method: 'POST' }),
-    onSuccess: () => { toast('Account deactivated and signed out everywhere'); refresh(); },
+    mutationFn: (m: Member) => api<{ affectedBusinesses: { id: string; business_name: string }[] }>(`/v1/staff/${m.id}/deactivate`, { method: 'POST' }),
+    onSuccess: (r, m) => {
+      toast('Account deactivated and signed out everywhere');
+      // F5: name the businesses that are now without an active consultant.
+      if (r.affectedBusinesses.length > 0) setAffected({ name: m.full_name, businesses: r.affectedBusinesses });
+      refresh();
+    },
     onError: (e) => toast(e instanceof Error ? e.message : 'Could not deactivate', 'error'),
   });
 
@@ -41,6 +53,23 @@ export function Team() {
     onSuccess: (_d, v) => { toast(v.action === 'reactivate' ? `${v.m.full_name} can sign in again` : `${v.m.full_name} will set up two-step sign-in again at next sign-in`); refresh(); },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
+  const sendLink = useMutation({
+    mutationFn: (m: Member) => api<Omit<LinkResult, 'sentTo'>>(`/v1/staff/${m.id}/password-link`, { method: 'POST' }).then((r) => ({ ...r, sentTo: m.email })),
+    onSuccess: (r) => setLink(r),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const askDeactivate = async (m: Member) => {
+    const ok = await confirmStep({
+      title: `Deactivate ${m.full_name}?`,
+      body: m.assigned_businesses > 0
+        ? `They are signed out immediately and can no longer sign in. ${m.assigned_businesses === 1 ? 'One business is' : `${m.assigned_businesses} businesses are`} assigned to them and will show "No active consultant" until someone reassigns ${m.assigned_businesses === 1 ? 'it' : 'them'}.`
+        : 'They are signed out immediately and can no longer sign in.',
+      details: [{ label: 'Account', value: m.email }, { label: 'Assigned businesses', value: m.assigned_businesses }],
+      confirmLabel: 'Deactivate',
+      tone: 'danger',
+    });
+    if (ok) deactivate.mutate(m);
+  };
   const setRole = useMutation({
     mutationFn: (v: { m: Member; role: string }) => api(`/v1/staff/${v.m.id}`, { method: 'PATCH', body: { rowVersion: v.m.row_version, role: v.role } }),
     onSuccess: () => { toast('Role changed'); refresh(); },
@@ -58,11 +87,26 @@ export function Team() {
         sub="Staff accounts and what each person is allowed to do. Only you, as SuperAdmin, can change these."
         actions={<Button onClick={() => setInviting(true)}>Invite staff member</Button>}
       />
+      {link && (
+        <div className="stack">
+          <LinkNotice emailDelivered={link.emailDelivered} sentTo={link.sentTo} url={link.setPasswordUrl} what="set-password link" validFor={`${link.linkValidHours} hours`} />
+          <div><Button variant="ghost" size="small" onClick={() => setLink(null)}>Dismiss</Button></div>
+        </div>
+      )}
+      {affected && (
+        <Banner tone="warn">
+          <div className="stack">
+            <span>{affected.name} was the consultant for these businesses. Each now shows “No active consultant” until it is reassigned:</span>
+            <ul>{affected.businesses.map((b) => <li key={b.id}><a href={`/staff/businesses/${b.id}`}>{b.business_name}</a></li>)}</ul>
+            <div><Button variant="ghost" size="small" onClick={() => setAffected(null)}>Dismiss</Button></div>
+          </div>
+        </Banner>
+      )}
       <Panel flush>
         <div className="table-wrap">
           <table className="table">
             <thead>
-              <tr><th>Name</th><th>Role</th>{PERMS.map((p) => <th key={p.key}>{p.label}</th>)}<th>Two-step</th><th>Last sign-in</th><th /></tr>
+              <tr><th>Name</th><th>Role</th>{PERMS.map((p) => <th key={p.key}>{p.label}</th>)}<th>Businesses</th><th>Two-step</th><th>Last sign-in</th><th /></tr>
             </thead>
             <tbody>
               {list.data.items.map((m) => {
@@ -94,14 +138,18 @@ export function Team() {
                         ) : <span className="muted small">n/a</span>}
                       </td>
                     ))}
+                    <td className="num">{m.role === 'consultant' ? m.assigned_businesses : <span className="muted small">—</span>}</td>
                     <td>{m.totp_enabled ? <Status value="active" label="Set up" /> : <Status value="pending" label="Not yet" />}</td>
                     <td className="muted small">{dateTime(m.last_login_at)}</td>
                     <td className="num">
                       {!isSuper && !inactive && m.totp_enabled && (
                         <Button variant="ghost" size="small" onClick={() => { if (confirm(`Reset two-step sign-in for ${m.full_name}? Use this when they have lost their authenticator. They are signed out and set it up again at next sign-in.`)) act.mutate({ m, action: 'reset-2fa' }); }}>Reset two-step</Button>
                       )}
+                      {!isSuper && !inactive && !m.last_login_at && (
+                        <Button variant="ghost" size="small" busy={sendLink.isPending && sendLink.variables?.id === m.id} onClick={() => sendLink.mutate(m)}>New set-password link</Button>
+                      )}
                       {!isSuper && !inactive && (
-                        <Button variant="ghost" size="small" onClick={() => { if (confirm(`Deactivate ${m.full_name}? They are signed out immediately and can no longer sign in.`)) deactivate.mutate(m); }}>Deactivate</Button>
+                        <Button variant="ghost" size="small" onClick={() => askDeactivate(m)}>Deactivate</Button>
                       )}
                       {!isSuper && inactive && (
                         <Button variant="ghost" size="small" busy={act.isPending} onClick={() => act.mutate({ m, action: 'reactivate' })}>Reactivate</Button>
@@ -123,13 +171,29 @@ export function Team() {
 function Invite({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [form, setForm] = useState({ fullName: '', email: '', role: 'consultant' });
+  const [sent, setSent] = useState<LinkResult | null>(null);
+  const close = () => { setSent(null); invite.reset(); onClose(); };
   const invite = useMutation({
-    mutationFn: () => api('/v1/staff', { body: form }),
-    onSuccess: () => { toast(`Invitation emailed to ${form.email}`); onDone(); onClose(); setForm({ fullName: '', email: '', role: 'consultant' }); },
+    mutationFn: () => api<Omit<LinkResult, 'sentTo'>>('/v1/staff', { body: form }),
+    onSuccess: (r) => {
+      // U1: say "emailed" only when it was; otherwise keep the dialog open with the link to pass on.
+      if (r.emailDelivered) toast(`Invitation emailed to ${form.email}`);
+      else setSent({ ...r, sentTo: form.email });
+      onDone();
+      if (r.emailDelivered) close();
+      setForm({ fullName: '', email: '', role: 'consultant' });
+    },
   });
+  if (sent) {
+    return (
+      <Modal open={open} onClose={close} title="Staff member added" footer={<Button onClick={close}>Done</Button>}>
+        <LinkNotice emailDelivered={false} sentTo={sent.sentTo} url={sent.setPasswordUrl} what="set-password link" validFor={`${sent.linkValidHours} hours`} />
+      </Modal>
+    );
+  }
   return (
-    <Modal open={open} onClose={onClose} title="Invite a staff member"
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!form.fullName || !form.email} busy={invite.isPending} onClick={() => invite.mutate()}>Send invitation</Button></>}>
+    <Modal open={open} onClose={close} title="Invite a staff member"
+      footer={<><Button variant="secondary" onClick={close}>Cancel</Button><Button disabled={!form.fullName || !form.email} busy={invite.isPending} onClick={() => invite.mutate()}>Send invitation</Button></>}>
       <div className="stack">
         <div className="grid-form">
           <Field label="Full name"><Input value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} autoFocus /></Field>
@@ -141,7 +205,7 @@ function Invite({ open, onClose, onDone }: { open: boolean; onClose: () => void;
             </Select>
           </Field>
         </div>
-        <Banner tone="info">They get an email to set a password (valid for 72 hours) and set up two-step sign-in the first time they sign in. Grant extra permissions after they join.</Banner>
+        <Banner tone="info">They get a link to set a password (valid for 72 hours) and set up two-step sign-in the first time they sign in. Grant extra permissions after they join.</Banner>
         {invite.error && <ErrorBanner error={invite.error} />}
       </div>
     </Modal>

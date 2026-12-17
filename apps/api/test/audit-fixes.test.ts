@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setup, teardown, PASSWORD, SUPER_EMAIL, type Harness } from './helpers';
+import { refreshCookie, setup, teardown, PASSWORD, SUPER_EMAIL, type Harness } from './helpers';
 
 let h: Harness;
 let A: Awaited<ReturnType<Harness['activeBusiness']>>;
@@ -71,16 +71,16 @@ describe('security defects', () => {
 
   it('S3: reusing a rotated refresh token signs out every session, and that survives the failed request', async () => {
     const login = await h.call('POST', '/v1/auth/client/login', { body: { email: A.email, password: PASSWORD } });
-    const rotated = await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: login.body.refreshToken } });
+    const rotated = await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(login) });
     expect(rotated.status).toBe(200);
-    expect((await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: login.body.refreshToken } })).status).toBe(401);
-    expect((await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: rotated.body.refreshToken } })).status).toBe(401);
+    expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(login) })).status).toBe(401);
+    expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(rotated) })).status).toBe(401);
   });
 
   it('a session ends after the idle window', async () => {
     const login = await h.call('POST', '/v1/auth/client/login', { body: { email: A.email, password: PASSWORD } });
     await h.db.execAsOwner(`UPDATE refresh_tokens SET expires_at = now() - interval '1 minute' WHERE revoked_at IS NULL`);
-    const r = await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: login.body.refreshToken } });
+    const r = await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(login) });
     expect(r.status).toBe(401);
     expect(r.body.message).toMatch(/inactivity/);
   });
@@ -276,8 +276,11 @@ describe('sales and analysis (phase 3)', () => {
     const replaced = await importSales(A.id, csv(['2026-10,Stew,120,600000']), '?onDuplicate=replace');
     expect(replaced.body).toMatchObject({ imported: 1, replaced: 1 });
     const perf = await h.call('GET', `/v1/businesses/${A.id}/analysis/sales-performance?period=2026-10`, { token: h.superToken });
-    expect(perf.body.totalQty).toBe('120');
-    expect(perf.body.items[0]).toMatchObject({ name: 'Stew', averagePrice: '5000.00', revenueSharePct: '100.00' });
+    // The unmatched line is still money taken: it counts in the totals on its own line (fix list L15).
+    expect(perf.body.totalQty).toBe('125');
+    expect(perf.body).toMatchObject({ totalRevenue: '610000.00', matchedRevenue: '600000.00' });
+    expect(perf.body.items[0]).toMatchObject({ name: 'Stew', averagePrice: '5000.00', revenueSharePct: '98.36' });
+    expect(perf.body.unmatched).toEqual({ lines: 1, qtySold: '5', revenue: '10000.00', revenueSharePct: '1.64' });
     expect(perf.body.unmatchedSalesLines).toBe(1);
   });
 
@@ -311,7 +314,13 @@ describe('sales and analysis (phase 3)', () => {
     const put = await h.call('PUT', `/v1/businesses/${A.id}/analysis/menu-engineering/observations/${stew.id}`, { token: h.superToken, body: { period: '2026-10', observation: 'Protect the portion size.' } });
     expect(put.status).toBe(200);
     const me = await h.call('GET', `/v1/businesses/${A.id}/analysis/menu-engineering?period=2026-10`, { token: h.superToken });
-    expect(me.body.items[0]).toMatchObject({ name: 'Stew', class: 'star', observation: 'Protect the portion size.' });
+    // One product cannot be compared with anything (fix list F6).
+    expect(me.body).toMatchObject({ available: false, items: [] });
+    expect((await importSales(A.id, csv(['2026-10,Stew (large),10,20000']))).status).toBe(201);
+    const added = (await h.call('GET', `/v1/businesses/${A.id}/sales?period=2026-10`, { token: h.superToken })).body.items.find((s: any) => s.product_name === 'Stew (large)');
+    await h.call('PATCH', `/v1/sales/${added.id}`, { token: h.superToken, body: { rowVersion: added.row_version, reviewed: true } });
+    const two = await h.call('GET', `/v1/businesses/${A.id}/analysis/menu-engineering?period=2026-10`, { token: h.superToken });
+    expect(two.body.items.find((i: any) => i.name === 'Stew')).toMatchObject({ class: 'star', observation: 'Protect the portion size.' });
     const d = await h.call('GET', `/v1/businesses/${A.id}/analysis/dashboard?period=2026-10&category=Mains`, { token: h.superToken });
     expect(Object.keys(d.body)).toEqual(expect.arrayContaining(['overview', 'costingPricing', 'sales', 'profitability', 'breakEven', 'menuEngineering']));
     expect(d.body.sales.bestSeller.name).toBe('Stew');
@@ -341,7 +350,7 @@ describe('reports', () => {
     expect(rep.status).toBe(201);
     const sub = await h.call('POST', `/v1/reports/${rep.body.id}/submit`, { token: h.superToken });
     expect(sub.status).toBe(200);
-    expect(sub.body.content.analysis.menuEngineering.items[0].class).toBe('star');
+    expect(sub.body.content.analysis.menuEngineering.items.find((i: any) => i.name === 'Stew').class).toBe('star');
     expect(sub.body.content.observations).toBe('Keep Stew on the board.');
     await h.call('POST', `/v1/reports/${rep.body.id}/approve`, { token: h.superToken });
     expect((await h.call('POST', `/v1/reports/${rep.body.id}/release`, { token: h.superToken })).status).toBe(200);
@@ -375,10 +384,8 @@ describe('engagement and licence', () => {
     expect((await get()).engagement_status).toBe('onboarding_initiated');
     const cur = await get();
     expect((await h.call('PATCH', `/v1/businesses/${b.body.id}`, { token: h.superToken, body: { rowVersion: cur.row_version, engagementStatus: 'enquiry' } })).status).toBe(400);
-    expect((await h.call('PATCH', `/v1/businesses/${b.body.id}`, { token: h.superToken, body: { rowVersion: cur.row_version, engagementStatus: 'completed' } })).body.engagement_status).toBe('completed');
-    // A later onboarding link does not pull a completed engagement back.
-    await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
-    expect((await get()).engagement_status).toBe('completed');
+    // Completed is set by hand only once the work has reached handover (fix list L2).
+    expect((await h.call('PATCH', `/v1/businesses/${b.body.id}`, { token: h.superToken, body: { rowVersion: cur.row_version, engagementStatus: 'completed' } })).status).toBe(409);
     expect((await h.call('GET', `/v1/businesses/${A.id}`, { token: h.superToken })).body.engagement_status).toBe('client_workspace_activated');
   });
 

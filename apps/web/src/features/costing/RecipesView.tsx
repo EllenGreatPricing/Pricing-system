@@ -3,10 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { api } from '../../lib/api';
 import { appPath, basePath, type Scope } from '../../lib/scope';
-import { naira, pct } from '../../lib/format';
-import { BandFigures, Button, Empty, ErrorBanner, Input, Loading, Panel, Status, useToast } from '../../components/ui';
+import { date, naira, pct, rateAsPct } from '../../lib/format';
+import { BandFigures, Banner, Button, Empty, ErrorBanner, Input, Loading, Panel, Status, useToast } from '../../components/ui';
 import { MiniBar } from '../../components/PriceBar';
-import { ReadOnlyNotice, useRecalc, type Pricing, type Recipe } from './shared';
+import { ReadOnlyNotice, useRecalc, useRetire, type Pricing, type RateInUse, type Recipe } from './shared';
+import { PackagingPanel } from './PackagingPanel';
 import { RecipeEditor } from './RecipeEditor';
 
 export function RecipesView({ scope }: { scope: Scope }) {
@@ -19,7 +20,11 @@ export function RecipesView({ scope }: { scope: Scope }) {
   const [search, setSearch] = useState('');
 
   // The list endpoint joins each recipe's pricing row, so one request covers the whole table.
-  const recipes = useQuery({ queryKey: ['recipes', base], queryFn: () => api<{ items: (Recipe & { pricing: Pricing | null })[] }>(`${base}/recipes`) });
+  const recipes = useQuery({ queryKey: ['recipes', base], queryFn: () => api<{ items: (Recipe & { pricing: Pricing | null })[]; overheadRate: RateInUse }>(`${base}/recipes`) });
+  const staff = scope.kind === 'staff';
+  const [showRetired, setShowRetired] = useState(false);
+  const retired = useQuery({ queryKey: ['recipes', base, 'retired'], enabled: staff && showRetired, queryFn: () => api<{ items: (Recipe & { archived_at?: string | null })[] }>(`${base}/recipes?retired=true`) });
+  const { restore } = useRetire('recipes', () => qc.invalidateQueries({ queryKey: ['recipes'] }));
   const pricing = { data: new Map((recipes.data?.items ?? []).map((r) => [r.id, r.pricing] as const)) };
 
   const items = (recipes.data?.items ?? []).filter((r) => !search || r.name.toLowerCase().includes(search.toLowerCase()));
@@ -40,11 +45,19 @@ export function RecipesView({ scope }: { scope: Scope }) {
         />
       )}
       <ReadOnlyNotice scope={scope} />
+      {recipes.data?.overheadRate?.inputsChanged && (
+        // M6: the approved rate was built on figures that have since changed.
+        <Banner tone="warn">
+          An expense or a month’s revenue behind the approved overhead rate ({rateAsPct(recipes.data.overheadRate.rate)}) changed on {date(recipes.data.overheadRate.inputsChangedAt)}.
+          Prices still use the old rate. {staff ? 'Recalculate it on the Overhead tab and approve it again.' : 'Your consultant will update it.'}
+        </Banner>
+      )}
       <Panel
         title={scope.kind === 'staff' ? 'Recipes and prices' : undefined}
         actions={
           <>
             <Input type="search" placeholder={`Search ${noun.toLowerCase()}`} aria-label={`Search ${noun.toLowerCase()}`} value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: 200 }} />
+            {staff && <label className="check small"><input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} /> Show retired</label>}
             {scope.kind === 'staff' && <Button onClick={() => setCreating(true)}>New recipe</Button>}
           </>
         }
@@ -106,6 +119,27 @@ export function RecipesView({ scope }: { scope: Scope }) {
           </div>
         )}
       </Panel>
+      {staff && showRetired && (
+        <Panel title="Retired recipes" flush>
+          {!retired.data ? <div className="panel-body"><Loading /></div> : retired.data.items.length === 0 ? <Empty title="No retired recipes" /> : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Recipe</th><th>Retired</th><th /></tr></thead>
+                <tbody>
+                  {retired.data.items.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.name}</td>
+                      <td className="muted small">{date(r.archived_at)}</td>
+                      <td className="num"><Button variant="ghost" size="small" busy={restore.isPending && restore.variables?.id === r.id} onClick={() => restore.mutate({ id: r.id, name: r.name })}>Restore</Button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      )}
+      {scope.kind === 'staff' && <PackagingPanel businessId={scope.businessId} />}
       {creating && (
         <RecipeEditor
           scope={scope}

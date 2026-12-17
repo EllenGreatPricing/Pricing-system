@@ -17,7 +17,7 @@ export const SUPER_EMAIL = 'owner@example.test';
 
 export type Harness = Awaited<ReturnType<typeof setup>>;
 
-export async function setup(opts: { rateLimit?: boolean; env?: Record<string, string> } = {}) {
+export async function setup(opts: { rateLimit?: boolean; env?: Record<string, string>; /** Stand in for a working mail provider. */ mailDelivers?: boolean } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test',
     API_BASE_URL: 'http://api.test',
@@ -27,7 +27,7 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
   const db: Database = createPgliteDatabase();
   await migrate(db);
   await seedSuperAdmin(db, SUPER_EMAIL, 'Owner', PASSWORD);
-  const mailer = new OutboxMailer();
+  const mailer = new OutboxMailer(() => {}, { delivers: opts.mailDelivers });
   const storage = new LocalStorage(config.STORAGE_DIR, config.URL_SIGNING_SECRET, config.API_BASE_URL);
   const { app, deps } = await buildApp({ config, db, mailer, storage, rateLimit: opts.rateLimit });
   await app.ready();
@@ -94,9 +94,8 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
     }
     const subs = await call('GET', `/v1/businesses/${id}/submissions`, { token: superToken });
     for (const s of subs.body.submissions) await call('POST', `/v1/submissions/${s.id}/validate`, { token: superToken });
-    const act = await call('POST', `/v1/businesses/${id}/activate`, { token: superToken });
+    const act = await call('POST', `/v1/businesses/${id}/activate`, { token: superToken, body: { licence: { startsOn: '2026-01-01', expiresOn: '2099-12-31' } } });
     if (act.status !== 200) throw new Error(`activate ${act.status} ${JSON.stringify(act.body)}`);
-    await call('PUT', `/v1/businesses/${id}/licence`, { token: superToken, body: { startsOn: '2026-01-01', expiresOn: '2099-12-31', status: 'active' } });
     await call('POST', '/v1/auth/password/reset', { body: { token: lastTokenFor(email), password: PASSWORD } });
     const login = await call('POST', '/v1/auth/client/login', { body: { email, password: PASSWORD } });
     if (login.status !== 200) throw new Error(`client login ${login.status} ${JSON.stringify(login.body)}`);
@@ -104,6 +103,14 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
   }
 
   return { app, db, deps: deps as AppDeps, mailer, config, call, staffLogin, superToken, createStaff, activeBusiness, lastTokenFor };
+}
+
+/** The refresh-token cookie a sign-in or refresh set, as a Cookie header (fix list M11). */
+export function refreshCookie(res: { raw: { headers: Record<string, unknown> } }, kind: 'staff' | 'client' = 'client') {
+  const set = ([] as string[]).concat((res.raw.headers['set-cookie'] as string | string[] | undefined) ?? []);
+  const c = set.map((x) => x.split(';')[0]!).find((x) => x.startsWith(`egf_rt_${kind}=`) && x.length > `egf_rt_${kind}=`.length);
+  if (!c) throw new Error(`no ${kind} refresh cookie in the response`);
+  return { cookie: c };
 }
 
 export async function teardown(h: { app: FastifyInstance; db: Database }) {

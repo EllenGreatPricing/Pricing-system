@@ -1,10 +1,10 @@
 import { Navigate, Outlet, useNavigate } from 'react-router';
-import { BookOpenCheck, ChefHat, FileText, Home, ShoppingBasket } from 'lucide-react';
+import { BookOpenCheck, ChefHat, FileText, FolderOpen, Home, ShoppingBasket } from 'lucide-react';
 import { AppShell } from '../../components/AppShell';
 import { useQueryClient } from '@tanstack/react-query';
 import { endSession, useSessionKind } from '../../lib/api';
 import { useMe, type ClientMe } from '../../lib/scope';
-import { date } from '../../lib/format';
+import { date, setCurrency } from '../../lib/format';
 import { ErrorBanner, Loading } from '../../components/ui';
 
 const NAV = [
@@ -13,6 +13,7 @@ const NAV = [
   { to: '/portal/ingredients', label: 'Ingredients', icon: ShoppingBasket },
   { to: '/portal/sales', label: 'Sales', icon: BookOpenCheck },
   { to: '/portal/reports', label: 'Reports', icon: FileText },
+  { to: '/portal/documents', label: 'Documents', icon: FolderOpen },
 ];
 
 export function PortalLayout() {
@@ -30,6 +31,7 @@ export function PortalLayout() {
   };
 
   const b = me.data?.business;
+  if (b) setCurrency(b.currency);
   const paused = me.data && !me.data.canEdit;
 
   return (

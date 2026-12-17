@@ -1,4 +1,4 @@
-import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
@@ -8,7 +8,7 @@ import { TokenService } from './auth/tokens';
 import { registerGuard, route } from './guard';
 import { AppError } from './errors';
 import { createStorage, type Storage } from './lib/storage';
-import { OutboxMailer, type Mailer } from './lib/mailer';
+import { createMailer, type Mailer } from './lib/mailer';
 import { JobQueue } from './services/export';
 import { authRoutes } from './routes/auth';
 import { staffRoutes } from './routes/staff';
@@ -20,6 +20,7 @@ import { meRoutes } from './routes/me';
 import { costingRoutes } from './routes/costing';
 import { webAppServer } from './web';
 import { analysisRoutes } from './routes/analysis';
+import { notificationRoutes } from './routes/notifications';
 
 export type AppDeps = {
   config: Config;
@@ -39,12 +40,20 @@ export async function buildApp(opts: {
   /** Off in the test suite unless a test asks for it. */
   rateLimit?: boolean;
 }): Promise<{ app: FastifyInstance; deps: AppDeps }> {
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 5 * 1024 * 1024, trustProxy: true });
+  // Fix list M2: the caller's address comes from the connection unless the configuration names
+  // the proxies in front of the API. X-Forwarded-For from anyone else is ignored.
+  const serverOptions: FastifyServerOptions = {
+    logger: opts.logger ?? false,
+    bodyLimit: 5 * 1024 * 1024,
+    // Fastify accepts a hop count at run time; its types leave the number out.
+    trustProxy: opts.config.TRUST_PROXY as FastifyServerOptions['trustProxy'] & boolean,
+  };
+  const app = Fastify(serverOptions);
   const deps: AppDeps = {
     config: opts.config,
     db: opts.db,
     tokens: new TokenService(opts.config.JWT_SECRET),
-    mailer: opts.mailer ?? new OutboxMailer((m) => app.log.info(m)),
+    mailer: opts.mailer ?? createMailer(opts.config, { info: (m) => app.log.info(m), error: (o, m) => app.log.error(o, m) }),
     storage: opts.storage ?? createStorage(opts.config),
     queue: new JobQueue((err) => app.log.error({ err }, 'background job failed')),
   };
@@ -93,6 +102,12 @@ export async function buildApp(opts: {
 
   registerGuard(app, deps.db, deps.tokens, opts.config);
   route(app, 'GET', '/health', { auth: 'public' }, async () => ({ ok: true }));
+  // What the screens need to know before anyone signs in. Nothing here is secret.
+  route(app, 'GET', '/v1/config', { auth: 'public' }, async () => ({
+    emailEnabled: deps.mailer.enabled,
+    timezone: opts.config.APP_TIMEZONE,
+    supportContact: opts.config.SUPPORT_CONTACT ?? null,
+  }));
   authRoutes(app, deps);
   staffRoutes(app, deps);
   businessRoutes(app, deps);
@@ -102,6 +117,7 @@ export async function buildApp(opts: {
   meRoutes(app, deps);
   costingRoutes(app, deps);
   analysisRoutes(app, deps);
+  notificationRoutes(app);
 
   return { app, deps };
 }

@@ -5,6 +5,8 @@ import { audit } from '../lib/audit';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { runExport } from '../services/export';
 import { notFound } from '../errors';
+import { z } from 'zod';
+import { parse } from '../lib/validate';
 import { effectiveLicenceSql } from '../lib/engagement';
 
 export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: AppDeps) {
@@ -26,7 +28,7 @@ export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: A
       // Explicit column list: internal_notes and assignment details stay internal.
       const b = (
         await q.query(
-          `SELECT b.id, b.business_name, b.client_name, b.workspace_status, ${effectiveLicenceSql('$2')} AS licence_status,
+          `SELECT b.id, b.business_name, b.client_name, b.workspace_status, b.currency, ${effectiveLicenceSql('$2')} AS licence_status,
                   l.starts_on AS licence_starts_on, l.expires_on AS licence_expires_on
            FROM businesses b LEFT JOIN licences l ON l.business_id = b.id WHERE b.id = $1`,
           [req.businessId, config.APP_TIMEZONE],
@@ -38,18 +40,20 @@ export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: A
 
   async function queueExport(req: FastifyRequest, audience: 'staff' | 'client') {
     const a = req.auditActor();
+    // One JSON file, or one CSV file per table for opening in a spreadsheet.
+    const { format } = parse(z.object({ format: z.enum(['json', 'csv']).default('json') }), req.body);
     const job = await req.tx(async (q) => {
       const j = (
         await q.query(
-          `INSERT INTO export_jobs (business_id, requested_by_type, requested_by, audience) VALUES ($1, $2, $3, $4) RETURNING id, status, created_at`,
-          [req.businessId, audience, a.actorId, audience],
+          `INSERT INTO export_jobs (business_id, requested_by_type, requested_by, audience, format) VALUES ($1, $2, $3, $4, $5) RETURNING id, status, format, created_at`,
+          [req.businessId, audience, a.actorId, audience, format],
         )
       ).rows[0];
-      await audit(q, { ...a, businessId: req.businessId, action: 'export.request', entity: 'export_jobs', entityId: j.id });
+      await audit(q, { ...a, businessId: req.businessId, action: 'export.request', entity: 'export_jobs', entityId: j.id, after: { format } });
       return j;
     });
     const ctx = { role: contextRole(req.actor), actorId: actorId(req.actor), businessId: req.businessId };
-    queue.enqueue(runExport(db, storage, ctx, job.id, audience));
+    queue.enqueue(runExport(db, storage, ctx, job.id, audience, format));
     return job;
   }
 
@@ -65,15 +69,18 @@ export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: A
   const exportStatus = (audience: 'staff' | 'client') => async (req: FastifyRequest) => {
     const id = (req.params as { id: string }).id;
     return req.tx(async (q) => {
-      const j = (await q.query('SELECT id, status, storage_key, error, created_at, completed_at FROM export_jobs WHERE id = $1 AND audience = $2', [id, audience])).rows[0];
+      const j = (await q.query('SELECT id, status, format, storage_key, files, error, created_at, completed_at FROM export_jobs WHERE id = $1 AND audience = $2', [id, audience])).rows[0];
       if (!j) throw notFound('Export');
-      const { storage_key, ...rest } = j;
+      const { storage_key, files, ...rest } = j;
       if (j.status === 'done') {
         await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'export.download_url', entity: 'export_jobs', entityId: id });
       }
       return {
         ...rest,
-        url: j.status === 'done' ? storage.signedUrl(storage_key, SIGNED_URL_TTL_SECONDS, `export-${id}.json`) : null,
+        url: j.status === 'done' && storage_key ? storage.signedUrl(storage_key, SIGNED_URL_TTL_SECONDS, `export-${id}.json`) : null,
+        files: j.status === 'done' && Array.isArray(files)
+          ? (files as { table: string; key: string; rows: number }[]).map((f) => ({ table: f.table, rows: f.rows, url: storage.signedUrl(f.key, SIGNED_URL_TTL_SECONDS, `${f.table}.csv`) }))
+          : null,
       };
     });
   };

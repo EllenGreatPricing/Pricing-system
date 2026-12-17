@@ -1,11 +1,15 @@
-import { StrictMode, Suspense, lazy, useState } from 'react';
+import { StrictMode, Suspense, lazy, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, Navigate, RouterProvider, useParams, useRouteError } from 'react-router';
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useMatches, useParams, useRouteError } from 'react-router';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError, isStale, onSessionChange, useSessionKind } from './lib/api';
 import { useMe, type ClientMe, type Scope } from './lib/scope';
 import { BandSlotProvider, Loading, PageBand, ToastProvider } from './components/ui';
 import { BrandMark } from './components/Brand';
+import { ConfirmProvider } from './components/Confirm';
+import { supportText, useAppConfig } from './lib/config';
+import { setSectionTitle } from './lib/title';
+import { UnsavedGuard } from './lib/unsaved';
 import '@fontsource-variable/hanken-grotesk';
 import '@fontsource-variable/newsreader/opsz.css';
 import './styles.css';
@@ -23,10 +27,12 @@ const OnboardingReview = lazy(() => import('./pages/staff/OnboardingReview').the
 const StaffReports = lazy(() => import('./pages/staff/StaffReports').then((m) => ({ default: m.StaffReports })));
 const Team = lazy(() => import('./pages/staff/Team').then((m) => ({ default: m.Team })));
 const AuditPage = lazy(() => import('./pages/staff/AuditPage').then((m) => ({ default: m.AuditPage })));
+const Notifications = lazy(() => import('./pages/staff/Notifications').then((m) => ({ default: m.Notifications })));
 const PortalLayout = lazy(() => import('./pages/portal/PortalLayout').then((m) => ({ default: m.PortalLayout })));
 const PortalHome = lazy(() => import('./pages/portal/PortalHome').then((m) => ({ default: m.PortalHome })));
 const PortalReports = lazy(() => import('./pages/portal/PortalReports').then((m) => ({ default: m.PortalReports })));
 const PortalReportView = lazy(() => import('./pages/portal/PortalReportView').then((m) => ({ default: m.PortalReportView })));
+const PortalDocuments = lazy(() => import('./pages/portal/PortalDocuments').then((m) => ({ default: m.PortalDocuments })));
 const PortalSales = lazy(() => import('./pages/portal/PortalSales').then((m) => ({ default: m.PortalSales })));
 const IngredientsView = lazy(() => import('./features/costing/IngredientsView').then((m) => ({ default: m.IngredientsView })));
 const RecipesView = lazy(() => import('./features/costing/RecipesView').then((m) => ({ default: m.RecipesView })));
@@ -56,11 +62,13 @@ onSessionChange(() => queryClient.clear());
 
 function RouteError() {
   const err = useRouteError();
+  const config = useAppConfig();
   console.error(err);
+  useEffect(() => setSectionTitle('Something went wrong'), []);
   return (
     <div className="public-wrap stack">
       <h1>This screen couldn’t be shown</h1>
-      <p className="muted">Something unexpected happened while displaying this page. Your data has not been changed. Reload the page, and if it happens again, tell the PrimeHive team what you were doing.</p>
+      <p className="muted">Something unexpected happened while displaying this page. Your data has not been changed. Reload the page, and if it happens again, tell {supportText(config.data)} what you were doing.</p>
       <div className="row">
         <button className="btn" onClick={() => window.location.reload()}>Reload page</button>
         <a className="btn secondary" href="/">Go to start</a>
@@ -77,6 +85,20 @@ function PublicFrame({ children }: { children: React.ReactNode }) {
         <span className="brand"><BrandMark /><span className="brand-text"><span className="brand-name">Ellen Great</span><span className="brand-product">Client onboarding</span></span></span>
       </header>
       {children}
+    </>
+  );
+}
+
+/** U5: names the browser tab after the deepest route that gives a title. Loads the system settings (time zone) too. */
+function Root() {
+  const matches = useMatches();
+  useAppConfig();
+  const title = [...matches].reverse().map((m) => (m.handle as { title?: string } | undefined)?.title).find(Boolean) ?? null;
+  useEffect(() => setSectionTitle(title), [title]);
+  return (
+    <>
+      <UnsavedGuard />
+      <Outlet />
     </>
   );
 }
@@ -109,31 +131,33 @@ function Client({ view, title, sub }: { view: (scope: Scope, params: Record<stri
   );
 }
 
-const router = createBrowserRouter([{ errorElement: <RouteError />, children: [
+const t = (title: string) => ({ title });
+const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteError />, children: [
   { path: '/', element: <Home /> },
-  { path: '/login', element: <Login /> },
-  { path: '/reset-password', element: <ResetPassword /> },
-  { path: '/onboarding', element: <PublicFrame><Onboarding /></PublicFrame> },
+  { path: '/login', element: <Login />, handle: t('Sign in') },
+  { path: '/reset-password', element: <ResetPassword />, handle: t('Set your password') },
+  { path: '/onboarding', element: <PublicFrame><Onboarding /></PublicFrame>, handle: t('Onboarding') },
   {
     path: '/staff',
     element: <StaffLayout />,
     children: [
-      { index: true, element: <Businesses /> },
-      { path: 'team', element: <Team /> },
-      { path: 'audit', element: <AuditPage /> },
+      { index: true, element: <Businesses />, handle: t('Businesses') },
+      { path: 'team', element: <Team />, handle: t('Team') },
+      { path: 'audit', element: <AuditPage />, handle: t('Activity log') },
+      { path: 'notifications', element: <Notifications />, handle: t('Notifications') },
       {
         path: 'businesses/:businessId',
         element: <BusinessWorkspace />,
         children: [
-          { index: true, element: <Overview /> },
-          { path: 'onboarding', element: <OnboardingReview /> },
-          { path: 'ingredients', element: <Staff view={(s) => <IngredientsView scope={s} />} /> },
-          { path: 'recipes', element: <Staff view={(s) => <RecipesView scope={s} />} /> },
-          { path: 'recipes/:recipeId', element: <Staff view={(s, p) => <RecipeDetailView scope={s} recipeId={p.recipeId!} />} /> },
-          { path: 'overhead', element: <Staff view={(s) => <OverheadView scope={s} />} /> },
-          { path: 'sales', element: <Staff view={(s) => <SalesView scope={s} />} /> },
-          { path: 'analysis', element: <Staff view={(s) => <AnalysisView scope={s} />} /> },
-          { path: 'reports', element: <StaffReports /> },
+          { index: true, element: <Overview />, handle: t('Overview') },
+          { path: 'onboarding', element: <OnboardingReview />, handle: t('Onboarding') },
+          { path: 'ingredients', element: <Staff view={(s) => <IngredientsView scope={s} />} />, handle: t('Ingredients') },
+          { path: 'recipes', element: <Staff view={(s) => <RecipesView scope={s} />} />, handle: t('Recipes & pricing') },
+          { path: 'recipes/:recipeId', element: <Staff view={(s, p) => <RecipeDetailView scope={s} recipeId={p.recipeId!} />} />, handle: t('Recipe') },
+          { path: 'overhead', element: <Staff view={(s) => <OverheadView scope={s} />} />, handle: t('Overhead') },
+          { path: 'sales', element: <Staff view={(s) => <SalesView scope={s} />} />, handle: t('Sales') },
+          { path: 'analysis', element: <Staff view={(s) => <AnalysisView scope={s} />} />, handle: t('Analysis') },
+          { path: 'reports', element: <StaffReports />, handle: t('Reports') },
         ],
       },
     ],
@@ -142,13 +166,14 @@ const router = createBrowserRouter([{ errorElement: <RouteError />, children: [
     path: '/portal',
     element: <PortalLayout />,
     children: [
-      { index: true, element: <PortalHome /> },
-      { path: 'ingredients', element: <Client title="Ingredients" sub="What you buy and what each unit costs. Update prices from your latest purchases." view={(s) => <IngredientsView scope={s} />} /> },
-      { path: 'recipes', element: <Client title="Dishes and prices" sub="What each dish costs and what it should sell for." view={(s) => <RecipesView scope={s} />} /> },
-      { path: 'recipes/:recipeId', element: <Client view={(s, p) => <RecipeDetailView scope={s} recipeId={p.recipeId!} />} /> },
-      { path: 'sales', element: <PortalSales /> },
-      { path: 'reports', element: <PortalReports /> },
-      { path: 'reports/:reportId', element: <PortalReportView /> },
+      { index: true, element: <PortalHome />, handle: t('Home') },
+      { path: 'ingredients', element: <Client title="Ingredients" sub="What you buy and what each unit costs. Update prices from your latest purchases." view={(s) => <IngredientsView scope={s} />} />, handle: t('Ingredients') },
+      { path: 'recipes', element: <Client title="Dishes and prices" sub="What each dish costs and what it should sell for." view={(s) => <RecipesView scope={s} />} />, handle: t('Dishes and prices') },
+      { path: 'recipes/:recipeId', element: <Client view={(s, p) => <RecipeDetailView scope={s} recipeId={p.recipeId!} />} />, handle: t('Dish') },
+      { path: 'sales', element: <PortalSales />, handle: t('Sales') },
+      { path: 'documents', element: <PortalDocuments />, handle: t('Documents') },
+      { path: 'reports', element: <PortalReports />, handle: t('Reports') },
+      { path: 'reports/:reportId', element: <PortalReportView />, handle: t('Report') },
     ],
   },
   { path: '*', element: <Navigate to="/" replace /> },
@@ -158,9 +183,11 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <Suspense fallback={<div className="main"><Loading /></div>}>
-          <RouterProvider router={router} />
-        </Suspense>
+        <ConfirmProvider>
+          <Suspense fallback={<div className="main"><Loading /></div>}>
+            <RouterProvider router={router} />
+          </Suspense>
+        </ConfirmProvider>
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,

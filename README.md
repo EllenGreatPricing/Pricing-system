@@ -103,11 +103,16 @@ Test suites:
 | Excel import (ingredients, sales) | Done in the browser for `.xlsx`; the first sheet is read |
 | Report output | Print or save as PDF from the browser, and a CSV spreadsheet download. A server-generated PDF file is not built |
 | Hosted database and file storage | Ready for Supabase: hardening migration, verified TLS, a private-bucket storage driver and a setup check ([supabase.md](docs/supabase.md)). Tested locally; not yet run against a live project |
-| Production mailer, durable job queue | Interfaces are in place. Only the dev implementations exist (`OutboxMailer`, in-process `JobQueue`). Until a mailer is configured no email leaves the system |
+| Mailer | SMTP mailer chosen by `MAIL_DRIVER` (`smtp`, `outbox` or `off`); production refuses to start without a choice. Each email records whether it was delivered, and screens show the link to pass on by hand when it was not. The provider and sender address are still to be chosen |
+| Job queue | In-process `JobQueue`; an export interrupted by a restart is marked failed at start-up |
 | Backup schedule, restore test, hosting | Procedure written ([recovery-and-backup.md](docs/recovery-and-backup.md)); not yet set up or run on a host |
-| In-app notifications, licence expiry reminders | Not started. An expired licence is shown as expired and enforced, but nobody is reminded |
+| In-app notifications, licence expiry reminders | Done (fix list M9): staff notifications page; licence reminders 30, 14, 7 and 1 days before expiry and on the day, in-app to the team and by email to the client |
+| Fix list of 11 Dec 2026 | Phases 0 to 6 done (see the commits on `fix-list`). Phase 7 waits on the decisions below |
 
 ### Waiting on Ellen Great Consulting
+
+The fix list's eight questions hold up H3, H4, M1, F1, M10, L1 and H5, plus the mail provider for H1. Until they are answered the behaviour below is unchanged on purpose.
+
 
 - **Onboarding fields.** The specification leaves them to be "specified separately". The five working sections in [onboarding.ts](apps/api/src/routes/onboarding.ts) are provisional, and answers are not yet checked field by field.
 - **Client-editable fields.** Narrower than specification 1.5 in three places (ingredient name, units and yield; expenses; target margin). See [permissions.md](docs/permissions.md).

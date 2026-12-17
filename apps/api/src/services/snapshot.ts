@@ -9,7 +9,7 @@ import { breakEvenFor, contributionFor, dashboardFor, menuEngineeringFor, salesP
  */
 export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const business = (
-    await q.query('SELECT id, business_name, client_name, reg_number FROM businesses WHERE id = $1', [businessId])
+    await q.query('SELECT id, business_name, client_name, reg_number, currency FROM businesses WHERE id = $1', [businessId])
   ).rows[0];
   const recipes = (
     await q.query(
@@ -21,9 +21,15 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
               p.actual_margin_pct, p.food_cost_pct, p.profitability_status, p.current_total_cost, p.current_profit,
               p.current_margin_pct, p.current_status, p.stale AS pricing_stale, p.calc_errors AS pricing_errors,
               p.packaging_cost_pct, p.overhead_pct, p.direct_cost_pct, p.total_cost_pct, p.margin_status,
-              r.description, r.packaging_cost_per_unit
+              p.price_assessments, p.overhead_per_batch, p.total_cost_per_batch,
+              -- false for the row made automatically at first costing, which nobody has priced yet
+              (p.created_by IS NOT NULL) AS pricing_set,
+              r.description, r.packaging_cost_per_unit, r.changed_since_approval,
+              -- L14: whether this costing was approved as it stands, or is still work in progress
+              CASE WHEN r.status = 'approved' AND NOT r.changed_since_approval THEN 'approved'
+                   WHEN r.status = 'approved' THEN 'approved_changed' ELSE 'draft' END AS costing_status
        FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id
-       WHERE r.business_id = $1 ORDER BY r.name`,
+       WHERE r.business_id = $1 AND r.archived_at IS NULL ORDER BY r.name`,
       [businessId],
     )
   ).rows;
@@ -35,7 +41,7 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
     )
   ).rows;
   const competitors = (
-    await q.query('SELECT recipe_id, competitor, product, price, portion_size, location, observed_on, source, include_in_average, comparable, exclusion_reason FROM competitors WHERE business_id = $1 ORDER BY competitor', [businessId])
+    await q.query('SELECT recipe_id, competitor, product, price, portion_size, location, observed_on, source, include_in_average, comparable, exclusion_reason FROM competitors WHERE business_id = $1 AND archived_at IS NULL ORDER BY competitor', [businessId])
   ).rows;
 
   const withDetail = recipes.map((r) => {
@@ -65,8 +71,9 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const ingredients = (
     await q.query(
       `SELECT name, category, purchase_unit, pack_count, qty_per_pack, standard_unit, price, price_date, purchased_std_qty,
-              cost_per_standard_unit, usable_qty, yield_pct, loss_pct, yield_method, usable_unit_cost, costing_method, supplier
-       FROM ingredients WHERE business_id = $1 ORDER BY lower(name)`,
+              cost_per_standard_unit, usable_qty, yield_pct, loss_pct, yield_method, usable_unit_cost, costing_method, supplier,
+              custom_unit, custom_unit_qty, custom_unit_content
+       FROM ingredients WHERE business_id = $1 AND archived_at IS NULL ORDER BY lower(name)`,
       [businessId],
     )
   ).rows;
@@ -75,9 +82,15 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const blockers = withDetail.flatMap((r) => {
     const reason = (e: any) => (Array.isArray(e) && e[0]?.message ? `: ${e[0].message}` : '');
     if (r.stale || r.calc_errors) return [`${r.name}: the cost is not calculated${reason(r.calc_errors)}`];
-    if (r.target_margin !== null && (r.pricing_stale || r.pricing_errors)) return [`${r.name}: the price is not calculated${reason(r.pricing_errors)}`];
+    // A product nobody has priced yet does not hold up a costing report; one that has been priced must calculate.
+    if (r.pricing_set && (r.pricing_stale || r.pricing_errors)) return [`${r.name}: the price is not calculated${reason(r.pricing_errors)}`];
     return [];
   });
+
+  const notIncluded = (
+    await q.query<{ name: string }>('SELECT name FROM recipes WHERE business_id = $1 AND archived_at IS NOT NULL ORDER BY lower(name)', [businessId])
+  ).rows.map((r) => ({ name: r.name, reason: 'Retired' }));
+  const unapproved = withDetail.filter((r) => r.costing_status !== 'approved').map((r) => (r.costing_status === 'draft' ? `${r.name} (draft)` : `${r.name} (changed since approval)`));
 
   return {
     generatedAt: new Date().toISOString(),
@@ -88,8 +101,13 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
     overhead: rate,
     ingredients,
     recipes: withDetail,
+    // F3: products left out of this report, by name, so nobody wonders where a menu item went.
+    notIncluded,
     blockers,
-    warnings: [] as string[],
+    warnings: [
+      ...(notIncluded.length ? [`Not included in this report (retired): ${notIncluded.map((n) => n.name).join(', ')}`] : []),
+      ...(unapproved.length ? [`Costings not yet approved: ${unapproved.join(', ')}`] : []),
+    ],
   };
 }
 
@@ -130,7 +148,7 @@ export async function buildReportContent(
     analysis = { breakEven };
   } else if (report.type === 'menu_engineering') {
     const menuEngineering = await menuEngineeringFor(q, businessId, p);
-    if (!menuEngineering.items.length) blockers.push('No reviewed, costed sales for this month, so nothing can be classified');
+    if (!menuEngineering.available) blockers.push(`${menuEngineering.reason}, so nothing can be classified`);
     analysis = { menuEngineering };
   } else {
     const dashboard = await dashboardFor(q, businessId, p);
@@ -144,6 +162,6 @@ export async function buildReportContent(
   }
   // Phase 3 reports are not held up by an unrelated product that is still being costed;
   // those products are left out of the analysis and named here instead.
-  return { ...base, blockers, warnings: costing.blockers, dataStatus: { sales: 'actual', costing: 'current' }, analysis };
+  return { ...base, blockers, warnings: [...costing.warnings, ...costing.blockers], dataStatus: { sales: 'actual', costing: 'current' }, analysis };
 }
 

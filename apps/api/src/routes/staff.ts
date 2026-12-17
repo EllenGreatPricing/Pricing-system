@@ -8,6 +8,7 @@ import { randomToken } from '../lib/crypto';
 import { paging, parse, rowVersion } from '../lib/validate';
 import { patchRow } from '../lib/rows';
 import { createPasswordToken } from './auth';
+import { sendEmail } from '../lib/notify';
 import { conflict, forbidden, notFound } from '../errors';
 
 const SUPER = { auth: 'staff', roles: ['super_admin'] } as const;
@@ -18,7 +19,11 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
   route(app, 'GET', '/v1/staff', SUPER, async (req) => {
     const { limit, offset } = parse(paging, req.query);
     return req.tx(async (q) => {
-      const items = (await q.query(`SELECT ${PUBLIC_COLS} FROM staff_accounts ORDER BY full_name LIMIT $1 OFFSET $2`, [limit, offset])).rows;
+      const items = (
+        await q.query(
+          `SELECT ${PUBLIC_COLS}, (SELECT count(*)::int FROM businesses b WHERE b.assigned_consultant_id = staff_accounts.id AND b.workspace_status <> 'archived') AS assigned_businesses
+           FROM staff_accounts ORDER BY full_name LIMIT $1 OFFSET $2`, [limit, offset])
+      ).rows;
       const total = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM staff_accounts')).rows[0]!.n;
       return { items, total, limit, offset };
     });
@@ -52,15 +57,32 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       ).rows[0];
       const token = await createPasswordToken(q, 'staff', s.id, 72);
       await audit(q, { ...req.auditActor(), action: 'staff.create', entity: 'staff_accounts', entityId: s.id, after: s });
-      await mailer.send({
+      const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+      const mail = await sendEmail(q, mailer, {
         to: body.email,
         template: 'staff_invite',
         subject: 'Your staff account',
-        text: `Set your password: ${config.APP_BASE_URL}/reset-password?token=${token} (valid for 72 hours)`,
+        text: `Set your password: ${url} (valid for 72 hours)`,
       });
-      return s;
+      // When no email went out, the SuperAdmin passes the link on by hand.
+      return { ...s, emailDelivered: mail.delivered, setPasswordUrl: mail.delivered ? null : url, linkValidHours: 72 };
     });
     return reply.code(201).send(row);
+  });
+
+  // A fresh set-password link: for an invitation that expired or never arrived, or a forgotten password.
+  route(app, 'POST', '/v1/staff/:id/password-link', SUPER, async (req) => {
+    const { id } = req.params as { id: string };
+    return req.tx(async (q) => {
+      const target = (await q.query('SELECT id, email, status FROM staff_accounts WHERE id = $1', [id])).rows[0];
+      if (!target) throw notFound('Staff account');
+      if (target.status !== 'active') throw conflict('Reactivate this account before sending a link', 'INVALID_TRANSITION');
+      const token = await createPasswordToken(q, 'staff', id, 72);
+      const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+      const mail = await sendEmail(q, mailer, { to: target.email, template: 'password_reset', subject: 'Set your password', text: `Set your password: ${url} (valid for 72 hours)` });
+      await audit(q, { ...req.auditActor(), action: 'staff.password_link', entity: 'staff_accounts', entityId: id, after: { emailDelivered: mail.delivered } });
+      return { emailDelivered: mail.delivered, setPasswordUrl: mail.delivered ? null : url, linkValidHours: 72 };
+    });
   });
 
   route(app, 'PATCH', '/v1/staff/:id', SUPER, async (req) => {
@@ -99,8 +121,12 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       if (target.role === 'super_admin') throw forbidden('The SuperAdmin cannot be deactivated');
       const row = (await q.query(`UPDATE staff_accounts SET status = 'deactivated' WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])).rows[0];
       await q.query('UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [id]);
-      await audit(q, { ...req.auditActor(), action: 'staff.deactivate', entity: 'staff_accounts', entityId: id, after: row });
-      return row;
+      // These businesses now have no active consultant; they stay assigned (and flagged) until someone reassigns them.
+      const affectedBusinesses = (
+        await q.query(`SELECT id, business_name FROM businesses WHERE assigned_consultant_id = $1 AND workspace_status <> 'archived' ORDER BY business_name`, [id])
+      ).rows;
+      await audit(q, { ...req.auditActor(), action: 'staff.deactivate', entity: 'staff_accounts', entityId: id, after: { ...row, affectedBusinesses: affectedBusinesses.map((b) => b.id) } });
+      return { ...row, affectedBusinesses };
     });
   });
 
@@ -113,6 +139,7 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       const row = (
         await q.query(`UPDATE staff_accounts SET status = 'active', failed_logins = 0, locked_until = NULL WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])
       ).rows[0];
+      await q.query('SELECT app.login_cleared($1, $2, NULL)', ['staff', id]);
       await audit(q, { ...req.auditActor(), action: 'staff.reactivate', entity: 'staff_accounts', entityId: id, after: row });
       return row;
     });

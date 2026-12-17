@@ -65,5 +65,16 @@ describe('menuEngineering (spec 3.5.4)', () => {
     const r = v(menuEngineering([{ id: 'x', qtySold: 1, contributionPerUnit: 1, salesReliable: false }]));
     expect(r.items).toEqual([]);
     expect(r.averageQty).toBeNull();
+    expect(r.unavailable).toBe('no_eligible_products');
+  });
+  it('F6: one eligible product is not classified, because there is nothing to compare it with', () => {
+    const r = v(menuEngineering([
+      { id: 'only', qtySold: 50, contributionPerUnit: 2000, salesReliable: true },
+      { id: 'new', qtySold: 5, contributionPerUnit: 9000, salesReliable: false },
+    ]));
+    expect(r.items).toEqual([]);
+    expect(r.eligible).toBe(1);
+    expect(r.unavailable).toBe('not_enough_products');
+    expect(r.skipped).toEqual(['new']);
   });
 });

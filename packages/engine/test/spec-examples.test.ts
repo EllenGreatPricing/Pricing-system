@@ -83,6 +83,10 @@ describe('spec 2.4.2 monthly equivalents', () => {
   it('annual ÷ 12, quarterly ÷ 3, weekly × 52 ÷ 12', () => {
     expect(v(monthlyEquivalent(1200000, 'annual')).toString()).toBe('100000');
     expect(v(monthlyEquivalent(300000, 'quarterly')).toString()).toBe('100000');
+    // Fix list L17: daily, fortnightly and one-off.
+    expect(v(monthlyEquivalent(1200, 'daily')).toString()).toBe('36500');
+    expect(v(monthlyEquivalent(6000, 'fortnightly')).toString()).toBe('13000');
+    expect(v(monthlyEquivalent(90000, 'one_off')).toString()).toBe('90000');
     expect(v(monthlyEquivalent(12000, 'weekly')).toString()).toBe('52000');
     expect(v(monthlyEquivalent(45000, 'monthly')).toString()).toBe('45000');
   });

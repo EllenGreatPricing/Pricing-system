@@ -63,13 +63,23 @@ export function Businesses() {
           <div className="table-wrap">
             <table className="table cards">
               <thead>
-                <tr><th>Business</th><th>Client</th><th>Engagement</th><th>Workspace</th><th>Licence</th><th>Last change</th></tr>
+                <tr><th>Business</th><th>Client</th><th>Consultant</th><th>Engagement</th><th>Workspace</th><th>Licence</th><th>Last change</th></tr>
               </thead>
               <tbody>
                 {list.data.items.map((b) => (
                   <tr key={b.id} className="clickable" onClick={() => navigate(`/staff/businesses/${b.id}`)}>
                     <td><a href={`/staff/businesses/${b.id}`} onClick={(e) => e.preventDefault()} style={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}>{b.business_name}</a></td>
                     <td data-label="Client">{b.client_name}</td>
+                    <td data-label="Consultant">
+                      {/* F5: a deactivated consultant leaves the business without anyone working on it. */}
+                      {!b.assigned_consultant_id ? (
+                        <span className="muted">Not assigned</span>
+                      ) : b.consultant_active === false ? (
+                        <Status value="warning" label="No active consultant" />
+                      ) : (
+                        b.consultant_name
+                      )}
+                    </td>
                     <td data-label="Engagement"><Status value={b.engagement_status} /></td>
                     <td data-label="Workspace"><Status value={b.workspace_status} /></td>
                     <td data-label="Licence"><Status value={b.licence_status} /></td>
@@ -90,7 +100,7 @@ export function Businesses() {
 function CreateBusiness({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (id: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [form, setForm] = useState({ businessName: '', clientName: '', contactEmail: '', contactPhone: '', regNumber: '', internalNotes: '' });
+  const [form, setForm] = useState({ businessName: '', clientName: '', contactEmail: '', contactPhone: '', regNumber: '', internalNotes: '', currency: 'NGN' });
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm({ ...form, [k]: e.target.value });
 
   const create = useMutation({
@@ -103,6 +113,7 @@ function CreateBusiness({ open, onClose, onCreated }: { open: boolean; onClose: 
           contactPhone: form.contactPhone.trim() || undefined,
           regNumber: form.regNumber.trim() || undefined,
           internalNotes: form.internalNotes.trim() || undefined,
+          currency: form.currency.trim().toUpperCase() || undefined,
         },
       }),
     onSuccess: (b) => {
@@ -137,6 +148,7 @@ function CreateBusiness({ open, onClose, onCreated }: { open: boolean; onClose: 
           <Field label="Contact email" hint="Onboarding and sign-in emails go here"><Input type="email" required value={form.contactEmail} onChange={set('contactEmail')} /></Field>
           <Field label="Phone"><Input value={form.contactPhone} onChange={set('contactPhone')} /></Field>
           <Field label="Registration number"><Input value={form.regNumber} onChange={set('regNumber')} /></Field>
+          <Field label="Currency" hint="Three-letter code. Every amount for this business is shown in it."><Input required maxLength={3} value={form.currency} onChange={set('currency')} style={{ textTransform: 'uppercase' }} /></Field>
         </div>
         <Field label="Internal notes" hint="Only staff can see these. They never appear in client reports, emails or exports.">
           <Textarea value={form.internalNotes} onChange={set('internalNotes')} />

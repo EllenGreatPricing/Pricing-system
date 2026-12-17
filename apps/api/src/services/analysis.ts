@@ -12,12 +12,13 @@ const pct = (d: Dec | null | undefined) => (d === null || d === undefined ? null
 const sumOf = (xs: Dec[]) => xs.reduce((a, x) => a.plus(x), new D(0));
 
 /**
- * An expense counts towards a month when it is dated in that month, or when it recurs
- * (weekly, quarterly, annual) and started in or before it. `e` is the expenses alias and
+ * An expense counts towards a month when it is dated in that month (monthly entries and
+ * one-off costs), or when it recurs (daily, weekly, fortnightly, quarterly, annual) and
+ * started in or before it. `e` is the expenses alias and
  * `p` the SQL expression for the month.
  */
 export const expenseAppliesSql = (e: string, p: string) =>
-  `((${e}.frequency = 'monthly' AND ${e}.period = ${p}) OR (${e}.frequency <> 'monthly' AND ${e}.period <= ${p}))`;
+  `((${e}.frequency IN ('monthly', 'one_off') AND ${e}.period = ${p}) OR (${e}.frequency NOT IN ('monthly', 'one_off') AND ${e}.period <= ${p}))`;
 
 export type SalesLine = {
   productId: string;
@@ -33,7 +34,8 @@ export type SalesLine = {
   reliable: boolean;
 };
 
-export type AnalysisFilter = { category?: string | null; productId?: string | null };
+/** `toPeriod` widens the single month to a from-to range (sales performance only; fix list L15). */
+export type AnalysisFilter = { category?: string | null; productId?: string | null; toPeriod?: string | null };
 
 /** Matched sales for a period joined to each product's current direct cost per unit. */
 export async function salesLines(q: Queryable, businessId: string, period: string, filter: AnalysisFilter = {}) {
@@ -42,19 +44,22 @@ export async function salesLines(q: Queryable, businessId: string, period: strin
       `SELECT s.product_id, r.name, r.category, sum(s.qty_sold)::text AS qty, sum(s.revenue)::text AS revenue,
               bool_and(s.reviewed) AS reviewed, r.direct_cost_per_unit, r.stale
        FROM sales_summaries s JOIN recipes r ON r.id = s.product_id
-       WHERE s.business_id = $1 AND s.period = $2 AND s.matched AND s.voided_at IS NULL
+       WHERE s.business_id = $1 AND s.period BETWEEN $2 AND $5 AND s.matched AND s.voided_at IS NULL AND r.archived_at IS NULL
          AND ($3::text IS NULL OR r.category = $3) AND ($4::uuid IS NULL OR r.id = $4)
        GROUP BY s.product_id, r.name, r.category, r.direct_cost_per_unit, r.stale
        ORDER BY lower(r.name)`,
-      [businessId, period, filter.category ?? null, filter.productId ?? null],
+      [businessId, period, filter.category ?? null, filter.productId ?? null, filter.toPeriod ?? period],
     )
   ).rows;
-  const unmatched = (
-    await q.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM sales_summaries WHERE business_id = $1 AND period = $2 AND NOT matched AND voided_at IS NULL`,
-      [businessId, period],
+  const loose = (
+    await q.query<{ n: number; qty: string; revenue: string }>(
+      `SELECT count(*)::int AS n, COALESCE(sum(qty_sold), 0)::text AS qty, COALESCE(sum(revenue), 0)::text AS revenue
+       FROM sales_summaries WHERE business_id = $1 AND period BETWEEN $2 AND $3 AND NOT matched AND voided_at IS NULL`,
+      [businessId, period, filter.toPeriod ?? period],
     )
-  ).rows[0]!.n;
+  ).rows[0]!;
+  const unmatched = loose.n;
+  const unmatchedTotals = { lines: loose.n, qty: new D(loose.qty), revenue: new D(loose.revenue) };
   const lines: SalesLine[] = rows.map((r) => {
     const qty = new D(r.qty);
     const revenue = new D(r.revenue);
@@ -71,7 +76,7 @@ export async function salesLines(q: Queryable, businessId: string, period: strin
       reliable: !!r.reviewed && qty.gt(0) && costed,
     };
   });
-  return { lines, unmatched };
+  return { lines, unmatched, unmatchedTotals };
 }
 
 /** Fixed operating costs that apply to a month, at their monthly equivalent (spec 3.4.3). */
@@ -79,7 +84,7 @@ export async function fixedCostsFor(q: Queryable, businessId: string, period: st
   const t = (
     await q.query<{ t: string }>(
       `SELECT COALESCE(sum(COALESCE(e.monthly_amount, e.amount)), 0)::text AS t FROM expenses e
-       WHERE e.business_id = $1 AND e.cost_behaviour = 'fixed' AND ${expenseAppliesSql('e', '$2')}`,
+       WHERE e.business_id = $1 AND e.cost_behaviour = 'fixed' AND e.archived_at IS NULL AND ${expenseAppliesSql('e', '$2')}`,
       [businessId, period],
     )
   ).rows[0]!.t;
@@ -88,9 +93,20 @@ export async function fixedCostsFor(q: Queryable, businessId: string, period: st
 
 // ── 3.2 Product sales performance ─────────────────────────────────────────
 export async function salesPerformanceFor(q: Queryable, businessId: string, period: string, filter: AnalysisFilter = {}) {
-  const { lines, unmatched } = await salesLines(q, businessId, period, filter);
-  const r = salesPerformance(lines.map((l) => ({ id: l.productId, qtySold: l.qty, revenue: l.revenue })));
-  if (!r.ok) return { period, basis: 'actual' as const, available: false, reason: r.errors[0]?.message ?? 'Sales could not be analysed', items: [], unmatchedSalesLines: unmatched };
+  const { lines, unmatched, unmatchedTotals } = await salesLines(q, businessId, period, filter);
+  const toPeriod = filter.toPeriod ?? period;
+  // Sales nobody has matched to a product are still money taken: they count in the total and
+  // sit on their own line, so the shares add up to what was sold (fix list L15). A category
+  // or product filter leaves them out, because they belong to neither.
+  const LOOSE = '__unmatched__';
+  const withLoose = unmatched > 0 && !filter.category && !filter.productId;
+  const r = salesPerformance([
+    ...lines.map((l) => ({ id: l.productId, qtySold: l.qty, revenue: l.revenue })),
+    ...(withLoose ? [{ id: LOOSE, qtySold: unmatchedTotals.qty, revenue: unmatchedTotals.revenue }] : []),
+  ]);
+  if (!r.ok) return { period, toPeriod, basis: 'actual' as const, available: false, reason: r.errors[0]?.message ?? 'Sales could not be analysed', items: [], unmatched: null, unmatchedSalesLines: unmatched };
+  const looseRow = r.value.items.find((i) => i.id === LOOSE);
+  r.value.items = r.value.items.filter((i) => i.id !== LOOSE);
   const items = r.value.items.map((i) => {
     const l = lines.find((x) => x.productId === i.id)!;
     return {
@@ -101,11 +117,17 @@ export async function salesPerformanceFor(q: Queryable, businessId: string, peri
   const byQty = [...r.value.items].sort((a, b) => b.qty.cmp(a.qty));
   const byRevenue = [...r.value.items].sort((a, b) => b.revenue.cmp(a.revenue));
   const nameOf = (id: string | undefined) => (id ? { productId: id, name: lines.find((l) => l.productId === id)!.name } : null);
+  const span = toPeriod === period ? 'this month' : 'these months';
   return {
     period,
+    toPeriod,
     basis: 'actual' as const, // submitted sales, never projections (spec 3.2.5)
     available: lines.length > 0,
-    reason: lines.length > 0 ? null : 'No matched sales have been recorded for this month',
+    reason: lines.length > 0 ? null : `No matched sales have been recorded for ${span}`,
+    matchedRevenue: money(sumOf(lines.map((l) => l.revenue))),
+    unmatched: looseRow
+      ? { lines: unmatched, qtySold: looseRow.qty.toString(), revenue: money(looseRow.revenue), revenueSharePct: pct(looseRow.revenueSharePct) }
+      : null,
     totalQty: r.value.totalQty.toString(),
     totalRevenue: money(r.value.totalRevenue),
     bestSellers: byQty.slice(0, 5).map((i) => i.id),
@@ -173,7 +195,22 @@ export async function breakEvenFor(q: Queryable, businessId: string, period: str
   const recorded = await fixedCostsFor(q, businessId, period);
   const fixed = opts.fixedCosts !== undefined ? new D(opts.fixedCosts) : recorded;
   const sources: Record<string, string> = { fixedCosts: opts.fixedCosts !== undefined ? 'assumption' : 'expenses' };
-  const head = { period, fixedCosts: money(fixed), recordedFixedCosts: money(recorded) };
+  // Fix list M4: an expense nobody has classified as fixed or variable is in neither figure.
+  // Break-even says so, and refuses to report "0 units" when that is the only reason for it.
+  const u = (
+    await q.query<{ n: number; t: string }>(
+      `SELECT count(*)::int AS n, COALESCE(sum(COALESCE(e.monthly_amount, e.amount)), 0)::text AS t FROM expenses e
+       WHERE e.business_id = $1 AND e.cost_behaviour = 'unclassified' AND e.archived_at IS NULL AND ${expenseAppliesSql('e', '$2')}`,
+      [businessId, period])
+  ).rows[0]!;
+  const unclassifiedExpenses = { count: u.n, total: money(new D(u.t)) };
+  const head = { period, fixedCosts: money(fixed), recordedFixedCosts: money(recorded), unclassifiedExpenses };
+  if (u.n > 0 && opts.fixedCosts === undefined && recorded.isZero()) {
+    return {
+      ...head, scope: opts.productId ? 'product' : 'business', sources, code: 'UNCLASSIFIED_EXPENSES',
+      error: `${u.n} expense${u.n === 1 ? '' : 's'} for this month (${unclassifiedExpenses.total} in total) ${u.n === 1 ? 'is' : 'are'} not yet classified as fixed or variable, and no fixed costs are recorded. Classify them under Overhead to calculate break-even.`,
+    };
+  }
 
   let price: Dec | null = null;
   let variable: Dec | null = null;
@@ -234,7 +271,7 @@ export async function breakEvenFor(q: Queryable, businessId: string, period: str
     breakEvenRevenue: money(r.value.revenue),
     // Same month for sales and fixed costs, so the comparison is like for like (spec 3.6.2 E).
     qtySold: qtySold?.toString() ?? null,
-    warnings: r.warnings?.map((w) => w.code) ?? [],
+    warnings: [...(r.warnings?.map((w) => w.code) ?? []), ...(u.n > 0 ? ['UNCLASSIFIED_EXPENSES'] : [])],
   };
 }
 
@@ -249,7 +286,10 @@ export async function menuEngineeringFor(q: Queryable, businessId: string, perio
       salesReliable: l.reliable,
     })),
   );
-  if (!r.ok) return { period, error: r.errors.map((e) => e.message).join('; '), items: [], skipped: [], counts: { star: 0, plowhorse: 0, puzzle: 0, dog: 0 } };
+  if (!r.ok) {
+    const error = r.errors.map((e) => e.message).join('; ');
+    return { period, error, available: false, reason: error, items: [], skipped: [], counts: { star: 0, plowhorse: 0, puzzle: 0, dog: 0 } };
+  }
   const notes = (
     await q.query<{ product_id: string; observation: string; row_version: number }>(
       'SELECT product_id, observation, row_version FROM menu_observations WHERE business_id = $1 AND period = $2',
@@ -273,8 +313,15 @@ export async function menuEngineeringFor(q: Queryable, businessId: string, perio
   });
   const counts = { star: 0, plowhorse: 0, puzzle: 0, dog: 0 };
   for (const i of items) counts[i.class]++;
+  const single = r.value.unavailable === 'not_enough_products' ? lines.find((l) => l.reliable) : undefined;
+  const reason =
+    r.value.unavailable === 'not_enough_products'
+      ? `Not enough products to compare: only ${single?.name ?? 'one product'} has reviewed, costed sales this month, and menu engineering needs at least two`
+      : r.value.unavailable === 'no_eligible_products' ? 'No reviewed, costed sales for this month' : null;
   return {
     period,
+    available: reason === null,
+    reason,
     // Documented rule (spec 3.5.4): high means at or above the average across eligible items.
     rule: 'Popularity is quantity sold against the average quantity; contribution is contribution per unit against the average. At or above the average counts as high.',
     averageQty: r.value.averageQty?.toFixed(2) ?? null,
@@ -297,7 +344,7 @@ export async function dashboardFor(q: Queryable, businessId: string, period: str
               p.id AS pricing_id, p.stale AS pricing_stale, p.suggested_price, p.current_price, p.proposed_price,
               p.evaluated_price, p.profitability_status, p.current_status
        FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id
-       WHERE r.business_id = $1 AND ($2::text IS NULL OR r.category = $2) AND ($3::uuid IS NULL OR r.id = $3)
+       WHERE r.business_id = $1 AND r.archived_at IS NULL AND ($2::text IS NULL OR r.category = $2) AND ($3::uuid IS NULL OR r.id = $3)
        ORDER BY lower(r.name)`,
       [businessId, filter.category ?? null, filter.productId ?? null],
     )
@@ -319,7 +366,7 @@ export async function dashboardFor(q: Queryable, businessId: string, period: str
   const named = (ids: string[]) => ids.map((id) => ({ productId: id, name: contrib.items.find((i) => i.productId === id)?.name ?? sales.items.find((i) => i.productId === id)?.name }));
   const margins = contrib.items.filter((i) => i.contributionMarginPct).map((i) => new D(i.contributionMarginPct!));
   const categories = (
-    await q.query<{ category: string }>(`SELECT DISTINCT category FROM recipes WHERE business_id = $1 AND category IS NOT NULL AND category <> '' ORDER BY 1`, [businessId])
+    await q.query<{ category: string }>(`SELECT DISTINCT category FROM recipes WHERE business_id = $1 AND archived_at IS NULL AND category IS NOT NULL AND category <> '' ORDER BY 1`, [businessId])
   ).rows.map((r) => r.category);
 
   return {
@@ -365,7 +412,7 @@ export async function dashboardFor(q: Queryable, businessId: string, period: str
         }
       : { available: false, reason: 'No costed sales for this month' },
     breakEven: be,
-    menuEngineering: menu.items.length ? { available: true, counts: menu.counts, skipped: menu.skipped.length } : { available: false, reason: 'No reviewed, costed sales for this month', skipped: menu.skipped.length },
+    menuEngineering: menu.available ? { available: true, counts: menu.counts, skipped: menu.skipped.length } : { available: false, reason: menu.reason, skipped: menu.skipped.length },
     // kept for older clients of this endpoint
     pricing: {
       products: products.filter((p) => p.pricing_id).length,

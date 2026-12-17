@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useAppConfig } from '../../lib/config';
 import { Navigate, useNavigate } from 'react-router';
 import QRCode from 'qrcode';
 import { api, ApiError, errorMessage, startSession, useSessionKind } from '../../lib/api';
@@ -27,6 +28,8 @@ export function AuthFrame({ children }: { children: React.ReactNode }) {
 
 export function Login() {
   const navigate = useNavigate();
+  const config = useAppConfig();
+  const emailOff = config.data?.emailEnabled === false;
   const [kind, setKind] = useState<Kind>('staff');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -97,7 +100,12 @@ export function Login() {
       <AuthFrame>
         <h2>Reset your password</h2>
         {sent ? (
-          <Banner tone="ok">If an account uses {email}, we’ve sent it a link to set a new password. The link works for one hour.</Banner>
+          emailOff ? (
+            // U1: never claim an email went out when this system is not sending any.
+            <Banner tone="warn">This system is not sending email at the moment, so no reset link could be sent. Ask {kind === 'staff' ? 'the SuperAdmin' : 'your consultant'} for a new set-password link.</Banner>
+          ) : (
+            <Banner tone="ok">If an account uses {email}, we’ve sent it a link to set a new password. The link works for one hour.</Banner>
+          )
         ) : (
           <form className="stack" onSubmit={submitForgot}>
             <p className="muted">Enter the email you sign in with and we’ll send you a reset link.</p>

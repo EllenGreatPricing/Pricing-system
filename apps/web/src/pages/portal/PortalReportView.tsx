@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { date, monthLabel } from '../../lib/format';
 import { downloadCsv, reportToCsv, reportTypeLabel } from '../../lib/reports';
 import { Button, ErrorBanner, Loading, PageBand } from '../../components/ui';
+import { useDocumentTitle } from '../../lib/title';
 import { ReportContent } from '../../components/ReportContent';
 
 type ReleasedReport = {
@@ -20,6 +21,9 @@ type ReleasedReport = {
 export function PortalReportView() {
   const { reportId } = useParams();
   const q = useQuery({ queryKey: ['me', 'report', reportId], queryFn: () => api<ReleasedReport>(`/v1/me/reports/${reportId}`) });
+  useDocumentTitle(q.data?.title);
+  // M12: each download is recorded before the file is made.
+  const recordDownload = (format: 'print' | 'csv') => api(`/v1/me/reports/${reportId}/download`, { body: { format } }).catch(() => undefined);
 
   if (q.error) {
     return (
@@ -40,8 +44,8 @@ export function PortalReportView() {
         sub={`${reportTypeLabel(r.type)}${r.period ? `, ${monthLabel(r.period)}` : ''}, version ${r.version_no}, released ${date(r.released_at)}`}
         actions={
           <>
-            <Button variant="secondary" onClick={() => downloadCsv(`${r.title} v${r.version_no}.csv`, reportToCsv(r.title, r.content))}>Download spreadsheet</Button>
-            <Button variant="secondary" onClick={() => window.print()}>Print or save as PDF</Button>
+            <Button variant="secondary" onClick={async () => { await recordDownload('csv'); downloadCsv(`${r.title} v${r.version_no}.csv`, reportToCsv(r.title, r.content)); }}>Download spreadsheet</Button>
+            <Button variant="secondary" onClick={async () => { await recordDownload('print'); window.print(); }}>Print or save as PDF</Button>
           </>
         }
       />

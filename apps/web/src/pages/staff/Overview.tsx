@@ -4,16 +4,22 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
 import { date, dateTime, humanize } from '../../lib/format';
 import { can } from '../../lib/scope';
+import { CopyField, LinkNotice } from '../../components/LinkNotice';
+import { useUnsavedChanges } from '../../lib/unsaved';
 import { Banner, Button, ErrorBanner, Field, Input, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { businessKey, useWorkspace, type Business } from './BusinessWorkspace';
 import { businessesKey } from './StaffLayout';
 
-// The twelve engagement statuses of spec 1.8, in order. Mirrors apps/api/src/lib/engagement.ts.
-const ENGAGEMENT = [
-  'new_client', 'onboarding_initiated', 'information_pending', 'information_submitted', 'under_internal_review',
-  'assessment_in_progress', 'internal_review_and_approval', 'ready_for_handover', 'client_workspace_activated',
-  'completed', 'suspended', 'archived',
-];
+// F6: the engagement status follows the work on its own. By hand there are only two steps:
+// marking the engagement completed, and reopening a completed one. Mirrors MANUAL_ENGAGEMENT in the API.
+const MANUAL_ENGAGEMENT: Record<string, string[]> = {
+  ready_for_handover: ['completed'],
+  client_workspace_activated: ['completed'],
+  completed: ['client_workspace_activated'],
+};
+const engagementChoices = (current: string) => [current, ...(MANUAL_ENGAGEMENT[current] ?? [])];
+
+type LinkResult = { emailDelivered: boolean; setPasswordUrl: string | null; sentTo: string; linkValidDays: number };
 
 /**
  * Form state that follows the server copy until the user starts typing. A refetch caused by
@@ -73,10 +79,11 @@ function Details({ b, editable }: { b: Business; editable: boolean }) {
   const refresh = useRefresh(b.id);
   const initial = () => ({
     businessName: b.business_name, clientName: b.client_name, contactEmail: b.contact_email, contactPhone: b.contact_phone ?? '',
-    regNumber: b.reg_number ?? '', engagementStatus: b.engagement_status, internalNotes: b.internal_notes ?? '',
+    regNumber: b.reg_number ?? '', engagementStatus: b.engagement_status, internalNotes: b.internal_notes ?? '', currency: b.currency,
   });
   const [form, setForm, dirty, discard] = useSyncedForm(initial());
   const set = (k: keyof ReturnType<typeof initial>) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
+  useUnsavedChanges(editable && dirty);
 
   const save = useMutation({
     mutationFn: () =>
@@ -86,7 +93,9 @@ function Details({ b, editable }: { b: Business; editable: boolean }) {
           rowVersion: b.row_version,
           businessName: form.businessName, clientName: form.clientName, contactEmail: form.contactEmail,
           contactPhone: form.contactPhone || null, regNumber: form.regNumber || null,
-          engagementStatus: form.engagementStatus, internalNotes: form.internalNotes || null,
+          engagementStatus: form.engagementStatus !== b.engagement_status ? form.engagementStatus : undefined,
+          internalNotes: form.internalNotes || null,
+          currency: form.currency.trim().toUpperCase(),
         },
       }),
     onSuccess: () => {
@@ -104,11 +113,14 @@ function Details({ b, editable }: { b: Business; editable: boolean }) {
           <Field label="Contact email" hint="Also the client’s sign-in email"><Input type="email" value={form.contactEmail} onChange={set('contactEmail')} /></Field>
           <Field label="Phone"><Input value={form.contactPhone} onChange={set('contactPhone')} /></Field>
           <Field label="Registration number"><Input value={form.regNumber} onChange={set('regNumber')} /></Field>
-          <Field label="Engagement status">
-            <Select value={form.engagementStatus} onChange={set('engagementStatus')}>
-              {ENGAGEMENT.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
+          <Field label="Engagement status" hint={(MANUAL_ENGAGEMENT[b.engagement_status] ?? []).length ? undefined : 'Moves on by itself as onboarding, costing and reports progress.'}>
+            <Select value={form.engagementStatus} onChange={set('engagementStatus')} disabled={!(MANUAL_ENGAGEMENT[b.engagement_status] ?? []).length}>
+              {engagementChoices(b.engagement_status).map((s) => (
+                <option key={s} value={s}>{s === b.engagement_status ? humanize(s) : s === 'completed' ? 'Mark completed' : 'Reopen (client workspace activated)'}</option>
+              ))}
             </Select>
           </Field>
+          <Field label="Currency" hint="Three-letter code, such as NGN"><Input maxLength={3} value={form.currency} onChange={set('currency')} style={{ textTransform: 'uppercase' }} /></Field>
         </div>
         <Field label="Internal notes" hint="Staff only. Never shown to the client.">
           <Textarea value={form.internalNotes} onChange={set('internalNotes')} />
@@ -138,6 +150,12 @@ function People({ b }: { b: Business }) {
   const adminsChanged = admins.join() !== [...b.adminIds].sort().join();
   const removed = b.adminIds.filter((a) => !admins.includes(a));
   const manage = can.manageWorkspace(me);
+  const [clientLink, setClientLink] = useState<LinkResult | null>(null);
+  const sendClientLink = useMutation({
+    mutationFn: () => api<LinkResult>(`/v1/businesses/${b.id}/client-account/password-link`, { method: 'POST' }),
+    onSuccess: (r) => setClientLink(r),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
   const toggleClient = useMutation({
     mutationFn: (action: 'disable' | 'enable') => api(`/v1/businesses/${b.id}/client-account/${action}`, { method: 'POST' }),
     onSuccess: (_d, action) => { toast(action === 'disable' ? 'Client sign-in disabled and signed out' : 'Client sign-in enabled'); refresh(); },
@@ -197,7 +215,10 @@ function People({ b }: { b: Business }) {
           </dl>
         )}
         {b.clientAccount && manage && (
-          <div>
+          <div className="row">
+            {b.clientAccount.status !== 'disabled' && b.workspace_status !== 'pending' && (
+              <Button variant="secondary" size="small" busy={sendClientLink.isPending} onClick={() => sendClientLink.mutate()}>New set-password link</Button>
+            )}
             {b.clientAccount.status === 'disabled' ? (
               <Button variant="secondary" size="small" busy={toggleClient.isPending} onClick={() => toggleClient.mutate('enable')}>Enable client sign-in</Button>
             ) : (
@@ -205,6 +226,7 @@ function People({ b }: { b: Business }) {
             )}
           </div>
         )}
+        {clientLink && <LinkNotice emailDelivered={clientLink.emailDelivered} sentTo={clientLink.sentTo} url={clientLink.setPasswordUrl} what="set-password link" validFor={`${clientLink.linkValidDays} days`} />}
         {save.error && <ErrorBanner error={save.error} />}
       </div>
     </Panel>
@@ -218,12 +240,14 @@ function Workspace({ b }: { b: Business }) {
   const toast = useToast();
   const refresh = useRefresh(b.id);
   const [pending, setPending] = useState<Action | null>(null);
+  const [activated, setActivated] = useState<LinkResult | null>(null);
+  const [licence, setLicence] = useState({ startsOn: '', expiresOn: '' });
   const manage = can.manageWorkspace(me);
   const sup = can.superAdmin(me);
 
   const actions: Action[] = (
     {
-      pending: [{ key: 'activate', label: 'Activate workspace', confirm: 'The client gets an email to set a password and can then sign in. Onboarding closes. Every onboarding section must already be validated.', allowed: manage }],
+      pending: [{ key: 'activate', label: 'Activate workspace', confirm: 'The client gets a link to set a password and can then sign in. Onboarding closes. Every onboarding section must already be validated or marked not applicable.', allowed: manage }],
       active: [{ key: 'suspend', label: 'Suspend', variant: 'secondary', confirm: 'The client keeps read-only access and can still export their data. Nothing is deleted.', allowed: manage }],
       suspended: [{ key: 'reactivate', label: 'Reactivate', confirm: 'The client can make changes again.', allowed: manage }],
       archived: [{ key: 'restore', label: 'Restore', confirm: 'The workspace returns as suspended. Reactivate it when the client should make changes again.', allowed: sup }],
@@ -234,19 +258,29 @@ function Workspace({ b }: { b: Business }) {
   }
 
   const run = useMutation({
-    mutationFn: (key: string) => api(`/v1/businesses/${b.id}/${key}`, { method: 'POST' }),
-    onSuccess: (_d, key) => {
+    mutationFn: (key: string) =>
+      api<Partial<LinkResult>>(`/v1/businesses/${b.id}/${key}`, {
+        method: 'POST',
+        // F4: with no licence yet, the SuperAdmin sets one as part of activating.
+        body: key === 'activate' && needsLicence && sup ? { licence } : undefined,
+      }),
+    onSuccess: (r, key) => {
+      if (key === 'activate' && r && typeof r.emailDelivered === 'boolean') setActivated(r as LinkResult);
       toast(`Workspace ${({ activate: 'activated', suspend: 'suspended', reactivate: 'reactivated', archive: 'archived', restore: 'restored' } as Record<string, string>)[key]}`);
       setPending(null);
       refresh();
     },
   });
 
+  const needsLicence = !b.licence;
   const visible = actions.filter((a) => a.allowed);
+  const blockedByLicence = pending?.key === 'activate' && needsLicence && !sup;
+  const licenceMissing = pending?.key === 'activate' && needsLicence && sup && (!licence.startsOn || !licence.expiresOn);
   return (
     <Panel title="Workspace">
       <div className="stack">
         <div className="row"><Status value={b.workspace_status} /><span className="muted small">{workspaceHelp(b.workspace_status)}</span></div>
+        {activated && <LinkNotice emailDelivered={activated.emailDelivered} sentTo={activated.sentTo} url={activated.setPasswordUrl} what="set-password link" validFor={`${activated.linkValidDays} days`} />}
         {visible.length > 0 ? (
           <div className="row">{visible.map((a) => <Button key={a.key} variant={a.variant} onClick={() => { run.reset(); setPending(a); }}>{a.label}</Button>)}</div>
         ) : (
@@ -257,10 +291,21 @@ function Workspace({ b }: { b: Business }) {
         open={!!pending}
         onClose={() => setPending(null)}
         title={pending?.label ?? ''}
-        footer={<><Button variant="secondary" onClick={() => setPending(null)}>Cancel</Button><Button variant={pending?.variant === 'danger' ? 'danger' : 'primary'} busy={run.isPending} onClick={() => pending && run.mutate(pending.key)}>{pending?.label}</Button></>}
+        footer={<><Button variant="secondary" onClick={() => setPending(null)}>Cancel</Button><Button variant={pending?.variant === 'danger' ? 'danger' : 'primary'} busy={run.isPending} disabled={blockedByLicence || licenceMissing} onClick={() => pending && run.mutate(pending.key)}>{pending?.label}</Button></>}
       >
         <div className="stack">
           <p>{pending?.confirm}</p>
+          {pending?.key === 'activate' && needsLicence && (sup ? (
+            <>
+              <p className="small">There is no licence yet. Without one the client could only read, so set its dates now.</p>
+              <div className="grid-form">
+                <Field label="Licence starts"><Input type="date" required value={licence.startsOn} onChange={(e) => setLicence({ ...licence, startsOn: e.target.value })} /></Field>
+                <Field label="Licence expires"><Input type="date" required value={licence.expiresOn} onChange={(e) => setLicence({ ...licence, expiresOn: e.target.value })} /></Field>
+              </div>
+            </>
+          ) : (
+            <Banner tone="warn">This business has no licence yet, so the client could only read. Ask the SuperAdmin to set the licence, then activate.</Banner>
+          ))}
           {run.error && <Banner tone="error">{errorMessage(run.error)}</Banner>}
         </div>
       </Modal>
@@ -279,12 +324,13 @@ const workspaceHelp = (s: string) =>
 function OnboardingLink({ b }: { b: Business }) {
   const toast = useToast();
   const refresh = useRefresh(b.id);
-  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  type Sent = { url: string; expiresAt: string; emailDelivered: boolean; sentTo: string };
+  const [link, setLink] = useState<Sent | null>(null);
   const send = useMutation({
-    mutationFn: () => api<{ url: string; expiresAt: string }>(`/v1/businesses/${b.id}/onboarding-link`, { method: 'POST' }),
+    mutationFn: () => api<Sent>(`/v1/businesses/${b.id}/onboarding-link`, { method: 'POST' }),
     onSuccess: (r) => {
       setLink(r);
-      toast(`Onboarding link emailed to ${b.contact_email}`);
+      toast(r.emailDelivered ? `Onboarding link emailed to ${r.sentTo}` : 'Onboarding link created');
       refresh();
     },
   });
@@ -294,16 +340,19 @@ function OnboardingLink({ b }: { b: Business }) {
       <div className="stack">
         {open ? (
           <>
-            <p className="muted">Emails {b.contact_email} a private link to the onboarding forms. Sending a new link cancels any earlier one. Links last 14 days.</p>
+            <p className="muted">Creates a private link to the onboarding forms and emails it to {b.contact_email}. Sending a new link cancels any earlier one. Links last 14 days.</p>
             <div><Button variant="secondary" busy={send.isPending} onClick={() => send.mutate()}>{link ? 'Send a new link' : 'Send onboarding link'}</Button></div>
             {link && (
-              <Banner tone="ok">
-                Sent. If the email doesn’t arrive, share this link directly. It is shown only once and expires {date(link.expiresAt)}.
-                <div className="row" style={{ marginTop: 8 }}>
-                  <Input readOnly value={link.url} onFocus={(e) => e.target.select()} aria-label="Onboarding link" />
-                  <Button size="small" variant="secondary" onClick={() => navigator.clipboard.writeText(link.url).then(() => toast('Link copied'))}>Copy</Button>
-                </div>
-              </Banner>
+              <>
+                <LinkNotice emailDelivered={link.emailDelivered} sentTo={link.sentTo} url={link.url} what="onboarding link" validFor={`until ${date(link.expiresAt)}`} />
+                {link.emailDelivered && (
+                  // The link is shown once, in case the email goes astray.
+                  <details className="small">
+                    <summary>Show the link to share it directly</summary>
+                    <CopyField value={link.url} label="onboarding link" />
+                  </details>
+                )}
+              </>
             )}
             {send.error && <ErrorBanner error={send.error} />}
           </>
@@ -381,20 +430,33 @@ function Licence({ b, editable }: { b: Business; editable: boolean }) {
 
 function ExportData({ b }: { b: Business }) {
   const [jobId, setJobId] = useState<string | null>(null);
-  const start = useMutation({ mutationFn: () => api<{ id: string }>(`/v1/businesses/${b.id}/export`, { method: 'POST' }), onSuccess: (j) => setJobId(j.id) });
+  const [format, setFormat] = useState<'json' | 'csv'>('json');
+  const start = useMutation({ mutationFn: () => api<{ id: string }>(`/v1/businesses/${b.id}/export`, { body: { format } }), onSuccess: (j) => setJobId(j.id) });
   const job = useQuery({
     queryKey: ['export', jobId],
     enabled: !!jobId,
-    queryFn: () => api<{ status: string; url: string | null; error: string | null }>(`/v1/exports/${jobId}`),
+    queryFn: () => api<{ status: string; url: string | null; error: string | null; files: { table: string; rows: number; url: string }[] | null }>(`/v1/exports/${jobId}`),
     refetchInterval: (q) => (q.state.data?.status === 'done' || q.state.data?.status === 'failed' ? false : 1500),
   });
   return (
     <Panel title="Export business data">
       <div className="row-between">
-        <p className="muted">A complete JSON copy of this business’s records, including internal notes and every approved version.</p>
+        <p className="muted">A complete copy of this business’s records, including internal notes, every approved version and the activity log.</p>
+        <div className="row">
+        <Select aria-label="File type" value={format} onChange={(e) => setFormat(e.target.value as 'json' | 'csv')}>
+          <option value="json">One data file (JSON)</option>
+          <option value="csv">Spreadsheet files (CSV)</option>
+        </Select>
         <Button variant="secondary" busy={start.isPending || (!!jobId && !job.error && !job.data?.url && job.data?.status !== 'failed')} onClick={() => start.mutate()}>Prepare export</Button>
+        </div>
       </div>
-      {job.data?.status === 'done' && job.data.url && <Banner tone="ok">Ready. <a href={job.data.url}>Download the export</a>. The link works for 10 minutes.</Banner>}
+      {job.data?.status === 'done' && job.data.files?.length ? (
+        <Banner tone="ok">
+          Ready. The links work for 10 minutes:
+          <ul className="small">{job.data.files.map((f) => <li key={f.table}><a href={f.url}>{f.table}.csv</a> ({f.rows} rows)</li>)}</ul>
+        </Banner>
+      ) : null}
+      {job.data?.status === 'done' && job.data.url && !job.data.files?.length && <Banner tone="ok">Ready. <a href={job.data.url}>Download the export</a>. The link works for 10 minutes.</Banner>}
       {job.data?.status === 'failed' && <Banner tone="error">The export failed: {job.data.error}. Try again.</Banner>}
       {job.error && <Banner tone="error">The export status could not be checked: {errorMessage(job.error)} Prepare it again.</Banner>}
       {start.error && <ErrorBanner error={start.error} />}

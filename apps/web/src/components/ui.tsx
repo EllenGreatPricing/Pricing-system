@@ -71,7 +71,8 @@ const TONES: Record<string, 'good' | 'warn' | 'bad' | 'info' | undefined> = {
   active: 'good', validated: 'good', released: 'good', approved: 'good', profit: 'good', done: 'good', submitted: 'info',
   review: 'info', running: 'info', queued: 'info', pending: 'warn', draft: undefined, correction_requested: 'warn',
   suspended: 'warn', break_even: 'warn', stale: 'warn', invited: 'warn', expired: 'bad', rejected: 'bad', loss: 'bad',
-  failed: 'bad', archived: undefined, deactivated: 'bad', disabled: 'bad', none: undefined,
+  failed: 'bad', archived: undefined, deactivated: 'bad', disabled: 'bad', none: undefined, warning: 'warn', waived: 'info',
+  not_started: undefined, retired: undefined, removed: 'bad',
   // engagement statuses (spec 1.8)
   new_client: undefined, onboarding_initiated: 'info', information_pending: 'warn', information_submitted: 'info',
   under_internal_review: 'info', assessment_in_progress: 'info', internal_review_and_approval: 'info',

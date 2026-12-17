@@ -5,6 +5,15 @@ import { dateTime, humanize } from '../../lib/format';
 import { useMe, type StaffMe } from '../../lib/scope';
 import { Button, Empty, ErrorBanner, Field, Input, Loading, PageBand, Panel, Select, Status } from '../../components/ui';
 import { useBusinesses } from './StaffLayout';
+import { useDirectory } from './Overview';
+
+// U8: action groups to filter by. A trailing dot matches every action in the group.
+const ACTIONS = [
+  ['staff.login', 'Staff sign-ins'], ['client.login', 'Client sign-ins'], ['business.', 'Business records'], ['workspace.', 'Workspace changes'],
+  ['licence.', 'Licences'], ['submission.', 'Onboarding sections'], ['document.', 'Documents'], ['ingredient.', 'Ingredients'],
+  ['recipe.', 'Recipes'], ['pricing.', 'Prices'], ['expense.', 'Expenses'], ['recalculate', 'Recalculations'], ['report.', 'Reports'],
+  ['staff.', 'Staff accounts'], ['client_account.', 'Client accounts'], ['export.', 'Exports'],
+] as const;
 
 type Entry = { id: string; at: string; actor_type: string; actor_id: string | null; business_id: string | null; action: string; entity: string | null; entity_id: string | null; outcome: string; ip: string | null; before: unknown; after: unknown };
 
@@ -15,6 +24,9 @@ export function AuditPage() {
   const biz = useBusinesses();
   const [businessId, setBusinessId] = useState('');
   const [entity, setEntity] = useState('');
+  const [actor, setActor] = useState('');
+  const [action, setAction] = useState('');
+  const dir = useDirectory();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [offset, setOffset] = useState(0);
@@ -23,6 +35,8 @@ export function AuditPage() {
   const qs = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
   if (businessId) qs.set('business_id', businessId);
   if (entity) qs.set('entity', entity);
+  if (actor) qs.set('actor_id', actor);
+  if (action) qs.set('action', action);
   if (from) qs.set('from', new Date(`${from}T00:00:00`).toISOString());
   if (to) qs.set('to', new Date(`${to}T23:59:59`).toISOString());
   const q = useQuery({ queryKey: ['audit', qs.toString()], queryFn: () => api<{ items: Entry[] }>(`/v1/audit?${qs}`) });
@@ -50,6 +64,18 @@ export function AuditPage() {
               {['businesses', 'staff_accounts', 'client_accounts', 'submissions', 'onboarding_links', 'documents', 'reports', 'ingredients', 'recipes', 'pricing', 'competitors', 'expenses', 'revenue_periods', 'overhead_rates', 'sales_summaries', 'menu_observations', 'licences', 'export_jobs', 'route'].map((e) => <option key={e} value={e}>{e === 'route' ? 'Access attempts' : humanize(e)}</option>)}
             </Select>
           </Field>
+          <Field label="Person">
+            <Select value={actor} onChange={(e) => { setActor(e.target.value); setOffset(0); }}>
+              <option value="">Anyone</option>
+              {dir.data?.items.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Action">
+            <Select value={action} onChange={(e) => { setAction(e.target.value); setOffset(0); }}>
+              <option value="">Any</option>
+              {ACTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </Select>
+          </Field>
           <Field label="From"><Input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} /></Field>
           <Field label="To"><Input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} /></Field>
         </div>
@@ -68,7 +94,7 @@ export function AuditPage() {
                       <td className="muted small" style={{ whiteSpace: 'nowrap' }}>{dateTime(e.at)}</td>
                       <td>{humanize(e.action.replace('.', ' '))}</td>
                       <td>{bizName(e.business_id)}</td>
-                      <td className="small">{humanize(e.actor_type)}{e.ip ? <span className="muted"> from {e.ip}</span> : null}</td>
+                      <td className="small">{(e.actor_id && dir.data?.items.find((s) => s.id === e.actor_id)?.full_name) || humanize(e.actor_type)}{e.ip ? <span className="muted"> from {e.ip}</span> : null}</td>
                       <td><Status value={e.outcome === 'success' ? 'done' : e.outcome === 'denied' ? 'rejected' : 'failed'} label={humanize(e.outcome)} /></td>
                       <td className="num">{(e.before || e.after) ? <Button variant="ghost" size="small" aria-expanded={open === e.id} onClick={() => setOpen(open === e.id ? null : e.id)}>{open === e.id ? 'Hide' : 'Details'}</Button> : null}</td>
                     </tr>

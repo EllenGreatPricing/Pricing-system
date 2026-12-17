@@ -34,6 +34,7 @@ export type ClientMe = {
     id: string;
     business_name: string;
     client_name: string;
+    currency: string;
     workspace_status: string;
     licence_status: string;
     licence_starts_on: string | null;

@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
 import { parse } from '../lib/validate';
+import { notifyStaff, sendEmail } from '../lib/notify';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import { unitDimension } from '@egf/engine';
 import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
+import type { Queryable } from '../db/types';
 import { insertIngredient } from './costing';
+import { checkUpload } from '../lib/filetype';
 
 /**
  * Working set of onboarding sections. The specification leaves the exact fields to be
@@ -64,7 +67,34 @@ export const ONBOARDING_FORMS: { section: string; title: string; intro: string; 
     ],
   },
 ];
-const SECTIONS = ONBOARDING_FORMS.map((f) => f.section) as [string, ...string[]];
+export const SECTIONS = ONBOARDING_FORMS.map((f) => f.section) as [string, ...string[]];
+
+/**
+ * Where each section of the full list stands. A section nobody has started has no row, so
+ * it is reported here as not_started instead of being left out (fix list F2).
+ */
+export async function sectionStates(q: Queryable, businessId: string) {
+  const rows = (await q.query('SELECT * FROM submissions WHERE business_id = $1', [businessId])).rows;
+  return ONBOARDING_FORMS.map((f) => {
+    const s = rows.find((r) => r.section === f.section);
+    return {
+      section: f.section, title: f.title, status: (s?.status ?? 'not_started') as string, submissionId: (s?.id ?? null) as string | null,
+      submittedAt: s?.submitted_at ?? null, validatedAt: s?.validated_at ?? null, requestedChanges: s?.requested_changes ?? null,
+      waivedReason: s?.waived_reason ?? null, waivedAt: s?.waived_at ?? null, importedAt: s?.imported_at ?? null,
+    };
+  });
+}
+const DONE = new Set(['validated', 'waived']);
+
+/** Every section is validated or waived: those who activate workspaces are told (spec 1.16). */
+async function workspaceReady(q: Queryable, businessId: string, actorId: string | null) {
+  const b = (await q.query('SELECT business_name, workspace_status FROM businesses WHERE id = $1', [businessId])).rows[0];
+  if (b?.workspace_status !== 'pending') return;
+  await notifyStaff(q, { event: 'workspace_ready', businessId, audience: ['team', 'super_admin'], exclude: actorId, payload: { businessName: b.business_name } });
+}
+/** Sections still standing between this business and activation. */
+export const sectionsOutstanding = async (q: Queryable, businessId: string) =>
+  (await sectionStates(q, businessId)).filter((s) => !DONE.has(s.status));
 
 export const ALLOWED_MIME = new Set([
   'application/pdf', 'image/png', 'image/jpeg', 'text/csv',
@@ -97,6 +127,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     return req.tx(async (q) => {
       const existing = (await q.query('SELECT id, status FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
       if (existing?.status === 'validated') throw conflict('This section has been validated and can no longer be changed', 'ALREADY_VALIDATED');
+      if (existing?.status === 'waived') throw conflict('This section has been marked as not applicable to your business. Contact your consultant if that is wrong.', 'SECTION_WAIVED');
       const status = body.submit ? 'submitted' : existing?.status === 'correction_requested' ? 'correction_requested' : 'pending';
       const row = (
         await q.query(
@@ -110,47 +141,73 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       ).rows[0];
       const counts = (
         await q.query<{ submitted: number }>(
-          `SELECT count(*) FILTER (WHERE status IN ('submitted','validated'))::int AS submitted FROM submissions WHERE business_id = $1`,
+          `SELECT count(*) FILTER (WHERE status IN ('submitted','validated','waived'))::int AS submitted FROM submissions WHERE business_id = $1`,
           [req.businessId],
         )
       ).rows[0]!;
       const next = counts.submitted >= SECTIONS.length ? 'information_submitted' : 'information_pending';
       await setEngagementWithin(q, req.businessId!, next, ['new_client', 'onboarding_initiated', 'information_pending', 'information_submitted']);
+      if (body.submit) {
+        const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
+        await notifyStaff(q, { event: existing?.status === 'correction_requested' ? 'correction_submitted' : 'information_submitted', businessId: req.businessId!,
+          audience: ['team'], payload: { section, sectionTitle: form.title } });
+      }
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: body.submit ? 'submission.submit' : 'submission.save', entity: 'submissions', entityId: row.id });
       return row;
     });
   });
 
-  route(app, 'POST', '/v1/onboarding/documents', ONB, async (req, reply) => {
+  /**
+   * One upload path for the onboarding link, the client portal (fix list L16) and staff (U9):
+   * size, type and contents are checked the same way, and the team is told.
+   */
+  async function receiveDocument(req: FastifyRequest, uploadedByType: 'onboarding' | 'client' | 'staff') {
     const file = await req.file({ limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
     if (!file) throw badRequest('Attach a file', { file: 'Required' });
     if (!ALLOWED_MIME.has(file.mimetype)) throw badRequest('This file type is not accepted', { file: file.mimetype });
     const data = await file.toBuffer();
     if (file.file.truncated) throw new AppError(413, 'FILE_TOO_LARGE', 'Files must be 10 MB or smaller');
+    const wrong = checkUpload(file.filename, file.mimetype, data);
+    if (wrong) throw badRequest(wrong, { file: file.filename });
     const sectionField = file.fields.section as { value?: string } | undefined;
     const section = sectionField?.value && SECTIONS.includes(sectionField.value) ? sectionField.value : null;
     const filename = file.filename.replace(/[^\w.\- ]/g, '_').slice(0, 200) || 'upload';
     const key = `businesses/${req.businessId}/documents/${randomUUID()}`;
     await storage.put(key, data);
-    const row = await req.tx(async (q) => {
+    return req.tx(async (q) => {
       const d = (
         await q.query(
           `INSERT INTO documents (business_id, storage_key, filename, mime, size, section, uploaded_by, uploaded_by_type)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'onboarding') RETURNING id, filename, mime, size, section, created_at`,
-          [req.businessId, key, filename, file.mimetype, data.length, section, req.auditActor().actorId],
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, filename, mime, size, section, uploaded_by_type, created_at`,
+          [req.businessId, key, filename, file.mimetype, data.length, section, req.auditActor().actorId, uploadedByType],
         )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.upload', entity: 'documents', entityId: d.id, after: d });
+      await notifyStaff(q, { event: 'document_uploaded', businessId: req.businessId!, audience: ['team'], exclude: req.auditActor().actorId, payload: { documentId: d.id, filename: d.filename } });
       return d;
     });
-    return reply.code(201).send(row);
-  });
+  }
+
+  route(app, 'POST', '/v1/onboarding/documents', ONB, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'onboarding')));
+  // Staff add a document for the business, such as an invoice handed over in person (U9).
+  route(app, 'POST', '/v1/businesses/:id/documents', { auth: 'staff', business: { param: 'id' } }, async (req, reply) =>
+    reply.code(201).send(await receiveDocument(req, 'staff')));
+  // After activation the client keeps a document list and can add to it (L16).
+  route(app, 'POST', '/v1/me/documents', { auth: 'client' }, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'client')));
+  route(app, 'GET', '/v1/me/documents', { auth: 'client' }, async (req) =>
+    req.tx(async (q) => ({
+      items: (await q.query(
+        `SELECT id, filename, mime, size, section, uploaded_by_type, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC`,
+        [req.businessId])).rows,
+    })));
 
   // ── Staff review ─────────────────────────────────────────────────────
   route(app, 'GET', '/v1/businesses/:id/submissions', { auth: 'staff', business: { param: 'id' } }, async (req) =>
     req.tx(async (q) => ({
       submissions: (await q.query('SELECT * FROM submissions WHERE business_id = $1 ORDER BY section', [req.businessId])).rows,
-      documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, created_at, deleted_at FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
+      // Every section of the form, started or not, in form order.
+      sections: await sectionStates(q, req.businessId!),
+      documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, created_at, deleted_at, deleted_by FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
     })),
   );
 
@@ -167,10 +224,10 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       await setEngagementWithin(q, req.businessId!, 'information_pending', ['onboarding_initiated', 'information_pending', 'information_submitted', 'under_internal_review']);
       const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
       // Client-facing text only: the requested changes, never internal notes.
-      await mailer.send({ to: b.contact_email, template: 'correction_requested', subject: `Changes requested for ${b.business_name}`,
-        text: `Please update the "${s.section}" section of your onboarding: ${body.requestedChanges}` });
+      const mail = await sendEmail(q, mailer, { to: b.contact_email, template: 'correction_requested', subject: `Changes requested for ${b.business_name}`,
+        text: `Please update the "${s.section}" section of your onboarding: ${body.requestedChanges}`, businessId: req.businessId, payload: { section: s.section } });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.request_correction', entity: 'submissions', entityId: id, before: { status: s.status }, after: { status: after.status } });
-      return after;
+      return { ...after, emailDelivered: mail.delivered, sentTo: b.contact_email };
     });
   });
 
@@ -183,9 +240,59 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       const after = (
         await q.query(`UPDATE submissions SET status = 'validated', validated_by = $2, validated_at = now(), requested_changes = NULL WHERE id = $1 RETURNING *`, [id, req.auditActor().actorId])
       ).rows[0];
-      const open = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM submissions WHERE business_id = $1 AND status <> 'validated'`, [req.businessId])).rows[0]!.n;
+      const open = (await sectionsOutstanding(q, req.businessId!)).length;
       await advanceEngagement(q, req.businessId!, open === 0 ? 'assessment_in_progress' : 'under_internal_review');
+      if (open === 0) await workspaceReady(q, req.businessId!, req.auditActor().actorId);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.validate', entity: 'submissions', entityId: id });
+      return after;
+    });
+  });
+
+  // ── Not applicable (fix list F2) ─────────────────────────────────────
+  // A section that does not apply (a start-up has no sales history) is waived with a reason,
+  // whether or not the client started it. A waived section counts as done for activation.
+  const SECTION = { auth: 'staff', business: { param: 'id' } } as const;
+  const sectionParam = (req: { params: unknown }) => parse(z.object({ section: z.enum(SECTIONS) }), { section: (req.params as { section: string }).section }).section;
+
+  route(app, 'POST', '/v1/businesses/:id/submissions/:section/waive', SECTION, async (req) => {
+    const section = sectionParam(req);
+    const body = parse(z.object({ reason: z.string().trim().min(3, 'Give a reason').max(1000) }), req.body);
+    return req.tx(async (q) => {
+      const s = (await q.query('SELECT * FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
+      if (s?.status === 'validated') throw conflict('This section is already validated', 'INVALID_TRANSITION');
+      if (s?.status === 'waived') throw conflict('This section is already marked as not applicable', 'INVALID_TRANSITION');
+      const actor = req.auditActor().actorId;
+      const after = s
+        ? (await q.query(`UPDATE submissions SET status = 'waived', waived_reason = $2, waived_by = $3, waived_at = now(), requested_changes = NULL WHERE id = $1 RETURNING *`, [s.id, body.reason, actor])).rows[0]
+        : (await q.query(
+            `INSERT INTO submissions (business_id, section, status, waived_reason, waived_by, waived_at, created_by)
+             VALUES ($1, $2, 'waived', $3, $4, now(), $4) RETURNING *`, [req.businessId, section, body.reason, actor])).rows[0];
+      const states = await sectionStates(q, req.businessId!);
+      if (states.every((x) => DONE.has(x.status))) {
+        await advanceEngagement(q, req.businessId!, 'assessment_in_progress');
+        await workspaceReady(q, req.businessId!, actor);
+      }
+      else if (states.every((x) => x.status === 'submitted' || DONE.has(x.status))) {
+        await setEngagementWithin(q, req.businessId!, 'information_submitted', ['new_client', 'onboarding_initiated', 'information_pending']);
+      }
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.waive', entity: 'submissions', entityId: after.id,
+        before: { status: s?.status ?? 'not_started' }, after: { status: 'waived', section, reason: body.reason } });
+      return after;
+    });
+  });
+
+  route(app, 'POST', '/v1/businesses/:id/submissions/:section/unwaive', SECTION, async (req) => {
+    const section = sectionParam(req);
+    return req.tx(async (q) => {
+      const s = (await q.query('SELECT * FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
+      if (!s || s.status !== 'waived') throw conflict('This section is not marked as not applicable', 'INVALID_TRANSITION');
+      const b = (await q.query('SELECT workspace_status FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      if (b.workspace_status !== 'pending') throw conflict('Onboarding is closed: this workspace is already activated', 'INVALID_TRANSITION');
+      // Whatever the client had entered is still there; the section goes back to them as a draft.
+      const after = (await q.query(`UPDATE submissions SET status = 'pending', waived_reason = NULL, waived_by = NULL, waived_at = NULL WHERE id = $1 RETURNING *`, [s.id])).rows[0];
+      await setEngagementWithin(q, req.businessId!, 'information_pending', ['information_submitted', 'under_internal_review', 'assessment_in_progress']);
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.unwaive', entity: 'submissions', entityId: s.id,
+        before: { status: 'waived', reason: s.waived_reason }, after: { status: 'pending', section } });
       return after;
     });
   });
@@ -308,9 +415,23 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   route(app, 'POST', '/v1/documents/:id/delete', { auth: 'staff', business: { param: 'id', entity: 'documents' } }, async (req) => {
     const { id } = req.params as { id: string };
     return req.tx(async (q) => {
-      const d = (await q.query('UPDATE documents SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id, deleted_at', [id])).rows[0];
+      const d = (await q.query('UPDATE documents SET deleted_at = now(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id, filename, deleted_at', [id, req.auditActor().actorId])).rows[0];
       if (!d) throw notFound('Document');
-      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.soft_delete', entity: 'documents', entityId: id });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.soft_delete', entity: 'documents', entityId: id, after: { filename: d.filename } });
+      return d;
+    });
+  });
+
+  // U7: a document removed by mistake comes back. SuperAdmin only, and in the log with who removed it.
+  route(app, 'POST', '/v1/documents/:id/restore', { auth: 'staff', roles: ['super_admin'], business: { param: 'id', entity: 'documents' } }, async (req) => {
+    const { id } = req.params as { id: string };
+    return req.tx(async (q) => {
+      const before = (await q.query('SELECT id, filename, deleted_at, deleted_by FROM documents WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (!before) throw notFound('Document');
+      if (!before.deleted_at) throw conflict('This document has not been removed', 'INVALID_TRANSITION');
+      const d = (await q.query('UPDATE documents SET deleted_at = NULL, deleted_by = NULL WHERE id = $1 RETURNING id, filename, deleted_at', [id])).rows[0];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.restore', entity: 'documents', entityId: id,
+        before: { deleted_at: before.deleted_at, deleted_by: before.deleted_by }, after: { filename: d.filename } });
       return d;
     });
   });

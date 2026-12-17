@@ -3,6 +3,8 @@ import { Outlet, useOutletContext, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useMe, type Scope, type StaffMe } from '../../lib/scope';
+import { setCurrency } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/title';
 import { BandSlotProvider, ErrorBanner, Loading, PageBand, Status } from '../../components/ui';
 
 export type Business = {
@@ -12,6 +14,9 @@ export type Business = {
   reg_number: string | null;
   contact_email: string;
   contact_phone: string | null;
+  currency: string;
+  consultant_name?: string | null;
+  consultant_active?: boolean | null;
   engagement_status: string;
   workspace_status: string;
   licence_status: string;
@@ -33,10 +38,13 @@ export function BusinessWorkspace() {
   const me = useMe<StaffMe>();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const biz = useQuery({ queryKey: businessKey(businessId!), queryFn: () => api<Business>(`/v1/businesses/${businessId}`) });
+  useDocumentTitle(biz.data?.business_name);
 
   if (biz.error) return <ErrorBanner error={biz.error} />;
   if (!biz.data || !me.data) return <Loading />;
   const b = biz.data;
+  // L10: every amount below is in this business's currency. Set before the children render.
+  setCurrency(b.currency);
   const scope: Ctx['scope'] = {
     kind: 'staff',
     businessId: b.id,

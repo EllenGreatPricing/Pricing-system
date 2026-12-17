@@ -44,6 +44,8 @@ type Recipe = {
   direct_cost_pct?: string | null;
   total_cost_pct?: string | null;
   margin_status?: string | null;
+  // L14: absent on reports frozen before it existed.
+  costing_status?: 'approved' | 'approved_changed' | 'draft';
   lines: Line[];
   competitors: { count: number; average: string | null; low: string | null; high: string | null } | null;
 };
@@ -60,6 +62,14 @@ type Snapshot = {
   overhead?: { method: string; assessment_period: string; assumptions: string | null; effective_from: string | null } | null;
   analysis?: Record<string, any>;
 };
+
+/** L14: whether a product's costing was approved as it stands when the report was frozen. */
+function CostingTag({ s }: { s: Recipe['costing_status'] }) {
+  if (!s) return null;
+  return s === 'approved' ? <Status value="approved" label="Costing approved" />
+    : s === 'approved_changed' ? <Status value="pending" label="Changed since approval" />
+      : <Status value="draft" label="Draft costing" />;
+}
 
 const MARGIN: Record<string, string> = { target_achieved: 'Target margin achieved', above_target: 'Margin above target', below_target: 'Margin below target' };
 
@@ -163,7 +173,7 @@ export function ReportContent({ content, title }: { content: any; title?: string
                 <tbody>
                   {recipes.map((r) => (
                     <tr key={r.id}>
-                      <td><a href={`#recipe-${r.id}`}>{r.name}</a></td>
+                      <td><a href={`#recipe-${r.id}`}>{r.name}</a>{r.costing_status && r.costing_status !== 'approved' && <> <CostingTag s={r.costing_status} /></>}</td>
                       <td className="num">{naira(r.direct_cost_per_unit)}</td>
                       {hasToday && <td className="num">{naira(r.current_price)}</td>}
                       {hasToday && <td>{r.current_status ? <Status value={r.current_status} label={r.current_profit?.startsWith('-') ? `Loses ${naira(r.current_profit.slice(1))}` : `Earns ${naira(r.current_profit)}`} /> : <span className="muted">—</span>}</td>}
@@ -196,6 +206,7 @@ function RecipeSection({ r }: { r: Recipe }) {
           </p>
         </div>
         <div className="row">
+          <CostingTag s={r.costing_status} />
           <Status value={r.profitability_status} label={r.profitability_status ? undefined : 'Not priced'} />
           {r.margin_status && r.profitability_status === 'profit' && <Status value={r.margin_status} label={MARGIN[r.margin_status]} />}
         </div>

@@ -19,3 +19,63 @@ export async function sendEmail(
   );
   return result;
 }
+
+/**
+ * Who an in-app notification goes to (spec 1.16, fix list M9).
+ * team: the business's assigned consultant and the Admins authorised for it.
+ * approvers: staff who may approve reports and can see the business.
+ * super_admin: the SuperAdmin.
+ */
+export type Audience = 'team' | 'approvers' | 'super_admin' | { staffIds: string[] };
+
+/** The events of spec 1.16 that staff see in their notification list. */
+export const STAFF_EVENTS = {
+  client_registered: 'New client registered',
+  information_submitted: 'Onboarding section submitted',
+  correction_submitted: 'Corrected onboarding section submitted',
+  document_uploaded: 'Document uploaded',
+  client_assigned: 'Client assigned to you',
+  report_submitted: 'Report submitted for review',
+  report_approved: 'Report approved',
+  workspace_ready: 'Workspace ready for activation',
+  workspace_activated: 'Client workspace activated',
+  licence_expiring: 'Client access expiring',
+  licence_expired: 'Client access expired',
+  account_locked: 'Account locked after failed sign-ins',
+} as const;
+export type StaffEvent = keyof typeof STAFF_EVENTS;
+
+/**
+ * Writes one in-app notification per recipient. Never carries internal notes, figures or
+ * anything from another client: only the event, the business and what to look at.
+ * The person who caused the event is left out. Returns the number written.
+ */
+export async function notifyStaff(
+  q: Queryable,
+  e: { event: StaffEvent; businessId: string | null; audience: Audience[]; payload?: Record<string, unknown>; exclude?: string | null },
+): Promise<number> {
+  const conditions: string[] = [];
+  const params: unknown[] = [e.businessId];
+  for (const a of e.audience) {
+    if (a === 'super_admin') conditions.push(`s.role = 'super_admin'`);
+    else if (a === 'team' && e.businessId) {
+      conditions.push(`s.id = (SELECT assigned_consultant_id FROM businesses WHERE id = $1)`);
+      conditions.push(`(s.role = 'admin' AND EXISTS (SELECT 1 FROM business_access x WHERE x.business_id = $1 AND x.staff_id = s.id))`);
+    } else if (a === 'approvers' && e.businessId) {
+      conditions.push(`((s.role = 'super_admin' OR s.can_approve_reports) AND app.staff_can_access($1, s.id))`);
+    } else if (typeof a === 'object' && a.staffIds.length) {
+      params.push(a.staffIds);
+      conditions.push(`s.id = ANY($${params.length}::uuid[])`);
+    }
+  }
+  if (!conditions.length) return 0;
+  params.push(e.exclude ?? null);
+  const r = await q.query(
+    `INSERT INTO notifications (recipient_type, recipient_id, recipient, business_id, template, payload, status, sent_at)
+     SELECT 'staff', s.id, s.email, $1, $${params.length + 1}, $${params.length + 2}, 'sent', now()
+     FROM staff_accounts s
+     WHERE s.status = 'active' AND (${conditions.join(' OR ')}) AND s.id IS DISTINCT FROM $${params.length}`,
+    [...params, e.event, JSON.stringify({ title: STAFF_EVENTS[e.event], ...(e.payload ?? {}) })],
+  );
+  return r.rowCount ?? 0;
+}

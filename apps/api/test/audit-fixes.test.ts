@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setup, teardown, PASSWORD, SUPER_EMAIL, type Harness } from './helpers';
+import { refreshCookie, setup, teardown, PASSWORD, SUPER_EMAIL, type Harness } from './helpers';
 
 let h: Harness;
 let A: Awaited<ReturnType<Harness['activeBusiness']>>;
@@ -71,16 +71,16 @@ describe('security defects', () => {
 
   it('S3: reusing a rotated refresh token signs out every session, and that survives the failed request', async () => {
     const login = await h.call('POST', '/v1/auth/client/login', { body: { email: A.email, password: PASSWORD } });
-    const rotated = await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: login.body.refreshToken } });
+    const rotated = await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(login) });
     expect(rotated.status).toBe(200);
-    expect((await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: login.body.refreshToken } })).status).toBe(401);
-    expect((await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: rotated.body.refreshToken } })).status).toBe(401);
+    expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(login) })).status).toBe(401);
+    expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(rotated) })).status).toBe(401);
   });
 
   it('a session ends after the idle window', async () => {
     const login = await h.call('POST', '/v1/auth/client/login', { body: { email: A.email, password: PASSWORD } });
     await h.db.execAsOwner(`UPDATE refresh_tokens SET expires_at = now() - interval '1 minute' WHERE revoked_at IS NULL`);
-    const r = await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: login.body.refreshToken } });
+    const r = await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(login) });
     expect(r.status).toBe(401);
     expect(r.body.message).toMatch(/inactivity/);
   });

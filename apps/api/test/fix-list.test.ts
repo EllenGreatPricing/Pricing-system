@@ -4,7 +4,9 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config';
-import { setup, teardown, PASSWORD, type Harness } from './helpers';
+import { refreshCookie, setup, teardown, PASSWORD, type Harness } from './helpers';
+import { runLicenceReminders } from '../src/services/licence-reminders';
+import { openSecret, sealSecret } from '../src/lib/secretbox';
 
 let h: Harness;
 let consultant: { id: string; token: string };
@@ -631,5 +633,174 @@ describe('L17: expense frequencies', () => {
     const fixed = async (period: string) => (await h.call('GET', `${B()}/analysis/break-even?period=${period}`, { token: consultant.token })).body.recordedFixedCosts;
     expect(await fixed('2026-06')).toBe('139500.00');
     expect(await fixed('2026-07')).toBe('49500.00');
+  });
+});
+
+// ── Phase 5: security and operations ───────────────────────────────────
+describe('M2: the caller address is not taken from X-Forwarded-For', () => {
+  it('a forged header is limited after 20 attempts, and the audit log shows the real address', async () => {
+    const r = await setup({ rateLimit: true });
+    try {
+      const codes: number[] = [];
+      for (let i = 0; i < 25; i++) {
+        codes.push((await r.call('POST', '/v1/auth/client/login', { headers: { 'x-forwarded-for': `203.0.113.${i}` }, body: { email: 'nobody@client.test', password: 'x' } })).status);
+      }
+      expect(codes.slice(0, 20).every((c) => c === 401)).toBe(true);
+      expect(codes.slice(20).every((c) => c === 429)).toBe(true);
+      const denied = (await r.call('GET', '/v1/audit', { token: r.superToken })).body.items.filter((e: any) => e.action === 'client.login');
+      expect(denied.length).toBe(20);
+      expect(denied.every((e: any) => !String(e.ip).startsWith('203.0.113.'))).toBe(true);
+    } finally {
+      await teardown(r);
+    }
+  });
+
+  it('proxies are trusted only as configured', () => {
+    const base = { NODE_ENV: 'test' };
+    expect(loadConfig(base).TRUST_PROXY).toBe(false);
+    expect(loadConfig({ ...base, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(loadConfig({ ...base, TRUST_PROXY: '10.0.0.0/8, 192.168.1.4' }).TRUST_PROXY).toEqual(['10.0.0.0/8', '192.168.1.4']);
+    expect(() => loadConfig({ ...base, TRUST_PROXY: 'true' })).toThrow(/TRUST_PROXY/);
+  });
+});
+
+describe('M11: the refresh token is an httpOnly cookie', () => {
+  it('is never in the response body, and refresh and sign-out work through the cookie', async () => {
+    const login = await h.call('POST', '/v1/auth/client/login', { body: { email: A.email, password: PASSWORD } });
+    expect(login.status).toBe(200);
+    expect(login.body.refreshToken).toBeUndefined();
+    const set = String(login.raw.headers['set-cookie']);
+    expect(set).toMatch(/^egf_rt_client=[^;]+; Max-Age=\d+; Path=\/v1\/auth; HttpOnly; SameSite=Strict/);
+    const r = await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(login) });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ accessToken: expect.any(String) });
+    // No cookie, no refresh; a token in the body is no longer read.
+    expect((await h.call('POST', '/v1/auth/client/refresh', { body: { refreshToken: 'x'.repeat(40) } })).status).toBe(401);
+    const out = await h.call('POST', '/v1/auth/client/logout', { headers: refreshCookie(r) });
+    expect(out.status).toBe(204);
+    expect(String(out.raw.headers['set-cookie'])).toContain('egf_rt_client=; Max-Age=0');
+    expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(r) })).status).toBe(401);
+  });
+});
+
+describe('M12: recalculations and report downloads are in the audit trail', () => {
+  it('changing a price adds a recalculate entry naming what it recalculated, and a CSV download adds report.download', async () => {
+    const recipe = (await h.call('GET', `${B()}/recipes`, { token: consultant.token })).body.items.find((r: any) => r.name === 'Akara');
+    await h.call('PUT', `/v1/recipes/${recipe.id}/pricing`, { token: consultant.token, body: { rowVersion: recipe.pricing.row_version, currentPrice: '420' } });
+    const log = (await h.call('GET', `/v1/audit?business_id=${A.id}&entity=recipes`, { token: h.superToken })).body.items;
+    const entry = log.find((e: any) => e.action === 'recalculate' && e.entity_id === recipe.id);
+    expect(entry).toMatchObject({ actor_type: 'staff', actor_id: consultant.id });
+    expect(entry.after).toMatchObject({ trigger: 'pricing', affected: [{ entity: 'pricing', ok: true }] });
+
+    const reports = (await h.call('GET', `${B()}/reports`, { token: consultant.token })).body.items;
+    const csv = await h.call('POST', `/v1/reports/${reports[0].id}/download`, { token: consultant.token, body: { format: 'csv' } });
+    expect(csv.status).toBe(200);
+    const downloads = (await h.call('GET', `/v1/audit?business_id=${A.id}&entity=reports`, { token: h.superToken })).body.items.filter((e: any) => e.action === 'report.download');
+    expect(downloads[0].after).toMatchObject({ format: 'csv' });
+    expect((await h.call('POST', `/v1/reports/${reports[0].id}/download`, { token: consultant.token, body: { format: 'pdf' } })).status).toBe(400);
+  });
+});
+
+describe('M9: notifications', () => {
+  it('a submitted section appears in the assigned consultant\'s notification list', async () => {
+    const watcher = await h.createStaff('consultant', 'watcher@staff.test');
+    const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Notice Kitchen', contactEmail: 'notice@client.test' } });
+    await h.call('PUT', `/v1/businesses/${b.body.id}/assignment`, { token: h.superToken, body: { consultantId: watcher.id } });
+    const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
+    const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+    await h.call('PUT', '/v1/onboarding/submissions/business_profile', { headers, body: { payload: { tradingName: 'Notice' }, submit: true } });
+
+    const inbox = await h.call('GET', '/v1/notifications', { token: watcher.token });
+    expect(inbox.status).toBe(200);
+    expect(inbox.body.items.map((n: any) => n.event)).toEqual(['information_submitted', 'client_assigned']);
+    expect(inbox.body.items[0]).toMatchObject({ business_name: 'Notice Kitchen', payload: { sectionTitle: 'Business profile' }, read_at: null });
+    expect(inbox.body.unread).toBe(2);
+    // Nobody else's inbox, and nothing internal in the payload.
+    expect((await h.call('GET', '/v1/notifications', { token: consultant.token })).body.items.some((n: any) => n.business_id === b.body.id)).toBe(false);
+    expect(JSON.stringify(inbox.body.items)).not.toContain('internal');
+    expect((await h.call('POST', `/v1/notifications/${inbox.body.items[0].id}/read`, { token: consultant.token })).status).toBe(404);
+    expect((await h.call('POST', `/v1/notifications/${inbox.body.items[0].id}/read`, { token: watcher.token })).body.read_at).not.toBeNull();
+    expect((await h.call('GET', '/v1/notifications?unread=true', { token: watcher.token })).body.items).toHaveLength(1);
+    // A client registered by an Admin is announced to the SuperAdmin; nobody is told of their own action.
+    const admin = await h.staffLogin('ws-admin@staff.test');
+    const byAdmin = await h.call('POST', '/v1/businesses', { token: admin, body: { clientName: 'Owner', businessName: 'Admin Grill', contactEmail: 'admingrill@client.test' } });
+    const sa = (await h.call('GET', '/v1/notifications', { token: h.superToken })).body.items;
+    expect(sa.some((n: any) => n.event === 'client_registered' && n.business_id === byAdmin.body.id)).toBe(true);
+    expect(sa.some((n: any) => n.event === 'client_registered' && n.business_id === b.body.id)).toBe(false);
+  });
+
+  it('a licence 14 days from expiry produces a reminder, once', async () => {
+    const before = h.mailer.outbox.length;
+    const sent = await runLicenceReminders(h.db, h.deps.mailer, h.config, '2099-12-17');
+    expect(sent).toContainEqual({ businessId: A.id, step: 14 });
+    const inbox = (await h.call('GET', '/v1/notifications', { token: consultant.token })).body.items;
+    expect(inbox.find((n: any) => n.event === 'licence_expiring' && n.business_id === A.id).payload).toMatchObject({ expiresOn: '2099-12-31', daysLeft: 14 });
+    const mail = h.mailer.outbox.slice(before).find((m) => m.to === A.email);
+    expect(mail).toMatchObject({ template: 'licence_expiring' });
+    expect(mail!.text).toContain('2099-12-31');
+    expect((await runLicenceReminders(h.db, h.deps.mailer, h.config, '2099-12-18')).some((s) => s.businessId === A.id)).toBe(false);
+    expect(await runLicenceReminders(h.db, h.deps.mailer, h.config, '2099-12-24')).toContainEqual({ businessId: A.id, step: 7 });
+  });
+});
+
+describe('L3: changing the client\'s sign-in email', () => {
+  it('tells the old address and writes its own audit entry', async () => {
+    const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Moving Diner', contactEmail: 'old@client.test' } });
+    const r = await h.call('PATCH', `/v1/businesses/${b.body.id}`, { token: h.superToken, body: { rowVersion: b.body.row_version, contactEmail: 'new@client.test' } });
+    expect(r.status).toBe(200);
+    const mail = [...h.mailer.outbox].reverse().find((m) => m.to === 'old@client.test');
+    expect(mail).toMatchObject({ template: 'sign_in_email_changed' });
+    expect(mail!.text).toContain('new@client.test');
+    const log = (await h.call('GET', `/v1/audit?business_id=${b.body.id}&entity=client_accounts`, { token: h.superToken })).body.items;
+    expect(log.find((e: any) => e.action === 'client_account.email_change')).toMatchObject({ before: { email: 'old@client.test' }, after: { email: 'new@client.test' } });
+  });
+});
+
+describe('L4: lockout is per account and address', () => {
+  const login = (ip: string, password: string) =>
+    h.app.inject({ method: 'POST', url: '/v1/auth/client/login', remoteAddress: ip, payload: { email: A.email, password } });
+
+  it('five wrong passwords from one address lock that address out, not the account owner', async () => {
+    for (let i = 0; i < 5; i++) expect((await login('198.51.100.7', 'wrong-password')).statusCode).toBe(401);
+    expect((await login('198.51.100.7', PASSWORD)).statusCode).toBe(423);
+    expect((await login('192.0.2.10', PASSWORD)).statusCode).toBe(200);
+  });
+});
+
+describe('L5: authenticator secrets are encrypted', () => {
+  it('stores the secret sealed and still accepts the codes', async () => {
+    await h.createStaff('admin', 'sealed@staff.test'); // enrols through the 2FA flow
+    const row = (await h.db.transaction((q) => q.query<{ totp_secret: string }>(`SELECT totp_secret FROM staff_accounts WHERE email = 'sealed@staff.test'`))).rows[0]!;
+    expect(row.totp_secret).toMatch(/^enc1:/);
+    await h.staffLogin('sealed@staff.test'); // signs in again with a code from the same secret
+    const sealed = sealSecret('k'.repeat(40), 'JBSWY3DPEHPK3PXP');
+    expect(openSecret('k'.repeat(40), sealed)).toBe('JBSWY3DPEHPK3PXP');
+    expect(() => openSecret('x'.repeat(40), sealed)).toThrow();
+  });
+});
+
+describe('L6: uploads are checked by content and extension', () => {
+  const upload = (headers: Record<string, string>, filename: string, type: string, body: string) => {
+    const boundary = '----egf';
+    const payload = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n${body}\r\n--${boundary}--\r\n`;
+    return h.call('POST', '/v1/onboarding/documents', { headers: { ...headers, 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
+  };
+  it('refuses run.exe sent as a PDF, and a PDF name over other contents', async () => {
+    const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Upload Cafe', contactEmail: 'upload@client.test' } });
+    const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
+    const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+    expect((await upload(headers, 'run.exe', 'application/pdf', '%PDF-1.4 x')).status).toBe(400);
+    const disguised = await upload(headers, 'menu.pdf', 'application/pdf', 'MZ\x90 not a pdf');
+    expect(disguised.status).toBe(400);
+    expect(disguised.body.message).toContain('not a PDF');
+    expect((await upload(headers, 'menu.pdf', 'application/pdf', '%PDF-1.4 menu')).status).toBe(201);
+    expect((await upload(headers, 'prices.csv', 'text/csv', 'item,price\nrice,4500')).status).toBe(201);
+  });
+});
+
+describe('L7: the unused analyses table is gone', () => {
+  it('is not in the schema', async () => {
+    const r = await h.db.transaction((q) => q.query(`SELECT to_regclass('public.analyses') AS t`));
+    expect(r.rows[0].t).toBeNull();
   });
 });

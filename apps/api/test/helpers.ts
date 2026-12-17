@@ -105,6 +105,14 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
   return { app, db, deps: deps as AppDeps, mailer, config, call, staffLogin, superToken, createStaff, activeBusiness, lastTokenFor };
 }
 
+/** The refresh-token cookie a sign-in or refresh set, as a Cookie header (fix list M11). */
+export function refreshCookie(res: { raw: { headers: Record<string, unknown> } }, kind: 'staff' | 'client' = 'client') {
+  const set = ([] as string[]).concat((res.raw.headers['set-cookie'] as string | string[] | undefined) ?? []);
+  const c = set.map((x) => x.split(';')[0]!).find((x) => x.startsWith(`egf_rt_${kind}=`) && x.length > `egf_rt_${kind}=`.length);
+  if (!c) throw new Error(`no ${kind} refresh cookie in the response`);
+  return { cookie: c };
+}
+
 export async function teardown(h: { app: FastifyInstance; db: Database }) {
   await h.app.close();
   await h.db.close();

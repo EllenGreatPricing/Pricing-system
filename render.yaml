@@ -47,3 +47,24 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
         value: egf-private
+      # Render's load balancer is the one proxy in front of the service; the caller's address is the
+      # entry it adds to X-Forwarded-For. Check the address in the activity log after the first deploy.
+      - key: TRUST_PROXY
+        value: "1"
+      # Encrypts authenticator secrets. Generated once; changing it makes staff enrol their authenticator again.
+      - key: TOTP_ENC_KEY
+        generateValue: true
+      # Email: "off" until a provider is chosen (staff copy each set-password link from the screen).
+      # To send: MAIL_DRIVER=smtp with SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD and MAIL_FROM.
+      - key: MAIL_DRIVER
+        value: "off"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: SUPPORT_CONTACT
+        sync: false

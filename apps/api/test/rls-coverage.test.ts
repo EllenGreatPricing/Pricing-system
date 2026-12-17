@@ -69,7 +69,7 @@ describe('no route bypasses the request-scoped client', () => {
 
   it('withContext is used only by the guard and the few pre-auth/background paths', () => {
     const users = files.filter((f) => /\bwithContext\(/.test(readFileSync(f, 'utf8'))).map(rel).sort();
-    expect(users).toEqual(['guard.ts', 'routes/auth.ts', 'services/export.ts']);
+    expect(users).toEqual(['guard.ts', 'routes/auth.ts', 'services/export.ts', 'services/licence-reminders.ts']);
   });
 
   it('every route is registered through route(), which requires an access declaration', () => {

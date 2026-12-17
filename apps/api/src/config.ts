@@ -40,11 +40,31 @@ const schema = z.object({
   SMTP_PASSWORD: z.string().optional(),
   // The sender, for example: Ellen Great Consulting <no-reply@example.com>
   MAIL_FROM: z.string().optional(),
+  // How many proxies sit in front of the API (1 on Render), or their addresses separated by commas.
+  // Unset or "false": none, so the caller's address is the connection's own and X-Forwarded-For is ignored.
+  // A wrong value lets a caller choose the address the sign-in limit and the audit log see.
+  TRUST_PROXY: z.string().optional(),
+  // Key that encrypts authenticator secrets before they are stored. Falls back to one derived from JWT_SECRET.
+  // Changing either without re-encrypting makes every member of staff enrol their authenticator again.
+  TOTP_ENC_KEY: z.string().min(32).optional(),
   // Shown on error screens and in emails: who a user should contact for help.
   SUPPORT_CONTACT: z.string().max(200).optional(),
 });
 
-export type Config = Omit<z.infer<typeof schema>, 'MAIL_DRIVER'> & { MAIL_DRIVER: 'log' | 'smtp' | 'off' };
+export type Config = Omit<z.infer<typeof schema>, 'MAIL_DRIVER' | 'TRUST_PROXY'> & {
+  MAIL_DRIVER: 'log' | 'smtp' | 'off';
+  TRUST_PROXY: false | number | string[];
+};
+
+function trustProxy(v: string | undefined): false | number | string[] {
+  if (v === undefined || v === 'false' || v === '0') return false;
+  if (/^\d+$/.test(v)) return Number(v);
+  const list = v.split(',').map((s) => s.trim()).filter(Boolean);
+  if (v === 'true' || list.some((a) => !/^[0-9a-fA-F.:]+(\/\d{1,3})?$/.test(a))) {
+    throw new Error('TRUST_PROXY must be a number of proxy hops or a comma-separated list of proxy addresses');
+  }
+  return list;
+}
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   // Hosting dashboards save an unset variable as an empty string.
@@ -52,7 +72,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (parsed.NODE_ENV === 'production' && (!parsed.MAIL_DRIVER || parsed.MAIL_DRIVER === 'log')) {
     throw new Error('MAIL_DRIVER must be set in production: "smtp" to send email, or "off" to copy links from the screen');
   }
-  const cfg: Config = { ...parsed, MAIL_DRIVER: parsed.MAIL_DRIVER ?? 'log' };
+  const cfg: Config = { ...parsed, MAIL_DRIVER: parsed.MAIL_DRIVER ?? 'log', TRUST_PROXY: trustProxy(parsed.TRUST_PROXY) };
   if (cfg.MAIL_DRIVER === 'smtp' && !(cfg.SMTP_HOST && cfg.MAIL_FROM)) {
     throw new Error('MAIL_DRIVER=smtp needs SMTP_HOST and MAIL_FROM');
   }

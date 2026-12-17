@@ -6,7 +6,7 @@ import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
 import { advanceEngagement } from '../lib/engagement';
-import { sendEmail } from '../lib/notify';
+import { notifyStaff, sendEmail } from '../lib/notify';
 import { paging, parse, period, uuid } from '../lib/validate';
 import { ANALYSIS_REPORT_TYPES, REPORT_TYPES, buildReportContent } from '../services/snapshot';
 import { AppError, badRequest, conflict, notFound } from '../errors';
@@ -117,6 +117,8 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
         )
       ).rows[0];
       await advanceEngagement(q, req.businessId!, 'internal_review_and_approval');
+      await notifyStaff(q, { event: 'report_submitted', businessId: req.businessId!, audience: ['approvers'], exclude: req.auditActor().actorId,
+        payload: { reportId: id, title: r.title, versionNo: after.version_no } });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.submit', entity: 'reports', entityId: id, before: { status: r.status }, after: { status: 'review', version_no: after.version_no } });
       return after;
     }),
@@ -143,6 +145,10 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
           [id, v.id, actor],
         )
       ).rows[0];
+      if (r.created_by) {
+        await notifyStaff(q, { event: 'report_approved', businessId: req.businessId!, audience: [{ staffIds: [r.created_by] }], exclude: actor,
+          payload: { reportId: id, title: r.title, versionNo: r.version_no } });
+      }
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.approve', entity: 'reports', entityId: id, after: { status: 'approved', snapshot_version_id: v.id } });
       return after;
     }),
@@ -271,4 +277,27 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       return r;
     }),
   );
+
+  // ── Downloads (fix list M12) ─────────────────────────────────────────
+  // The report is printed or saved as CSV in the browser; the print and CSV buttons call
+  // this first so each copy that leaves the system is in the audit trail (spec 1.11).
+  const download = z.object({ format: z.enum(['print', 'csv']) });
+  route(app, 'POST', '/v1/reports/:id/download', REPORT, async (req) => {
+    const { format } = parse(download, req.body);
+    return req.tx(async (q) => {
+      const r = (await q.query('SELECT id, version_no, status FROM reports WHERE id = $1', [(req.params as { id: string }).id])).rows[0];
+      if (!r) throw notFound('Report');
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.download', entity: 'reports', entityId: r.id, after: { format, version_no: r.version_no, status: r.status } });
+      return { recorded: true };
+    });
+  });
+  route(app, 'POST', '/v1/me/reports/:id/download', { auth: 'client' }, async (req) => {
+    const { format } = parse(download, req.body);
+    return req.tx(async (q) => {
+      const r = (await q.query(`SELECT id, version_no FROM reports WHERE id = $1 AND status = 'released'`, [(req.params as { id: string }).id])).rows[0];
+      if (!r) throw notFound('Report');
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'report.download', entity: 'reports', entityId: r.id, after: { format, version_no: r.version_no } });
+      return { recorded: true };
+    });
+  });
 }

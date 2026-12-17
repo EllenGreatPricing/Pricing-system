@@ -23,6 +23,7 @@ import {
   type Result,
 } from '@egf/engine';
 import type { Queryable } from '../db/types';
+import { audit } from '../lib/audit';
 
 export type Changed =
   | { entity: 'ingredient'; id: string }
@@ -54,6 +55,31 @@ function must<T>(r: Result<T>, context?: string): T {
  * with its errors recorded, rather than holding a wrong number.
  */
 export async function recalculate(q: Queryable, businessId: string, changed: Changed): Promise<RecalculatedOutput[]> {
+  const out = await recalculateChain(q, businessId, changed);
+  if (out.length) await auditRecalculation(q, businessId, changed, out);
+  return out;
+}
+
+const TRIGGER_TABLE = { ingredient: 'ingredients', recipe: 'recipes', pricing: 'recipes', overhead_rate: 'overhead_rates' } as const;
+
+/**
+ * Fix list M12: one audit entry per recalculation, naming what set it off and every record
+ * it recalculated. Written by whoever made the change, in the same transaction.
+ */
+async function auditRecalculation(q: Queryable, businessId: string, changed: Changed, out: RecalculatedOutput[]) {
+  const ctx = (await q.query<{ role: string; actor: string }>(`SELECT current_setting('app.role', true) AS role, current_setting('app.actor_id', true) AS actor`)).rows[0]!;
+  const actorType = ['super_admin', 'admin', 'consultant'].includes(ctx.role) ? 'staff' : ctx.role === 'client' ? 'client' : ctx.role === 'onboarding' ? 'onboarding' : 'system';
+  const entityId = changed.entity === 'ingredient' || changed.entity === 'recipe' ? changed.id : changed.entity === 'pricing' ? changed.recipeId : null;
+  await audit(q, {
+    actorType, actorId: ctx.actor || null, businessId, action: 'recalculate', entity: TRIGGER_TABLE[changed.entity], entityId,
+    after: {
+      trigger: changed.entity,
+      affected: out.map((o) => ({ entity: o.entity, id: o.id, ok: o.ok, ...(o.errors?.length ? { errors: o.errors.map((e) => e.code) } : {}) })),
+    },
+  });
+}
+
+async function recalculateChain(q: Queryable, businessId: string, changed: Changed): Promise<RecalculatedOutput[]> {
   const out: RecalculatedOutput[] = [];
   let recipeIds: string[] = [];
   let pricingOnly = false;

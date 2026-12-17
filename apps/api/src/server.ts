@@ -3,6 +3,7 @@ import { openDatabase } from './db/index';
 import { migrate } from './db/migrate';
 import { buildApp } from './app';
 import { failInterruptedExports } from './services/export';
+import { scheduleLicenceReminders } from './services/licence-reminders';
 
 const config = loadConfig();
 const db = await openDatabase(config);
@@ -14,7 +15,10 @@ const { app, deps } = await buildApp({ config, db, logger: true });
 const interrupted = await failInterruptedExports(db);
 if (interrupted) app.log.warn(`${interrupted} export(s) interrupted by the last restart were marked as failed`);
 
+const stopReminders = scheduleLicenceReminders(db, deps.mailer, config, (err) => app.log.error({ err }, 'licence reminders failed'));
+
 const shutdown = async () => {
+  stopReminders();
   await app.close();
   await deps.queue.drain();
   await db.close();

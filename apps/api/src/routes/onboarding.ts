@@ -5,7 +5,7 @@ import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
 import { parse } from '../lib/validate';
-import { sendEmail } from '../lib/notify';
+import { notifyStaff, sendEmail } from '../lib/notify';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import { unitDimension } from '@egf/engine';
@@ -13,6 +13,7 @@ import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
 import type { Queryable } from '../db/types';
 import { insertIngredient } from './costing';
+import { checkUpload } from '../lib/filetype';
 
 /**
  * Working set of onboarding sections. The specification leaves the exact fields to be
@@ -84,6 +85,13 @@ export async function sectionStates(q: Queryable, businessId: string) {
   });
 }
 const DONE = new Set(['validated', 'waived']);
+
+/** Every section is validated or waived: those who activate workspaces are told (spec 1.16). */
+async function workspaceReady(q: Queryable, businessId: string, actorId: string | null) {
+  const b = (await q.query('SELECT business_name, workspace_status FROM businesses WHERE id = $1', [businessId])).rows[0];
+  if (b?.workspace_status !== 'pending') return;
+  await notifyStaff(q, { event: 'workspace_ready', businessId, audience: ['team', 'super_admin'], exclude: actorId, payload: { businessName: b.business_name } });
+}
 /** Sections still standing between this business and activation. */
 export const sectionsOutstanding = async (q: Queryable, businessId: string) =>
   (await sectionStates(q, businessId)).filter((s) => !DONE.has(s.status));
@@ -139,6 +147,11 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       ).rows[0]!;
       const next = counts.submitted >= SECTIONS.length ? 'information_submitted' : 'information_pending';
       await setEngagementWithin(q, req.businessId!, next, ['new_client', 'onboarding_initiated', 'information_pending', 'information_submitted']);
+      if (body.submit) {
+        const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
+        await notifyStaff(q, { event: existing?.status === 'correction_requested' ? 'correction_submitted' : 'information_submitted', businessId: req.businessId!,
+          audience: ['team'], payload: { section, sectionTitle: form.title } });
+      }
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: body.submit ? 'submission.submit' : 'submission.save', entity: 'submissions', entityId: row.id });
       return row;
     });
@@ -150,6 +163,8 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     if (!ALLOWED_MIME.has(file.mimetype)) throw badRequest('This file type is not accepted', { file: file.mimetype });
     const data = await file.toBuffer();
     if (file.file.truncated) throw new AppError(413, 'FILE_TOO_LARGE', 'Files must be 10 MB or smaller');
+    const wrong = checkUpload(file.filename, file.mimetype, data);
+    if (wrong) throw badRequest(wrong, { file: file.filename });
     const sectionField = file.fields.section as { value?: string } | undefined;
     const section = sectionField?.value && SECTIONS.includes(sectionField.value) ? sectionField.value : null;
     const filename = file.filename.replace(/[^\w.\- ]/g, '_').slice(0, 200) || 'upload';
@@ -164,6 +179,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.upload', entity: 'documents', entityId: d.id, after: d });
+      await notifyStaff(q, { event: 'document_uploaded', businessId: req.businessId!, audience: ['team'], payload: { documentId: d.id, filename: d.filename } });
       return d;
     });
     return reply.code(201).send(row);
@@ -210,6 +226,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       ).rows[0];
       const open = (await sectionsOutstanding(q, req.businessId!)).length;
       await advanceEngagement(q, req.businessId!, open === 0 ? 'assessment_in_progress' : 'under_internal_review');
+      if (open === 0) await workspaceReady(q, req.businessId!, req.auditActor().actorId);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.validate', entity: 'submissions', entityId: id });
       return after;
     });
@@ -235,7 +252,10 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
             `INSERT INTO submissions (business_id, section, status, waived_reason, waived_by, waived_at, created_by)
              VALUES ($1, $2, 'waived', $3, $4, now(), $4) RETURNING *`, [req.businessId, section, body.reason, actor])).rows[0];
       const states = await sectionStates(q, req.businessId!);
-      if (states.every((x) => DONE.has(x.status))) await advanceEngagement(q, req.businessId!, 'assessment_in_progress');
+      if (states.every((x) => DONE.has(x.status))) {
+        await advanceEngagement(q, req.businessId!, 'assessment_in_progress');
+        await workspaceReady(q, req.businessId!, actor);
+      }
       else if (states.every((x) => x.status === 'submitted' || DONE.has(x.status))) {
         await setEngagementWithin(q, req.businessId!, 'information_submitted', ['new_client', 'onboarding_initiated', 'information_pending']);
       }

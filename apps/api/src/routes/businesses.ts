@@ -8,7 +8,7 @@ import { randomToken, sha256 } from '../lib/crypto';
 import { isoDate, paging, parse, rowVersion, uuid } from '../lib/validate';
 import { patchRow } from '../lib/rows';
 import { createPasswordToken } from './auth';
-import { sendEmail } from '../lib/notify';
+import { notifyStaff, sendEmail } from '../lib/notify';
 import { advanceEngagement, effectiveLicenceSql } from '../lib/engagement';
 import { sectionsOutstanding } from './onboarding';
 import type { Queryable } from '../db/types';
@@ -35,7 +35,8 @@ async function setLicence(q: Queryable, businessId: string, actorId: string | nu
   const event = JSON.stringify([{ at: new Date().toISOString(), by: actorId, startsOn: body.startsOn, expiresOn: body.expiresOn, status: body.status, note: body.note ?? null }]);
   const after = before
     ? (await q.query(
-        `UPDATE licences SET starts_on = $2, expires_on = $3, status = $4, history = history || $5::jsonb WHERE business_id = $1 RETURNING *`,
+        `UPDATE licences SET starts_on = $2, expires_on = $3, status = $4, history = history || $5::jsonb,
+           last_reminder_days = CASE WHEN expires_on = $3 THEN last_reminder_days END WHERE business_id = $1 RETURNING *`,
         [businessId, body.startsOn, body.expiresOn, body.status, event])).rows[0]
     : (await q.query(
         `INSERT INTO licences (business_id, starts_on, expires_on, status, history, created_by) VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING *`,
@@ -106,6 +107,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
         [b.id, body.contactEmail, staff.id],
       );
       await audit(q, { ...req.auditActor(), businessId: b.id, action: 'business.create', entity: 'businesses', entityId: b.id, after: b });
+      await notifyStaff(q, { event: 'client_registered', businessId: b.id, audience: ['super_admin'], exclude: staff.id, payload: { businessName: b.business_name } });
       return b;
     });
     return reply.code(201).send(row);
@@ -160,8 +162,19 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
         contact_email: body.contactEmail, contact_phone: body.contactPhone,
         engagement_status: body.engagementStatus, internal_notes: body.internalNotes,
       }, ['client_name', 'business_name', 'reg_number', 'contact_email', 'contact_phone', 'engagement_status', 'internal_notes']);
-      if (body.contactEmail) {
+      if (body.contactEmail && body.contactEmail.toLowerCase() !== String(before.contact_email).toLowerCase()) {
+        // The contact email is also the client's sign-in. The old address is told, so a change the
+        // client did not ask for is noticed, and the change has its own entry in the log (fix list L3).
+        const acct = (await q.query('SELECT id, email FROM client_accounts WHERE business_id = $1', [req.businessId])).rows[0];
         await q.query('UPDATE client_accounts SET email = $2 WHERE business_id = $1', [req.businessId, body.contactEmail]);
+        if (acct) {
+          const mail = await sendEmail(q, mailer, {
+            to: acct.email, template: 'sign_in_email_changed', businessId: req.businessId, subject: `The sign-in email for ${after.business_name} has changed`,
+            text: `The email address used to sign in to the ${after.business_name} workspace was changed from ${acct.email} to ${body.contactEmail}. If you did not ask for this, contact your consultant straight away.`,
+          });
+          await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'client_account.email_change', entity: 'client_accounts', entityId: acct.id,
+            before: { email: acct.email }, after: { email: body.contactEmail, oldAddressTold: mail.delivered } });
+        }
       }
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.update', entity: 'businesses', entityId: req.businessId, before, after });
       return after;
@@ -189,6 +202,10 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
           for (const a of body.adminIds) {
             await q.query('INSERT INTO business_access (business_id, staff_id, granted_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [req.businessId, a, staff.id]);
           }
+        }
+        if (body.consultantId && body.consultantId !== before.assigned_consultant_id) {
+          const name = (await q.query('SELECT business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0]?.business_name;
+          await notifyStaff(q, { event: 'client_assigned', businessId: req.businessId!, audience: [{ staffIds: [body.consultantId] }], exclude: staff.id, payload: { businessName: name } });
         }
         const after = { assigned_consultant_id: body.consultantId, adminIds: body.adminIds };
         await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.assign', entity: 'businesses', entityId: req.businessId, before, after });
@@ -278,6 +295,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     await q.query('UPDATE onboarding_links SET used_at = now() WHERE business_id = $1 AND used_at IS NULL AND revoked_at IS NULL', [b.id]);
     const client = (await q.query('SELECT id, email FROM client_accounts WHERE business_id = $1', [b.id])).rows[0];
     await advanceEngagement(q, b.id, 'client_workspace_activated');
+    await notifyStaff(q, { event: 'workspace_activated', businessId: b.id, audience: ['team'], exclude: req.auditActor().actorId, payload: { businessName: b.business_name } });
     if (!client) return;
     const token = await createPasswordToken(q, 'client', client.id, 24 * 7);
     const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
@@ -323,6 +341,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
             throw conflict(`The client account is already ${c.status}`, 'INVALID_TRANSITION');
           }
           const after = (await q.query('UPDATE client_accounts SET status = $2, failed_logins = 0, locked_until = NULL WHERE id = $1 RETURNING id, email, status, last_login_at', [c.id, to])).rows[0];
+          await q.query('SELECT app.login_cleared($1, $2, NULL)', ['client', c.id]);
           // Records are kept; only access changes. Open sessions end now.
           if (action === 'disable') await q.query('UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL', [c.id]);
           await audit(q, { ...req.auditActor(), businessId: req.businessId, action: `client_account.${action}`, entity: 'client_accounts', entityId: c.id, before: { status: c.status }, after: { status: to } });

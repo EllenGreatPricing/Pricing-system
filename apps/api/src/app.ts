@@ -1,4 +1,4 @@
-import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
@@ -20,6 +20,7 @@ import { meRoutes } from './routes/me';
 import { costingRoutes } from './routes/costing';
 import { webAppServer } from './web';
 import { analysisRoutes } from './routes/analysis';
+import { notificationRoutes } from './routes/notifications';
 
 export type AppDeps = {
   config: Config;
@@ -39,7 +40,15 @@ export async function buildApp(opts: {
   /** Off in the test suite unless a test asks for it. */
   rateLimit?: boolean;
 }): Promise<{ app: FastifyInstance; deps: AppDeps }> {
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 5 * 1024 * 1024, trustProxy: true });
+  // Fix list M2: the caller's address comes from the connection unless the configuration names
+  // the proxies in front of the API. X-Forwarded-For from anyone else is ignored.
+  const serverOptions: FastifyServerOptions = {
+    logger: opts.logger ?? false,
+    bodyLimit: 5 * 1024 * 1024,
+    // Fastify accepts a hop count at run time; its types leave the number out.
+    trustProxy: opts.config.TRUST_PROXY as FastifyServerOptions['trustProxy'] & boolean,
+  };
+  const app = Fastify(serverOptions);
   const deps: AppDeps = {
     config: opts.config,
     db: opts.db,
@@ -108,6 +117,7 @@ export async function buildApp(opts: {
   meRoutes(app, deps);
   costingRoutes(app, deps);
   analysisRoutes(app, deps);
+  notificationRoutes(app);
 
   return { app, deps };
 }

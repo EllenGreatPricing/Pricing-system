@@ -1,15 +1,16 @@
 import { useSyncExternalStore } from 'react';
 
 export type StaffRole = 'super_admin' | 'admin' | 'consultant';
-type StoredSession = { kind: 'staff' | 'client'; refreshToken: string };
+/** `since` marks one sign-in, so other tabs notice a new sign-in even by the same kind of account. Not a secret. */
+type StoredSession = { kind: 'staff' | 'client'; since: number };
 
 /**
- * Session handling. The access token lives only in memory. The refresh token is kept in
- * localStorage so every tab of this browser shares one session: tabs take turns to rotate
- * it (a Web Lock), so a duplicated or reloaded tab never replays a token that another tab
- * has already used. The API ends the session after a period without activity, and this
- * module signs out locally at the same point.
- * TODO(security): move the refresh token to an httpOnly, SameSite=Strict cookie set by the API.
+ * Session handling. The access token lives only in memory. The refresh token is an
+ * httpOnly, SameSite=Strict cookie that the API sets and page scripts cannot read (fix
+ * list M11). localStorage holds only which kind of account is signed in, so every tab
+ * knows to refresh; tabs take turns to refresh (a Web Lock), so two tabs never send the
+ * same cookie at once and trip the API's reuse detection. The API ends the session after
+ * a period without activity, and this module signs out locally at the same point.
  */
 const KEY = 'egf.session';
 const ACTIVITY_KEY = 'egf.lastActivity';
@@ -38,7 +39,13 @@ function readStored(): StoredSession | null {
       if (!localStorage.getItem(KEY)) localStorage.setItem(KEY, legacy);
     }
     const raw = localStorage.getItem(KEY);
-    return raw ? (JSON.parse(raw) as StoredSession) : null;
+    const parsed = raw ? (JSON.parse(raw) as StoredSession & { refreshToken?: string }) : null;
+    // A session from before the cookie: drop the stored token; the user signs in once more.
+    if (parsed?.refreshToken) {
+      localStorage.removeItem(KEY);
+      return null;
+    }
+    return parsed?.kind ? { kind: parsed.kind, since: parsed.since ?? 0 } : null;
   } catch {
     return null;
   }
@@ -72,13 +79,13 @@ function idleFor(): number {
   }
 }
 
-export function startSession(kind: 'staff' | 'client', tokens: { accessToken: string; refreshToken: string }) {
+export function startSession(kind: 'staff' | 'client', tokens: { accessToken: string }) {
   generation++;
   accessToken = tokens.accessToken;
   touchActivity();
   // A new sign-in always clears cached data, even for the same kind of account.
   changeHooks.forEach((h) => h());
-  writeStored({ kind, refreshToken: tokens.refreshToken });
+  writeStored({ kind, since: Date.now() });
 }
 
 export async function endSession() {
@@ -86,7 +93,7 @@ export async function endSession() {
   generation++;
   accessToken = null;
   writeStored(null);
-  if (s) await fetch(`/v1/auth/${s.kind}/logout`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: s.refreshToken }) }).catch(() => {});
+  if (s) await fetch(`/v1/auth/${s.kind}/logout`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
 }
 
 export function useSessionKind(): 'staff' | 'client' | null {
@@ -103,9 +110,9 @@ if (typeof window !== 'undefined') {
   // Another tab signed in, signed out or rotated the token.
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY) return;
-    const before = stored?.kind ?? null;
+    const before = stored;
     stored = readStored();
-    if (!stored || stored.kind !== before) {
+    if (!stored || stored.kind !== before?.kind || stored.since !== before?.since) {
       accessToken = null;
       generation++;
       changeHooks.forEach((h) => h());
@@ -150,18 +157,15 @@ function refresh(): Promise<RefreshResult> {
   if (!stored) return Promise.resolve('signed-out');
   refreshing ??= withLock(async (): Promise<RefreshResult> => {
     const gen = generation;
-    // Read again inside the lock: another tab may have rotated the token while this one waited.
+    // Read again inside the lock: another tab may have signed out while this one waited.
     const s = readStored();
     if (!s) {
       if (gen === generation) { accessToken = null; writeStored(null); }
       return 'signed-out';
     }
     stored = s;
-    const res = await fetch(`/v1/auth/${s.kind}/refresh`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ refreshToken: s.refreshToken }),
-    }).catch(() => null);
+    // The cookie goes with the request; the browser holds whichever token another tab rotated in last.
+    const res = await fetch(`/v1/auth/${s.kind}/refresh`, { method: 'POST', credentials: 'same-origin' }).catch(() => null);
     if (gen !== generation) return stored ? 'ok' : 'signed-out'; // signed out or in again meanwhile
     // Only the API saying "no" ends the session. A dropped connection or a server error keeps it,
     // so an open form is not lost to a network blip.
@@ -173,7 +177,7 @@ function refresh(): Promise<RefreshResult> {
     }
     const body = await res.json();
     accessToken = body.accessToken;
-    writeStored({ kind: s.kind, refreshToken: body.refreshToken });
+    writeStored({ kind: s.kind, since: s.since });
     return 'ok';
   }).finally(() => {
     refreshing = null;

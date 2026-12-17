@@ -139,6 +139,7 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       const row = (
         await q.query(`UPDATE staff_accounts SET status = 'active', failed_logins = 0, locked_until = NULL WHERE id = $1 RETURNING ${PUBLIC_COLS}`, [id])
       ).rows[0];
+      await q.query('SELECT app.login_cleared($1, $2, NULL)', ['staff', id]);
       await audit(q, { ...req.auditActor(), action: 'staff.reactivate', entity: 'staff_accounts', entityId: id, after: row });
       return row;
     });

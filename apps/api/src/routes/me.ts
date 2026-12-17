@@ -28,7 +28,7 @@ export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: A
       // Explicit column list: internal_notes and assignment details stay internal.
       const b = (
         await q.query(
-          `SELECT b.id, b.business_name, b.client_name, b.workspace_status, ${effectiveLicenceSql('$2')} AS licence_status,
+          `SELECT b.id, b.business_name, b.client_name, b.workspace_status, b.currency, ${effectiveLicenceSql('$2')} AS licence_status,
                   l.starts_on AS licence_starts_on, l.expires_on AS licence_expires_on
            FROM businesses b LEFT JOIN licences l ON l.business_id = b.id WHERE b.id = $1`,
           [req.businessId, config.APP_TIMEZONE],

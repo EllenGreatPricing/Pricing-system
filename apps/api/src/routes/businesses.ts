@@ -15,6 +15,11 @@ import type { Queryable } from '../db/types';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../errors';
 
 const ONBOARDING_LINK_DAYS = 14;
+/** L10: an ISO 4217 code the runtime knows, such as NGN or GHS. */
+const KNOWN_CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as NGN')
+  .refine((c) => KNOWN_CURRENCIES.has(c), 'Unknown currency code')
+  .optional();
 const BIZ = { param: 'id' };
 
 /**
@@ -55,7 +60,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       if (query.search) params.push(`%${query.search}%`);
       const items = (
         await q.query(
-          `SELECT b.id, b.client_name, b.business_name, b.engagement_status, b.workspace_status,
+          `SELECT b.id, b.client_name, b.business_name, b.engagement_status, b.workspace_status, b.currency,
                   ${effectiveLicenceSql('$3')} AS licence_status, l.expires_on AS licence_expires_on,
                   b.assigned_consultant_id, c.full_name AS consultant_name,
                   -- false when the assigned consultant has been deactivated: the business needs reassigning
@@ -83,6 +88,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
         contactEmail: z.string().email(),
         contactPhone: z.string().max(50).optional(),
         internalNotes: z.string().max(5000).optional(),
+        currency,
       }),
       req.body,
     );
@@ -93,10 +99,10 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       await q.query(`SELECT set_config('app.business_id', $1, true)`, [newId]);
       const b = (
         await q.query(
-          `INSERT INTO businesses (id, client_name, business_name, reg_number, contact_email, contact_phone, internal_notes, created_by)
-           VALUES ($8, $1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+          `INSERT INTO businesses (id, client_name, business_name, reg_number, contact_email, contact_phone, internal_notes, created_by, currency)
+           VALUES ($8, $1, $2, $3, $4, $5, $6, $7, $9) RETURNING *`,
           [body.clientName, body.businessName, body.regNumber ?? null, body.contactEmail, body.contactPhone ?? null,
-           body.internalNotes ?? null, staff.id, newId],
+           body.internalNotes ?? null, staff.id, newId, body.currency ?? 'NGN'],
         )
       ).rows[0];
       if (staff.role === 'admin') {
@@ -143,6 +149,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
         contactPhone: z.string().max(50).nullable().optional(),
         engagementStatus: z.enum(['completed', 'client_workspace_activated']).optional(),
         internalNotes: z.string().max(5000).nullable().optional(),
+        currency,
       }),
       req.body,
     );
@@ -160,8 +167,8 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       const { before, after } = await patchRow(q, 'businesses', req.businessId!, body.rowVersion, {
         client_name: body.clientName, business_name: body.businessName, reg_number: body.regNumber,
         contact_email: body.contactEmail, contact_phone: body.contactPhone,
-        engagement_status: body.engagementStatus, internal_notes: body.internalNotes,
-      }, ['client_name', 'business_name', 'reg_number', 'contact_email', 'contact_phone', 'engagement_status', 'internal_notes']);
+        engagement_status: body.engagementStatus, internal_notes: body.internalNotes, currency: body.currency,
+      }, ['client_name', 'business_name', 'reg_number', 'contact_email', 'contact_phone', 'engagement_status', 'internal_notes', 'currency']);
       if (body.contactEmail && body.contactEmail.toLowerCase() !== String(before.contact_email).toLowerCase()) {
         // The contact email is also the client's sign-in. The old address is told, so a change the
         // client did not ask for is noticed, and the change has its own entry in the log (fix list L3).

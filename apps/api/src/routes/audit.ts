@@ -13,6 +13,9 @@ export function auditRoutes(app: FastifyInstance) {
       paging.extend({
         business_id: uuid.optional(),
         entity: z.string().max(64).optional(),
+        // U8: one person's actions, and actions by name or prefix ("report." for every report action).
+        actor_id: uuid.optional(),
+        action: z.string().max(64).regex(/^[a-z_.]+$/, 'Letters, dots and underscores').optional(),
         from: z.string().datetime({ offset: true }).optional(),
         to: z.string().datetime({ offset: true }).optional(),
       }),
@@ -26,6 +29,11 @@ export function auditRoutes(app: FastifyInstance) {
     };
     if (f.business_id) add('business_id = ?', f.business_id);
     if (f.entity) add('entity = ?', f.entity);
+    if (f.actor_id) add('actor_id = ?', f.actor_id);
+    if (f.action) {
+      if (f.action.endsWith('.')) add(`action LIKE ? || '%'`, f.action);
+      else add('action = ?', f.action);
+    }
     if (f.from) add('at >= ?', f.from);
     if (f.to) add('at <= ?', f.to);
     params.push(f.limit, f.offset);

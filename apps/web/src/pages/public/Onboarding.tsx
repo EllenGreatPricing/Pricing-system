@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { date } from '../../lib/format';
+import { useAppConfig } from '../../lib/config';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 
 type Col = { key: string; label: string; type?: 'text' | 'number' | 'month'; hint?: string };
@@ -84,6 +85,7 @@ function toPayload(form: Form, v: Values): Record<string, unknown> {
 
 export function Onboarding() {
   const token = useOnboardingToken();
+  const config = useAppConfig();
   const q = useQuery({
     queryKey: ['onboarding', token],
     queryFn: () => api<FormsResponse>('/v1/onboarding/forms', { onboardingToken: token!, auth: false }),
@@ -126,7 +128,7 @@ export function Onboarding() {
 
       {done && needsChanges.length === 0 && (
         <Banner tone="ok">
-          Every section has been sent. Your consultant will review it and may ask for changes here. When your workspace is ready, you will get an email with a link to set your password.
+          Every section has been sent. Your consultant will review it and may ask for changes here. When your workspace is ready, {config.data?.emailEnabled === false ? 'your consultant will give you a link to set your password' : 'you will get an email with a link to set your password'}.
         </Banner>
       )}
       {needsChanges.length > 0 && (

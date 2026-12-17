@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { naira, pct, plain } from '../lib/format';
+import { naira, pct, plain, monthLabel } from '../lib/format';
 import { Banner, Figures, Status } from './ui';
 
 /**
@@ -15,6 +15,10 @@ export type SalesPerformance = {
   bestSellers?: string[]; highestRevenue?: string[]; lowestVolume?: string[];
   items: { productId: string; name: string; category: string | null; reviewed: boolean; qtySold: string; revenue: string | null; averagePrice: string | null; revenueSharePct: string | null }[];
   unmatchedSalesLines: number;
+  // L15: a from-to range, and sales not matched to a recipe counted as their own line.
+  toPeriod?: string;
+  matchedRevenue?: string | null;
+  unmatched?: { lines: number; qtySold: string; revenue: string | null; revenueSharePct: string | null } | null;
 };
 
 export type Contribution = {
@@ -30,7 +34,9 @@ export type Contribution = {
 export type BreakEven = {
   period: string; scope?: 'product' | 'business'; name?: string; fixedCosts: string | null; recordedFixedCosts?: string | null;
   price?: string | null; variableCost?: string | null; contributionPerUnit?: string | null; breakEvenQuantity?: string | null; breakEvenRevenue?: string | null;
-  qtySold?: string | null; sources?: Record<string, string>; warnings?: string[]; error?: string;
+  qtySold?: string | null; sources?: Record<string, string>; warnings?: string[]; error?: string; code?: string;
+  // M4: expenses not yet marked fixed or variable are left out of fixed costs.
+  unclassifiedExpenses?: { count: number; total: string };
 };
 
 export type MenuClass = 'star' | 'plowhorse' | 'puzzle' | 'dog';
@@ -78,6 +84,7 @@ const SOURCE: Record<string, string> = {
 
 export function SalesPerformanceTable({ data }: { data: SalesPerformance }) {
   if (!data.available) return <div className="panel-body"><Unavailable>{data.reason ?? 'No sales recorded for this month.'}</Unavailable></div>;
+  const range = data.toPeriod && data.toPeriod !== data.period;
   const rank = (id: string) => (data.bestSellers ?? []).indexOf(id);
   const rows = [...data.items].sort((a, b) => (rank(a.productId) < 0 ? 99 : rank(a.productId)) - (rank(b.productId) < 0 ? 99 : rank(b.productId)));
   const best = data.bestSellers?.[0];
@@ -86,7 +93,14 @@ export function SalesPerformanceTable({ data }: { data: SalesPerformance }) {
   return (
     <>
       <div className="panel-body">
-        <Figures items={[{ label: 'Units sold', value: plain(data.totalQty) }, { label: 'Sales revenue', value: naira(data.totalRevenue) }, { label: 'Products sold', value: data.items.length }]} />
+        <Figures
+          items={[
+            { label: 'Units sold', value: plain(data.totalQty) },
+            { label: 'Sales revenue', value: naira(data.totalRevenue) },
+            ...(data.unmatched ? [{ label: 'Of which matched to recipes', value: naira(data.matchedRevenue) }] : []),
+            { label: 'Products sold', value: data.items.length },
+          ]}
+        />
       </div>
       <div className="table-wrap">
         <table className="table">
@@ -107,10 +121,19 @@ export function SalesPerformanceTable({ data }: { data: SalesPerformance }) {
                 <td className="num">{naira(i.averagePrice)}</td>
               </tr>
             ))}
+            {data.unmatched && (
+              <tr>
+                <td><em>Not matched to a recipe</em><div className="small muted">{data.unmatched.lines} sales line{data.unmatched.lines === 1 ? '' : 's'}; match them on the Sales tab</div></td>
+                <td className="num">{plain(data.unmatched.qtySold)}</td>
+                <td className="num">{naira(data.unmatched.revenue)}</td>
+                <td className="num">{pct(data.unmatched.revenueSharePct)}</td>
+                <td className="num muted">—</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      <div className="panel-body"><p className="small muted">Actual sales as submitted for the month, not projections.</p></div>
+      <div className="panel-body"><p className="small muted">Actual sales as submitted for {range ? `${monthLabel(data.period)} to ${monthLabel(data.toPeriod)}` : 'the month'}, not projections.</p></div>
     </>
   );
 }
@@ -178,8 +201,14 @@ export function BreakEvenFigures({ data }: { data: BreakEven }) {
     );
   }
   const noContribution = data.warnings?.includes('NON_POSITIVE_CONTRIBUTION');
+  const unclassified = data.unclassifiedExpenses && data.unclassifiedExpenses.count > 0 ? data.unclassifiedExpenses : null;
   return (
     <div className="stack-sm">
+      {unclassified && (
+        <Banner tone="warn">
+          {unclassified.count} expense{unclassified.count === 1 ? '' : 's'} for this month ({naira(unclassified.total)}) {unclassified.count === 1 ? 'is' : 'are'} not yet marked fixed or variable, so {unclassified.count === 1 ? 'it is' : 'they are'} left out of fixed costs below. Classify {unclassified.count === 1 ? 'it' : 'them'} on the Overhead tab.
+        </Banner>
+      )}
       <Figures
         items={[
           { label: 'Fixed costs for the month', value: naira(data.fixedCosts) },

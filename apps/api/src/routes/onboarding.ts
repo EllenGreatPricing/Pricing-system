@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppDeps } from '../app';
 import { route } from '../guard';
 import { audit } from '../lib/audit';
@@ -157,7 +157,11 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     });
   });
 
-  route(app, 'POST', '/v1/onboarding/documents', ONB, async (req, reply) => {
+  /**
+   * One upload path for the onboarding link, the client portal (fix list L16) and staff (U9):
+   * size, type and contents are checked the same way, and the team is told.
+   */
+  async function receiveDocument(req: FastifyRequest, uploadedByType: 'onboarding' | 'client' | 'staff') {
     const file = await req.file({ limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
     if (!file) throw badRequest('Attach a file', { file: 'Required' });
     if (!ALLOWED_MIME.has(file.mimetype)) throw badRequest('This file type is not accepted', { file: file.mimetype });
@@ -170,20 +174,32 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     const filename = file.filename.replace(/[^\w.\- ]/g, '_').slice(0, 200) || 'upload';
     const key = `businesses/${req.businessId}/documents/${randomUUID()}`;
     await storage.put(key, data);
-    const row = await req.tx(async (q) => {
+    return req.tx(async (q) => {
       const d = (
         await q.query(
           `INSERT INTO documents (business_id, storage_key, filename, mime, size, section, uploaded_by, uploaded_by_type)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'onboarding') RETURNING id, filename, mime, size, section, created_at`,
-          [req.businessId, key, filename, file.mimetype, data.length, section, req.auditActor().actorId],
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, filename, mime, size, section, uploaded_by_type, created_at`,
+          [req.businessId, key, filename, file.mimetype, data.length, section, req.auditActor().actorId, uploadedByType],
         )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.upload', entity: 'documents', entityId: d.id, after: d });
-      await notifyStaff(q, { event: 'document_uploaded', businessId: req.businessId!, audience: ['team'], payload: { documentId: d.id, filename: d.filename } });
+      await notifyStaff(q, { event: 'document_uploaded', businessId: req.businessId!, audience: ['team'], exclude: req.auditActor().actorId, payload: { documentId: d.id, filename: d.filename } });
       return d;
     });
-    return reply.code(201).send(row);
-  });
+  }
+
+  route(app, 'POST', '/v1/onboarding/documents', ONB, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'onboarding')));
+  // Staff add a document for the business, such as an invoice handed over in person (U9).
+  route(app, 'POST', '/v1/businesses/:id/documents', { auth: 'staff', business: { param: 'id' } }, async (req, reply) =>
+    reply.code(201).send(await receiveDocument(req, 'staff')));
+  // After activation the client keeps a document list and can add to it (L16).
+  route(app, 'POST', '/v1/me/documents', { auth: 'client' }, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'client')));
+  route(app, 'GET', '/v1/me/documents', { auth: 'client' }, async (req) =>
+    req.tx(async (q) => ({
+      items: (await q.query(
+        `SELECT id, filename, mime, size, section, uploaded_by_type, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC`,
+        [req.businessId])).rows,
+    })));
 
   // ── Staff review ─────────────────────────────────────────────────────
   route(app, 'GET', '/v1/businesses/:id/submissions', { auth: 'staff', business: { param: 'id' } }, async (req) =>
@@ -191,7 +207,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       submissions: (await q.query('SELECT * FROM submissions WHERE business_id = $1 ORDER BY section', [req.businessId])).rows,
       // Every section of the form, started or not, in form order.
       sections: await sectionStates(q, req.businessId!),
-      documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, created_at, deleted_at FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
+      documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, created_at, deleted_at, deleted_by FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
     })),
   );
 
@@ -399,9 +415,23 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   route(app, 'POST', '/v1/documents/:id/delete', { auth: 'staff', business: { param: 'id', entity: 'documents' } }, async (req) => {
     const { id } = req.params as { id: string };
     return req.tx(async (q) => {
-      const d = (await q.query('UPDATE documents SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id, deleted_at', [id])).rows[0];
+      const d = (await q.query('UPDATE documents SET deleted_at = now(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id, filename, deleted_at', [id, req.auditActor().actorId])).rows[0];
       if (!d) throw notFound('Document');
-      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.soft_delete', entity: 'documents', entityId: id });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.soft_delete', entity: 'documents', entityId: id, after: { filename: d.filename } });
+      return d;
+    });
+  });
+
+  // U7: a document removed by mistake comes back. SuperAdmin only, and in the log with who removed it.
+  route(app, 'POST', '/v1/documents/:id/restore', { auth: 'staff', roles: ['super_admin'], business: { param: 'id', entity: 'documents' } }, async (req) => {
+    const { id } = req.params as { id: string };
+    return req.tx(async (q) => {
+      const before = (await q.query('SELECT id, filename, deleted_at, deleted_by FROM documents WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (!before) throw notFound('Document');
+      if (!before.deleted_at) throw conflict('This document has not been removed', 'INVALID_TRANSITION');
+      const d = (await q.query('UPDATE documents SET deleted_at = NULL, deleted_by = NULL WHERE id = $1 RETURNING id, filename, deleted_at', [id])).rows[0];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.restore', entity: 'documents', entityId: id,
+        before: { deleted_at: before.deleted_at, deleted_by: before.deleted_by }, after: { filename: d.filename } });
       return d;
     });
   });

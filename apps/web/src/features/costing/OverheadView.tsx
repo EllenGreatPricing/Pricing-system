@@ -2,21 +2,27 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
-import { currentPeriod, date, dateTime, humanize, isPeriod, monthLabel, naira, periodAgo, rateAsPct } from '../../lib/format';
+import { currentPeriod, date, dateTime, humanize, isPeriod, monthLabel, naira, periodAgo, rateAsPct, sym } from '../../lib/format';
 import { BandFigures, Banner, Button, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
-import { FREQUENCIES, isDecimal, isPositive, opt, trimZeros, useRecalc, type Recalculated } from './shared';
+import { FREQUENCIES, isDecimal, isPositive, opt, trimZeros, useRecalc, useRetire, type Recalculated } from './shared';
+import { useConfirm } from '../../components/Confirm';
+import { useUnsavedChanges } from '../../lib/unsaved';
 
 type Expense = {
   id: string; description: string; category: string | null; amount: string; period: string;
   classification: 'overhead' | 'direct'; cost_behaviour: 'fixed' | 'variable' | 'unclassified'; row_version: number;
-  frequency: 'weekly' | 'monthly' | 'quarterly' | 'annual'; monthly_amount: string | null; notes: string | null;
+  frequency: (typeof FREQUENCIES)[number]['value']; monthly_amount: string | null; notes: string | null;
 };
 type Revenue = { id: string; period: string; revenue: string };
 type Rate = {
   id: string; method: string; assessment_period: string; total_overhead: string; total_revenue: string; rate: string;
   approved: boolean; approved_at: string | null; created_at: string;
   assumptions: string | null; effective_from: string | null; notes: string | null;
+  // M6: set when an expense or revenue month inside the assessed period changed after approval.
+  inputs_changed_at?: string | null;
 };
+/** Counted in its own month only, not spread over the months after. */
+const ownMonthOnly = (f: string) => f === 'monthly' || f === 'one_off';
 /** Spec 2.4.5 and 2.10.3: a projected rate is always labelled as one. */
 const basisLabel = (m: string) => (m === 'projected' ? 'Projected' : 'Historical');
 const periodText = (r: Rate) => (r.method === 'projected' && !r.assessment_period.includes('..') ? 'One projected month' : r.assessment_period.replace('..', ' to '));
@@ -29,6 +35,16 @@ export function OverheadView({ scope }: { scope: Scope }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { mark } = useRecalc();
+  const confirmStep = useConfirm();
+  const { retire } = useRetire('expenses', () => {
+    qc.invalidateQueries({ queryKey: ['expenses', base] });
+    qc.invalidateQueries({ queryKey: ['overhead-rates', base] });
+  });
+  const askRetire = async (e: Expense) => {
+    if (await confirmStep({ title: `Retire ${e.description}?`, body: `It stops counting towards overhead for ${monthLabel(e.period)}${ownMonthOnly(e.frequency) ? '' : ' and the months after'}. An approved rate that used it is flagged for recalculation. It can be restored.`, confirmLabel: 'Retire expense', tone: 'danger' })) {
+      retire.mutate({ id: e.id, name: e.description });
+    }
+  };
   const expenses = useQuery({ queryKey: ['expenses', base], queryFn: () => api<{ items: Expense[] }>(`${base}/expenses`) });
   const revenue = useQuery({ queryKey: ['revenue', base], queryFn: () => api<{ items: Revenue[] }>(`${base}/revenue`) });
   const rates = useQuery({ queryKey: ['overhead-rates', base], queryFn: () => api<{ items: Rate[] }>(`${base}/overhead-rates`) });
@@ -102,6 +118,12 @@ export function OverheadView({ scope }: { scope: Scope }) {
           ) : (
             <Banner tone="warn">No overhead rate is approved yet, so recipes cannot be priced. Enter expenses and monthly revenue, then calculate and approve a rate.</Banner>
           )}
+          {approved?.inputs_changed_at && (
+            <Banner tone="warn">
+              An expense or a month’s revenue in {periodText(approved)} changed on {date(approved.inputs_changed_at)}, after this rate was approved. Prices still use it.
+              Calculate the rate again for the same period below and approve the new figure.
+            </Banner>
+          )}
           {approved?.method === 'projected' && <Banner tone="warn">This rate is built on projected figures, not on recorded trading. Replace it with a historical rate once three months of records exist.</Banner>}
           {approved?.assumptions && <p className="small"><strong>Assumptions:</strong> {approved.assumptions}</p>}
           <p className="small muted">
@@ -121,8 +143,8 @@ export function OverheadView({ scope }: { scope: Scope }) {
               </>
             ) : (
               <>
-                <Field label="Projected monthly overhead (₦)"><NumberInput value={projOverhead} onChange={setProjOverhead} /></Field>
-                <Field label="Projected monthly revenue (₦)"><NumberInput value={projRevenue} onChange={setProjRevenue} /></Field>
+                <Field label={`Projected monthly overhead (${sym()})`}><NumberInput value={projOverhead} onChange={setProjOverhead} /></Field>
+                <Field label={`Projected monthly revenue (${sym()})`}><NumberInput value={projRevenue} onChange={setProjRevenue} /></Field>
               </>
             )}
             <Field label="Effective from"><Input type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></Field>
@@ -189,7 +211,7 @@ export function OverheadView({ scope }: { scope: Scope }) {
                 <thead><tr><th>Expense</th><th>Type</th><th className="num">Amount</th><th /></tr></thead>
                 <tbody>
                   {byPeriod.map(([period, rows]) => (
-                    <PeriodRows key={period} period={period} rows={rows} onEdit={setEditing} />
+                    <PeriodRows key={period} period={period} rows={rows} onEdit={setEditing} onRetire={askRetire} />
                   ))}
                 </tbody>
               </table>
@@ -207,8 +229,10 @@ export function OverheadView({ scope }: { scope: Scope }) {
             setAdding(false);
             setEditing(null);
           }}
-          onSaved={() => {
-            toast(editing ? 'Expense saved' : 'Expense added');
+          onSaved={(r) => {
+            toast(r?.overheadRateInputsChanged ? 'Saved. The approved overhead rate used this month, so it is flagged for recalculation.' : editing ? 'Expense saved' : 'Expense added');
+            qc.invalidateQueries({ queryKey: ['overhead-rates', base] });
+            qc.invalidateQueries({ queryKey: ['recipes'] });
             setAdding(false);
             setEditing(null);
             qc.invalidateQueries({ queryKey: ['expenses', base] });
@@ -225,7 +249,7 @@ function groupByPeriod(items: Expense[]): [string, Expense[]][] {
   return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
 }
 
-function PeriodRows({ period, rows, onEdit }: { period: string; rows: Expense[]; onEdit: (e: Expense) => void }) {
+function PeriodRows({ period, rows, onEdit, onRetire }: { period: string; rows: Expense[]; onEdit: (e: Expense) => void; onRetire: (e: Expense) => void }) {
   return (
     <>
       <tr><td colSpan={4} style={{ background: 'var(--surface-2)' }}><strong>{monthLabel(period)}</strong></td></tr>
@@ -238,17 +262,21 @@ function PeriodRows({ period, rows, onEdit }: { period: string; rows: Expense[];
           </td>
           <td className="num">
             {naira(e.amount)}
-            {e.frequency !== 'monthly' && <div className="small muted">{FREQUENCIES.find((x) => x.value === e.frequency)?.label.toLowerCase()} from this month; {naira(e.monthly_amount)} a month</div>}
+            {e.frequency === 'one_off' && <div className="small muted">one-off</div>}
+            {!ownMonthOnly(e.frequency) && <div className="small muted">{FREQUENCIES.find((x) => x.value === e.frequency)?.label.toLowerCase()} from this month; {naira(e.monthly_amount)} a month</div>}
           </td>
-          <td className="num"><Button variant="ghost" size="small" onClick={() => onEdit(e)}>Edit</Button></td>
+          <td className="num">
+            <Button variant="ghost" size="small" onClick={() => onEdit(e)}>Edit</Button>
+            <Button variant="ghost" size="small" onClick={() => onRetire(e)}>Retire</Button>
+          </td>
         </tr>
       ))}
     </>
   );
 }
 
-function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expense: Expense | null; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({
+function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expense: Expense | null; onClose: () => void; onSaved: (r: { overheadRateInputsChanged?: boolean } | undefined) => void }) {
+  const [initial] = useState(() => ({
     description: expense?.description ?? '',
     category: expense?.category ?? '',
     amount: expense ? trimZeros(expense.amount) : '',
@@ -257,13 +285,15 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
     costBehaviour: expense?.cost_behaviour ?? 'fixed',
     frequency: expense?.frequency ?? 'monthly',
     notes: expense?.notes ?? '',
-  });
+  }));
+  const [f, setF] = useState(initial);
+  useUnsavedChanges(JSON.stringify(f) !== JSON.stringify(initial));
   const save = useMutation({
     mutationFn: () => {
       const body = { ...f, category: opt(f.category), notes: opt(f.notes) };
       return expense
-        ? api(`/v1/expenses/${expense.id}`, { method: 'PATCH', body: { rowVersion: expense.row_version, ...body } })
-        : api(`${base}/expenses`, { body });
+        ? api<{ overheadRateInputsChanged?: boolean }>(`/v1/expenses/${expense.id}`, { method: 'PATCH', body: { rowVersion: expense.row_version, ...body } })
+        : api<{ overheadRateInputsChanged?: boolean }>(`${base}/expenses`, { body });
     },
     onSuccess: onSaved,
   });
@@ -284,13 +314,13 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
         <div className="grid-form">
           <Field label="Description"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
           <Field label="Category"><Input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} placeholder="Rent, utilities, salaries" /></Field>
-          <Field label="Amount (₦)"><NumberInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} /></Field>
-          <Field label="How often it is paid" hint={f.frequency === 'monthly' ? 'Counted in this month only' : 'Counted every month from the month below, at its monthly equivalent'}>
+          <Field label={`Amount (${sym()})`}><NumberInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} /></Field>
+          <Field label="How often it is paid" hint={ownMonthOnly(f.frequency) ? 'Counted in this month only' : 'Counted every month from the month below, at its monthly equivalent'}>
             <Select value={f.frequency} onChange={(e) => setF({ ...f, frequency: e.target.value as Expense['frequency'] })}>
               {FREQUENCIES.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
             </Select>
           </Field>
-          <Field label={f.frequency === 'monthly' ? 'Month' : 'From month'}><Input type="month" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
+          <Field label={ownMonthOnly(f.frequency) ? 'Month' : 'From month'}><Input type="month" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
           <Field label="Type" hint="Direct costs belong to recipes; overhead is shared across everything">
             <Select value={f.classification} onChange={(e) => setF({ ...f, classification: e.target.value as Expense['classification'] })}>
               <option value="overhead">Overhead</option>
@@ -318,9 +348,11 @@ function RevenuePanel({ base, items, loading }: { base: string; items: Revenue[]
   const [period, setPeriod] = useState(monthsBack(1));
   const [amount, setAmount] = useState('');
   const save = useMutation({
-    mutationFn: () => api(`${base}/revenue/${period}`, { method: 'PUT', body: { revenue: amount } }),
-    onSuccess: () => {
-      toast(`Revenue saved for ${monthLabel(period)}`);
+    mutationFn: () => api<{ overheadRateInputsChanged?: boolean }>(`${base}/revenue/${period}`, { method: 'PUT', body: { revenue: amount } }),
+    onSuccess: (r) => {
+      toast(r?.overheadRateInputsChanged ? `Revenue saved for ${monthLabel(period)}. The approved overhead rate used this month, so it is flagged for recalculation.` : `Revenue saved for ${monthLabel(period)}`);
+      qc.invalidateQueries({ queryKey: ['overhead-rates', base] });
+      qc.invalidateQueries({ queryKey: ['recipes'] });
       setAmount('');
       qc.invalidateQueries({ queryKey: ['revenue', base] });
     },
@@ -330,7 +362,7 @@ function RevenuePanel({ base, items, loading }: { base: string; items: Revenue[]
       <div className="stack">
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <Field label="Month"><Input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></Field>
-          <Field label="Revenue (₦)"><NumberInput value={amount} onChange={setAmount} /></Field>
+          <Field label={`Revenue (${sym()})`}><NumberInput value={amount} onChange={setAmount} /></Field>
           <Button busy={save.isPending} disabled={!isPeriod(period) || !isDecimal(amount)} onClick={() => save.mutate()}>Save revenue</Button>
         </div>
         <ErrorBanner error={save.error} />

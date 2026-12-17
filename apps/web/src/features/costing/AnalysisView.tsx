@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
-import { isPeriod, monthLabel, naira, periodAgo, plain } from '../../lib/format';
+import { isPeriod, monthLabel, naira, periodAgo, plain, sym } from '../../lib/format';
 import { BandFigures, Banner, Button, ErrorBanner, Field, Input, Loading, NumberInput, Panel, Select, useToast } from '../../components/ui';
 import {
   BreakEvenFigures, ContributionTable, DashboardSections, MENU_CLASSES, MenuCounts, SalesPerformanceTable, Unavailable,
@@ -23,13 +23,17 @@ export function AnalysisView({ scope }: { scope: Scope }) {
   const [period, setPeriod] = useState(periodAgo(1));
   const [category, setCategory] = useState('');
   const [productId, setProductId] = useState('');
+  // L15: sales performance can cover a range of months; the other analyses stay on one month.
+  const [toPeriod, setToPeriod] = useState('');
   const valid = isPeriod(period);
+  const rangeOk = !toPeriod || (isPeriod(toPeriod) && toPeriod >= period);
   const enabled = staff && valid;
   const qs = `period=${period}${category ? `&category=${encodeURIComponent(category)}` : ''}${productId ? `&productId=${productId}` : ''}`;
   const q = <T,>(name: string) => ({ queryKey: ['analysis', name, base, qs], enabled, queryFn: () => api<T>(`${base}/analysis/${name}?${qs}`) });
 
   const dash = useQuery(q<Dashboard>('dashboard'));
-  const sales = useQuery(q<SalesPerformance>('sales-performance'));
+  const salesQs = `${qs}${toPeriod && rangeOk ? `&toPeriod=${toPeriod}` : ''}`;
+  const sales = useQuery({ queryKey: ['analysis', 'sales-performance', base, salesQs], enabled: enabled && rangeOk, queryFn: () => api<SalesPerformance>(`${base}/analysis/sales-performance?${salesQs}`) });
   const contrib = useQuery(q<Contribution>('contribution'));
   const menu = useQuery(q<MenuEngineering>('menu-engineering'));
   const recipes = useQuery({ queryKey: ['recipes', base], queryFn: () => api<{ items: Recipe[] }>(`${base}/recipes`), enabled: staff });
@@ -86,7 +90,18 @@ export function AnalysisView({ scope }: { scope: Scope }) {
             )}
           </Section>
 
-          <Panel title="Sales performance" flush><Section q={sales}>{(d) => <SalesPerformanceTable data={d} />}</Section></Panel>
+          <Panel
+            title="Sales performance"
+            actions={
+              <div className="row" style={{ alignItems: 'center' }}>
+                <span className="small muted">{monthLabel(period)} to</span>
+                <Input type="month" aria-label="Last month for sales performance" value={toPeriod || period} min={period} onChange={(e) => setToPeriod(e.target.value === period ? '' : e.target.value)} style={{ width: 170 }} />
+              </div>
+            }
+            flush
+          >
+            {!rangeOk ? <div className="panel-body"><Banner tone="warn">The last month must be the same as or after {monthLabel(period)}.</Banner></div> : <Section q={sales}>{(d) => <SalesPerformanceTable data={d} />}</Section>}
+          </Panel>
 
           <Panel title="Product profitability" flush><Section q={contrib}>{(d) => <ContributionTable data={d} />}</Section></Panel>
 
@@ -125,9 +140,9 @@ function BreakEvenPanel({ base, period, products, initialProduct }: { base: stri
               {products.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </Select>
           </Field>
-          <Field label="What if the price were (₦)"><NumberInput value={draft.price} onChange={(v) => setDraft({ ...draft, price: v })} placeholder={be.data?.price ?? ''} /></Field>
-          <Field label="Variable cost per unit (₦)"><NumberInput value={draft.variableCost} onChange={(v) => setDraft({ ...draft, variableCost: v })} placeholder={be.data?.variableCost ?? ''} /></Field>
-          <Field label="Fixed costs for the month (₦)"><NumberInput value={draft.fixedCosts} onChange={(v) => setDraft({ ...draft, fixedCosts: v })} placeholder={be.data?.recordedFixedCosts ?? ''} /></Field>
+          <Field label={`What if the price were (${sym()})`}><NumberInput value={draft.price} onChange={(v) => setDraft({ ...draft, price: v })} placeholder={be.data?.price ?? ''} /></Field>
+          <Field label={`Variable cost per unit (${sym()})`}><NumberInput value={draft.variableCost} onChange={(v) => setDraft({ ...draft, variableCost: v })} placeholder={be.data?.variableCost ?? ''} /></Field>
+          <Field label={`Fixed costs for the month (${sym()})`}><NumberInput value={draft.fixedCosts} onChange={(v) => setDraft({ ...draft, fixedCosts: v })} placeholder={be.data?.recordedFixedCosts ?? ''} /></Field>
           <Button variant="secondary" disabled={!changed || !!bad} onClick={() => setApplied(draft)}>Recalculate</Button>
           {assuming && <Button variant="ghost" onClick={reset}>Use recorded figures</Button>}
         </div>

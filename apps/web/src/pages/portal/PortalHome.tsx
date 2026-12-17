@@ -7,10 +7,10 @@ import { useMe, type ClientMe } from '../../lib/scope';
 import { date, humanize, monthLabel, naira } from '../../lib/format';
 import { reportTypeLabel } from '../../lib/reports';
 import { MiniBar } from '../../components/PriceBar';
-import { Banner, Button, Empty, ErrorBanner, Loading, PageBand, Panel, Status, type BandFigure } from '../../components/ui';
+import { Banner, Button, Empty, ErrorBanner, Loading, PageBand, Panel, Status, type BandFigure, Select } from '../../components/ui';
 
 export type MyReport = { id: string; series_id: string; type: string; title: string; period: string | null; version_no: number; released_at: string; latest: boolean };
-type ExportJob = { id: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string | null; url: string | null };
+type ExportJob = { id: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string | null; url: string | null; files?: { table: string; rows: number; url: string }[] | null };
 
 export function PortalHome() {
   const me = useMe<ClientMe>();
@@ -172,8 +172,9 @@ export function ReportList({ items }: { items: MyReport[] }) {
 
 function ExportPanel() {
   const [jobId, setJobId] = useState<string | null>(null);
+  const [format, setFormat] = useState<'json' | 'csv'>('csv');
   const start = useMutation({
-    mutationFn: () => api<ExportJob>('/v1/me/export', { method: 'POST' }),
+    mutationFn: () => api<ExportJob>('/v1/me/export', { body: { format } }),
     onSuccess: (j) => setJobId(j.id),
   });
   const job = useQuery({
@@ -194,11 +195,16 @@ function ExportPanel() {
     <Panel title="Download all my data">
       <div className="stack-sm">
         <p className="muted">
-          A copy of everything held for your business: ingredients, recipes, prices, sales and released reports, as one JSON file.
+          A copy of everything held for your business: ingredients, recipes, prices, sales and released reports.
         </p>
         {start.error && <Banner tone="error">{errorMessage(start.error)}</Banner>}
         {status === 'failed' && <Banner tone="error">The export could not be prepared. Try again, and contact your consultant if it fails twice.</Banner>}
-        {status === 'done' && job.data?.url ? (
+        {status === 'done' && job.data?.files?.length ? (
+          <div className="stack-sm">
+            <ul className="small">{job.data.files.map((f) => <li key={f.table}><a href={f.url}>{f.table}.csv</a> <span className="muted">({f.rows} rows)</span></li>)}</ul>
+            <span className="muted small">The links work for 10 minutes.</span>
+          </div>
+        ) : status === 'done' && job.data?.url ? (
           <div className="row">
             <a className="btn" href={job.data.url}>Download file</a>
             <span className="muted small">The link works for 10 minutes.</span>
@@ -208,7 +214,11 @@ function ExportPanel() {
         ) : jobId && status !== 'failed' ? (
           <p className="muted" role="status">Preparing your file…</p>
         ) : (
-          <div>
+          <div className="row">
+            <Select aria-label="File type" value={format} onChange={(e) => setFormat(e.target.value as 'json' | 'csv')} style={{ maxWidth: 260 }}>
+              <option value="csv">Spreadsheet files (CSV, one per table)</option>
+              <option value="json">One data file (JSON)</option>
+            </Select>
             <Button variant="secondary" busy={start.isPending} onClick={() => start.mutate()}>Prepare download</Button>
           </div>
         )}

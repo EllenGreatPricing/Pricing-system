@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useMatch, useNavigate } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, History, Users } from 'lucide-react';
+import { Bell, Building2, History, Users } from 'lucide-react';
+import { useUnreadCount } from './Notifications';
 import { api, endSession, useSessionKind } from '../../lib/api';
 import { humanize } from '../../lib/format';
 import { can, useMe, type StaffMe } from '../../lib/scope';
@@ -15,6 +16,9 @@ export type BusinessRow = {
   workspace_status: string;
   licence_status: string;
   assigned_consultant_id: string | null;
+  consultant_name: string | null;
+  consultant_active: boolean | null;
+  currency: string;
   updated_at: string;
 };
 
@@ -35,6 +39,7 @@ export function StaffLayout() {
   const me = useMe<StaffMe>();
   // Only a staff session asks for the staff list; anyone else is redirected below.
   const list = useBusinesses('', kind === 'staff');
+  const unread = useUnreadCount(kind === 'staff');
   const businessId = useMatch('/staff/businesses/:businessId/*')?.params.businessId;
 
   if (kind !== 'staff') return <Navigate to="/login" replace />;
@@ -52,6 +57,7 @@ export function StaffLayout() {
       items: [
         { to: '/staff', label: 'Businesses', icon: Building2, end: true },
         ...(can.superAdmin(me.data) ? [{ to: '/staff/team', label: 'Team', icon: Users }] : []),
+        { to: '/staff/notifications', label: unread.data ? `Notifications (${unread.data})` : 'Notifications', short: 'Alerts', icon: Bell },
         { to: '/staff/audit', label: 'Activity log', short: 'Activity', icon: History },
       ],
     },

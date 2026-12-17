@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { basePath, canEdit, type Scope } from '../../lib/scope';
-import { currentPeriod, isPeriod, monthLabel, naira, plain } from '../../lib/format';
+import { currentPeriod, isPeriod, monthLabel, naira, plain, sym } from '../../lib/format';
 import { fileToCsv, IMPORT_ACCEPT } from '../../lib/spreadsheet';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { ReadOnlyNotice, isDecimal, trimZeros, type Recipe } from './shared';
@@ -198,7 +198,7 @@ function EditSaleModal({ sale, onClose, onSaved }: { sale: Sale; onClose: () => 
         <p className="muted small">The earlier figures stay in the activity log.</p>
         <div className="grid-form">
           <Field label="Units sold"><NumberInput value={qty} onChange={setQty} /></Field>
-          <Field label="Revenue (₦)"><NumberInput value={revenue} onChange={setRevenue} /></Field>
+          <Field label={`Revenue (${sym()})`}><NumberInput value={revenue} onChange={setRevenue} /></Field>
         </div>
       </div>
     </Modal>
@@ -227,7 +227,7 @@ function AddSaleModal({ base, onClose, onSaved }: { base: string; onClose: () =>
           <Field label="Month"><Input type="month" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
           <Field label="Product" hint="Use the recipe name so it matches"><Input value={f.productName} onChange={(e) => setF({ ...f, productName: e.target.value })} /></Field>
           <Field label="Units sold"><NumberInput value={f.qtySold} onChange={(v) => setF({ ...f, qtySold: v })} /></Field>
-          <Field label="Revenue (₦)"><NumberInput value={f.revenue} onChange={(v) => setF({ ...f, revenue: v })} /></Field>
+          <Field label={`Revenue (${sym()})`}><NumberInput value={f.revenue} onChange={(v) => setF({ ...f, revenue: v })} /></Field>
         </div>
       </div>
     </Modal>

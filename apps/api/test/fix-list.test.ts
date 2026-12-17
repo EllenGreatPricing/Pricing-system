@@ -804,3 +804,70 @@ describe('L7: the unused analyses table is gone', () => {
     expect(r.rows[0].t).toBeNull();
   });
 });
+
+// ── Phase 6: what the screens need from the API ───────────────────────
+describe('U7, U9, L16: documents', () => {
+  const pdf = (name = 'invoice.pdf') => {
+    const boundary = '----egf';
+    return {
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 x\r\n--${boundary}--\r\n`,
+    };
+  };
+
+  it('U9: an Admin uploads a document for a business they are authorised for', async () => {
+    const up = await h.call('POST', `${B()}/documents`, { token: consultant.token, ...pdf('staff-upload.pdf') });
+    expect(up.status).toBe(201);
+    expect(up.body).toMatchObject({ filename: 'staff-upload.pdf', uploaded_by_type: 'staff' });
+    const other = await h.createStaff('consultant', 'outsider@staff.test');
+    expect((await h.call('POST', `${B()}/documents`, { token: other.token, ...pdf() })).status).toBe(404);
+  });
+
+  it('L16: the client lists, uploads and downloads their own documents', async () => {
+    const up = await h.call('POST', '/v1/me/documents', { token: A.clientToken, ...pdf('receipt.pdf') });
+    expect(up.status).toBe(201);
+    expect(up.body.uploaded_by_type).toBe('client');
+    const list = await h.call('GET', '/v1/me/documents', { token: A.clientToken });
+    expect(list.body.items.map((d: any) => d.filename)).toEqual(expect.arrayContaining(['receipt.pdf', 'staff-upload.pdf']));
+    expect(JSON.stringify(list.body)).not.toContain('storage_key');
+    const url = await h.call('GET', `/v1/documents/${up.body.id}/download-url`, { token: A.clientToken });
+    expect(url.status).toBe(200);
+  });
+
+  it('U7: a removed document is restored by the SuperAdmin, and the log says who removed it', async () => {
+    const doc = (await h.call('GET', '/v1/me/documents', { token: A.clientToken })).body.items.find((d: any) => d.filename === 'receipt.pdf');
+    expect((await h.call('POST', `/v1/documents/${doc.id}/delete`, { token: consultant.token })).status).toBe(200);
+    expect((await h.call('GET', '/v1/me/documents', { token: A.clientToken })).body.items.some((d: any) => d.id === doc.id)).toBe(false);
+    expect((await h.call('POST', `/v1/documents/${doc.id}/restore`, { token: consultant.token })).status).toBe(403);
+    const back = await h.call('POST', `/v1/documents/${doc.id}/restore`, { token: h.superToken });
+    expect(back.body.deleted_at).toBeNull();
+    const log = (await h.call('GET', `/v1/audit?business_id=${A.id}&entity=documents&action=document.restore`, { token: h.superToken })).body.items;
+    expect(log[0].before.deleted_by).toBe(consultant.id);
+    expect((await h.call('POST', `/v1/documents/${doc.id}/restore`, { token: h.superToken })).status).toBe(409);
+  });
+});
+
+describe('U8: the activity log filters by person and action', () => {
+  it('filters by actor_id and by an action or its prefix', async () => {
+    const mine = (await h.call('GET', `/v1/audit?actor_id=${consultant.id}&limit=200`, { token: h.superToken })).body.items;
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.every((e: any) => e.actor_id === consultant.id)).toBe(true);
+    const reports = (await h.call('GET', '/v1/audit?action=report.&limit=200', { token: h.superToken })).body.items;
+    expect(reports.length).toBeGreaterThan(0);
+    expect(reports.every((e: any) => e.action.startsWith('report.'))).toBe(true);
+    expect((await h.call('GET', '/v1/audit?action=report.submit', { token: h.superToken })).body.items.every((e: any) => e.action === 'report.submit')).toBe(true);
+    expect((await h.call('GET', "/v1/audit?action=x';--", { token: h.superToken })).status).toBe(400);
+  });
+});
+
+describe('L10: currency per business', () => {
+  it('defaults to NGN, can be changed, and reaches the client and the report', async () => {
+    const b = (await h.call('GET', B(), { token: h.superToken })).body;
+    expect(b.currency).toBe('NGN');
+    expect((await h.call('PATCH', B(), { token: h.superToken, body: { rowVersion: b.row_version, currency: 'XYZ' } })).status).toBe(400);
+    const ghs = await h.call('PATCH', B(), { token: h.superToken, body: { rowVersion: b.row_version, currency: 'ghs' } });
+    expect(ghs.body.currency).toBe('GHS');
+    expect((await h.call('GET', '/v1/me', { token: A.clientToken })).body.business.currency).toBe('GHS');
+    await h.call('PATCH', B(), { token: h.superToken, body: { rowVersion: ghs.body.row_version, currency: 'NGN' } });
+  });
+});

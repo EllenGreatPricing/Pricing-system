@@ -9,7 +9,7 @@ import { breakEvenFor, contributionFor, dashboardFor, menuEngineeringFor, salesP
  */
 export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const business = (
-    await q.query('SELECT id, business_name, client_name, reg_number FROM businesses WHERE id = $1', [businessId])
+    await q.query('SELECT id, business_name, client_name, reg_number, currency FROM businesses WHERE id = $1', [businessId])
   ).rows[0];
   const recipes = (
     await q.query(

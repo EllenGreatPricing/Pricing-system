@@ -41,12 +41,33 @@ function group(int: string) {
   return int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+// ── Currency (fix list L10) ───────────────────────────────────────────
+// Each business has its own currency. The screen showing a business sets it once; every
+// amount on that screen is then written with its symbol. NGN until told otherwise.
+let currencyCode = 'NGN';
+let currencySymbol = '₦';
+export function setCurrency(code: string | null | undefined) {
+  const c = (code || 'NGN').toUpperCase();
+  if (c === currencyCode) return;
+  currencyCode = c;
+  try {
+    currencySymbol = new Intl.NumberFormat('en-NG', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol' })
+      .formatToParts(0).find((p) => p.type === 'currency')?.value ?? `${c} `;
+  } catch {
+    currencySymbol = `${c} `;
+  }
+}
+export const currency = () => ({ code: currencyCode, symbol: currencySymbol });
+/** The bare symbol for form labels: "Price (₦)". */
+export const sym = () => currencySymbol.trim();
+
+/** An amount in the current business's currency. (Named for the default, the naira.) */
 export function naira(v: string | number | null | undefined, dp = 2): string {
   const r = roundStr(v, dp);
   if (r === null) return '—';
   const neg = r.startsWith('-');
   const [i, f] = r.replace('-', '').split('.');
-  return `${neg ? '−' : ''}₦${group(i!)}${f ? '.' + f : ''}`;
+  return `${neg ? '−' : ''}${currencySymbol}${group(i!)}${f ? '.' + f : ''}`;
 }
 
 export function plain(v: string | number | null | undefined, dp = 2): string {
@@ -91,17 +112,50 @@ export function pctToRate(v: string): string {
   return shift(v.trim() || '0', -2);
 }
 
-export function date(v: string | null | undefined): string {
-  if (!v) return '—';
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return v;
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+// ── Time zone (fix list L12) ──────────────────────────────────────────
+// Times are shown in the system's zone (from /v1/config), not the viewer's, with its
+// abbreviation, so "14:05 WAT" means the same moment to everyone reading it.
+let timeZone = 'Africa/Lagos';
+/** Abbreviations people use; Intl gives only "GMT+1" for many African zones. */
+const ZONE_ABBR: Record<string, string> = {
+  'Africa/Lagos': 'WAT', 'Africa/Accra': 'GMT', 'Africa/Nairobi': 'EAT', 'Africa/Johannesburg': 'SAST', 'Europe/London': '', UTC: 'UTC',
+};
+export function setTimeZone(tz: string | null | undefined) {
+  if (!tz) return;
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: tz });
+    timeZone = tz;
+  } catch {
+    /* unknown zone: keep the default */
+  }
+}
+function zoneLabel(d: Date) {
+  const known = ZONE_ABBR[timeZone];
+  if (known) return known;
+  return new Intl.DateTimeFormat('en-GB', { timeZone, timeZoneName: 'short' }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? '';
 }
 
+/** A calendar date. A plain YYYY-MM-DD (licence dates) is shown as written, never shifted by a zone. */
+export function date(v: string | null | undefined): string {
+  if (!v) return '—';
+  const plainDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (plainDate) {
+    const d = new Date(Date.UTC(Number(plainDate[1]), Number(plainDate[2]) - 1, Number(plainDate[3])));
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  }
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return v;
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone });
+}
+
+/** A moment, in the system's zone with its abbreviation: "12 Dec 2026, 14:05 WAT". */
 export function dateTime(v: string | null | undefined): string {
   if (!v) return '—';
   const d = new Date(v);
-  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (Number.isNaN(d.getTime())) return v;
+  const s = d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone });
+  const z = zoneLabel(d);
+  return z ? `${s} ${z}` : s;
 }
 
 export function monthLabel(period: string | null | undefined): string {

@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { basePath, canEdit, type Scope } from '../../lib/scope';
-import { date, naira, plain , unitLabel } from '../../lib/format';
+import { date, naira, plain, unitLabel, sym } from '../../lib/format';
 import { BandFigures, Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Textarea, useToast } from '../../components/ui';
-import { COSTING_METHODS, costingMethodLabel, isDecimal, isPositive, opt, ReadOnlyNotice, UNITS, useRecalc, type Ingredient, type Recalculated } from './shared';
+import { COSTING_METHODS, costingMethodLabel, isDecimal, isPositive, opt, ReadOnlyNotice, UNITS, useRecalc, useRetire, type Ingredient, type Recalculated } from './shared';
+import { useConfirm } from '../../components/Confirm';
+import { useUnsavedChanges } from '../../lib/unsaved';
 import { fileToCsv, IMPORT_ACCEPT } from '../../lib/spreadsheet';
 
 const CLIENT_FIELDS = new Set(['price', 'priceDate', 'supplier', 'packCount', 'qtyPerPack', 'purchaseQty']);
@@ -12,13 +14,13 @@ const CLIENT_FIELDS = new Set(['price', 'priceDate', 'supplier', 'packCount', 'q
 type Form = {
   name: string; category: string; purchaseUnit: string; packCount: string; qtyPerPack: string; standardUnit: string;
   price: string; usableQty: string; yieldPct: string; yieldMethod: string; densityGPerMl: string; priceDate: string; supplier: string;
-  costingMethod: string; notes: string;
+  costingMethod: string; notes: string; customUnit: string; customUnitQty: string; customUnitContent: string;
 };
 
 const blank: Form = {
   name: '', category: '', purchaseUnit: 'kg', packCount: '1', qtyPerPack: '', standardUnit: 'g', price: '',
   usableQty: '', yieldPct: '', yieldMethod: '', densityGPerMl: '', priceDate: '', supplier: '',
-  costingMethod: 'standard', notes: '',
+  costingMethod: 'standard', notes: '', customUnit: '', customUnitQty: '', customUnitContent: 'g',
 };
 
 const fromRow = (i: Ingredient): Form => ({
@@ -27,6 +29,7 @@ const fromRow = (i: Ingredient): Form => ({
   usableQty: i.usable_qty ? plain(i.usable_qty, 6).replace(/,/g, '') : '', yieldPct: i.yield_pct ? plain(i.yield_pct, 6).replace(/,/g, '') : '',
   yieldMethod: i.yield_method ?? '', densityGPerMl: i.density_g_per_ml ? plain(i.density_g_per_ml, 6).replace(/,/g, '') : '',
   priceDate: i.price_date ?? '', supplier: i.supplier ?? '', costingMethod: i.costing_method ?? 'standard', notes: i.notes ?? '',
+  customUnit: i.custom_unit ?? '', customUnitQty: i.custom_unit_qty ? plain(i.custom_unit_qty, 6).replace(/,/g, '') : '', customUnitContent: i.custom_unit_content ?? 'g',
 });
 
 /** Why a row has no cost, in words a person can act on. */
@@ -53,15 +56,30 @@ export function IngredientsView({ scope }: { scope: Scope }) {
   const [importing, setImporting] = useState(false);
   const [history, setHistory] = useState<Ingredient | null>(null);
   const [search, setSearch] = useState('');
+  const [merging, setMerging] = useState<Ingredient | null>(null);
+  const [showRetired, setShowRetired] = useState(false);
+  const confirmStep = useConfirm();
+  const staff = scope.kind === 'staff';
 
   const list = useQuery({ queryKey: ['ingredients', base], queryFn: () => api<{ items: Ingredient[] }>(`${base}/ingredients`) });
-  const dups = useQuery({ queryKey: ['ingredient-dups', base], queryFn: () => api<{ groups: { normalized: string; names: string[] }[] }>(`${base}/ingredients/duplicates`) });
+  const retiredList = useQuery({ queryKey: ['ingredients', base, 'retired'], enabled: staff && showRetired, queryFn: () => api<{ items: Ingredient[] }>(`${base}/ingredients?retired=true`) });
+  const dups = useQuery({ queryKey: ['ingredient-dups', base], queryFn: () => api<{ groups: { normalized: string; ids: string[]; names: string[] }[] }>(`${base}/ingredients/duplicates`) });
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['ingredients', base] });
     qc.invalidateQueries({ queryKey: ['ingredient-dups', base] });
     qc.invalidateQueries({ queryKey: ['recipes'] });
     qc.invalidateQueries({ queryKey: ['recipe'] });
+  };
+  const { retire, restore } = useRetire('ingredients', refresh);
+  const askRetire = async (i: Ingredient) => {
+    const ok = await confirmStep({
+      title: `Retire ${i.name}?`,
+      body: 'It leaves the ingredient list and new reports. Its price history is kept and it can be restored. An ingredient still used in a recipe cannot be retired: merge it into another instead.',
+      confirmLabel: 'Retire',
+      tone: 'danger',
+    });
+    if (ok) retire.mutate({ id: i.id, name: i.name });
   };
   const onSaved = (r: { recalculated: Recalculated }) => {
     refresh();
@@ -77,7 +95,20 @@ export function IngredientsView({ scope }: { scope: Scope }) {
       <ReadOnlyNotice scope={scope} />
       {dups.data && dups.data.groups.length > 0 && (
         <Banner tone="warn">
-          Some ingredients look like duplicates: {dups.data.groups.map((g) => g.names.join(' / ')).join('; ')}. Keep one of each so recipes use a single price.
+          <div className="stack-sm">
+            <span>Some ingredients look like duplicates. Keep one of each so recipes use a single price{staff ? ': merge the extra one into the one to keep.' : '. Your consultant can merge them.'}</span>
+            <ul>
+              {dups.data.groups.map((g) => (
+                <li key={g.normalized}>
+                  {g.names.join(' / ')}
+                  {staff && editable && g.ids.map((id, n) => {
+                    const ing = all.find((x) => x.id === id);
+                    return ing ? <Button key={id} variant="ghost" size="small" onClick={() => setMerging(ing)}>Merge “{g.names[n]}” into…</Button> : null;
+                  })}
+                </li>
+              ))}
+            </ul>
+          </div>
         </Banner>
       )}
       {all.length > 0 && (
@@ -94,6 +125,7 @@ export function IngredientsView({ scope }: { scope: Scope }) {
         actions={
           <>
             <Input type="search" placeholder="Search ingredients" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search ingredients" style={{ width: 200 }} />
+            {staff && <label className="check small"><input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} /> Show retired</label>}
             {editable && <Button variant="secondary" onClick={() => setImporting(true)}>Import CSV</Button>}
             {editable && <Button onClick={() => setEditing('new')}>Add ingredient</Button>}
           </>
@@ -152,6 +184,8 @@ export function IngredientsView({ scope }: { scope: Scope }) {
                       <td className="num cell-actions">
                         <Button variant="ghost" size="small" onClick={() => setHistory(i)}>Price history</Button>
                         {editable && <Button variant="ghost" size="small" onClick={() => setEditing(i)}>Edit</Button>}
+                        {staff && editable && all.length > 1 && <Button variant="ghost" size="small" onClick={() => setMerging(i)}>Merge into…</Button>}
+                        {staff && editable && <Button variant="ghost" size="small" onClick={() => askRetire(i)}>Retire</Button>}
                       </td>
                     </tr>
                   );
@@ -161,6 +195,47 @@ export function IngredientsView({ scope }: { scope: Scope }) {
           </div>
         )}
       </Panel>
+
+      {staff && showRetired && (
+        <Panel title="Retired ingredients" flush>
+          {retiredList.error ? <div className="panel-body"><ErrorBanner error={retiredList.error} /></div> : !retiredList.data ? <div className="panel-body"><Loading /></div> : retiredList.data.items.length === 0 ? (
+            <Empty title="No retired ingredients" />
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Ingredient</th><th>Retired</th><th>Note</th><th /></tr></thead>
+                <tbody>
+                  {retiredList.data.items.map((i) => {
+                    const into = (i as Ingredient & { merged_into_id?: string | null }).merged_into_id;
+                    return (
+                      <tr key={i.id}>
+                        <td>{i.name}</td>
+                        <td className="muted small">{date((i as Ingredient & { archived_at?: string | null }).archived_at)}</td>
+                        <td className="small">{into ? `Merged into ${all.find((x) => x.id === into)?.name ?? 'another ingredient'}` : ''}</td>
+                        <td className="num">{editable && <Button variant="ghost" size="small" busy={restore.isPending && restore.variables?.id === i.id} onClick={() => restore.mutate({ id: i.id, name: i.name })}>Restore</Button>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      )}
+
+      {merging && (
+        <MergeModal
+          source={merging}
+          options={all.filter((x) => x.id !== merging.id)}
+          onClose={() => setMerging(null)}
+          onDone={(r) => {
+            toast(`${merging.name} merged. ${r.linesMoved} recipe line${r.linesMoved === 1 ? '' : 's'} now use ${r.kept.name}.`);
+            refresh();
+            mark(r.recalculated);
+            setMerging(null);
+          }}
+        />
+      )}
 
       {editing && (
         <IngredientModal
@@ -193,6 +268,8 @@ export function IngredientsView({ scope }: { scope: Scope }) {
 
 function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope; ingredient: Ingredient | null; onClose: () => void; onSaved: (r: { recalculated: Recalculated }) => void }) {
   const [f, setF] = useState<Form>(ingredient ? fromRow(ingredient) : blank);
+  // U6: typed work is not lost to a stray click on another tab.
+  useUnsavedChanges(JSON.stringify(f) !== JSON.stringify(ingredient ? fromRow(ingredient) : blank));
   const set = (k: keyof Form) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const client = scope.kind === 'client';
   const locked = (k: keyof Form) => client && !!ingredient && !CLIENT_FIELDS.has(k);
@@ -205,6 +282,7 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
         qtyPerPack: f.qtyPerPack, standardUnit: f.standardUnit, price: f.price, usableQty: opt(f.usableQty), yieldPct: opt(f.yieldPct),
         yieldMethod: opt(f.yieldMethod), densityGPerMl: opt(f.densityGPerMl), priceDate: opt(f.priceDate), supplier: opt(f.supplier),
         costingMethod: f.costingMethod, notes: opt(f.notes),
+        customUnit: opt(f.customUnit), customUnitQty: f.customUnit.trim() ? f.customUnitQty : null, customUnitContent: f.customUnit.trim() ? f.customUnitContent : null,
       } as Record<string, unknown>;
       if (!ingredient) return api<{ recalculated: Recalculated }>(`${base}/ingredients`, { body });
       const changes: Record<string, unknown> = { rowVersion: ingredient.row_version };
@@ -226,6 +304,7 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
     : f.usableQty && !isPositive(f.usableQty) ? 'Usable quantity must be above 0'
     : f.yieldPct && !(isPositive(f.yieldPct) && Number(f.yieldPct) <= 100) ? 'Yield must be above 0 and no more than 100%'
     : f.densityGPerMl && !isPositive(f.densityGPerMl) ? 'Density must be above 0'
+    : f.customUnit.trim() && !isPositive(f.customUnitQty) ? `Say how much one ${f.customUnit.trim()} holds`
     : null;
   const method = COSTING_METHODS.find((m) => m.value === f.costingMethod);
 
@@ -262,11 +341,24 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
           <Field label="Pack unit" error={fe?.purchaseUnit}>
             <Select value={f.purchaseUnit} onChange={(e) => set('purchaseUnit')(e.target.value)} disabled={locked('purchaseUnit')}>
               {UNITS.map((u) => <option key={u}>{u}</option>)}
+              {f.customUnit.trim() && !UNITS.includes(f.customUnit.trim()) && <option value={f.customUnit.trim()}>{f.customUnit.trim()}</option>}
             </Select>
           </Field>
-          <Field label="Price paid (₦)" error={fe?.price} hint="Total for all packs"><NumberInput value={f.price} onChange={set('price')} /></Field>
+          <Field label={`Price paid (${sym()})`} error={fe?.price} hint="Total for all packs"><NumberInput value={f.price} onChange={set('price')} /></Field>
           <Field label="Price date"><Input type="date" value={f.priceDate} onChange={(e) => set('priceDate')(e.target.value)} /></Field>
         </div>
+        <details open={!!f.customUnit}>
+          <summary className="small">Its own unit, such as a tin, bag or carton</summary>
+          <div className="grid-form" style={{ marginTop: 8 }}>
+            <Field label="Unit name" hint="Then buy and use it by this name" error={fe?.customUnit}><Input value={f.customUnit} onChange={(e) => set('customUnit')(e.target.value)} placeholder="e.g. tin" disabled={locked('customUnit')} /></Field>
+            <Field label={`One ${f.customUnit.trim() || 'unit'} holds`} error={fe?.customUnitQty}><NumberInput value={f.customUnitQty} onChange={set('customUnitQty')} disabled={locked('customUnitQty') || !f.customUnit.trim()} /></Field>
+            <Field label="Of" error={fe?.customUnitContent}>
+              <Select value={f.customUnitContent} onChange={(e) => set('customUnitContent')(e.target.value)} disabled={locked('customUnitContent') || !f.customUnit.trim()}>
+                {UNITS.map((u) => <option key={u}>{u}</option>)}
+              </Select>
+            </Field>
+          </div>
+        </details>
         <h3 style={{ fontSize: 'var(--text-md)' }}>How recipes use it</h3>
         <div className="grid-form">
           <Field label="Costing method" hint={method?.hint}>
@@ -381,6 +473,42 @@ function HistoryModal({ ingredient, onClose }: { ingredient: Ingredient; onClose
           </tbody>
         </table>
       )}
+    </Modal>
+  );
+}
+
+/** U4: fold a duplicate into the ingredient that is kept. Recipe lines move over; the duplicate is retired. */
+function MergeModal({ source, options, onClose, onDone }: {
+  source: Ingredient; options: Ingredient[]; onClose: () => void;
+  onDone: (r: { kept: Ingredient; linesMoved: number; recalculated: Recalculated }) => void;
+}) {
+  const norm = (n: string) => n.trim().toLowerCase().replace(/\s+/g, ' ');
+  // A same-named ingredient is the likely choice, so it comes first.
+  const sorted = [...options].sort((a, b) => Number(norm(b.name) === norm(source.name)) - Number(norm(a.name) === norm(source.name)) || a.name.localeCompare(b.name));
+  const [target, setTarget] = useState(sorted[0]?.id ?? '');
+  const merge = useMutation({
+    mutationFn: () => api<{ kept: Ingredient; linesMoved: number; recalculated: Recalculated }>(`/v1/ingredients/${source.id}/merge-into`, { body: { targetId: target } }),
+    onSuccess: onDone,
+  });
+  const kept = options.find((o) => o.id === target);
+  return (
+    <Modal open onClose={onClose} title={`Merge ${source.name} into another ingredient`}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!target} busy={merge.isPending} onClick={() => merge.mutate()}>Merge</Button></>}>
+      <div className="stack">
+        <Field label="Keep this ingredient">
+          <Select value={target} onChange={(e) => setTarget(e.target.value)} autoFocus>
+            {sorted.map((o) => <option key={o.id} value={o.id}>{o.name}{o.supplier ? ` (${o.supplier})` : ''}</option>)}
+          </Select>
+        </Field>
+        <p>
+          Every recipe that uses <strong>{source.name}</strong> will use <strong>{kept?.name ?? 'the kept ingredient'}</strong> and its price instead, and is recalculated.
+          {' '}{source.name} is then retired; it can be restored, but its recipe lines stay with {kept?.name ?? 'the kept ingredient'}.
+        </p>
+        {kept && kept.standard_unit !== source.standard_unit && (
+          <Banner tone="warn">The two are measured in different units ({unitLabel(source.standard_unit)} and {unitLabel(kept.standard_unit)}). Check the recipe quantities after merging.</Banner>
+        )}
+        {merge.error && <ErrorBanner error={merge.error} />}
+      </div>
     </Modal>
   );
 }

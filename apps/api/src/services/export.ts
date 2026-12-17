@@ -69,7 +69,7 @@ export const CLIENT_EXPORT: Record<string, { columns: string[]; where?: string }
   // RLS already limits a client to released reports; the status filter says so again in plain sight.
   reports: { columns: ['id', 'series_id', 'type', 'title', 'period', 'version_no', 'status', 'released_at'], where: "status = 'released'" },
 };
-const CLIENT_BUSINESS_COLUMNS = ['id', 'business_name', 'client_name', 'reg_number', 'contact_email', 'contact_phone', 'workspace_status', 'created_at'];
+const CLIENT_BUSINESS_COLUMNS = ['id', 'business_name', 'client_name', 'reg_number', 'contact_email', 'contact_phone', 'workspace_status', 'currency', 'created_at'];
 
 type Rows = Record<string, unknown>[];
 

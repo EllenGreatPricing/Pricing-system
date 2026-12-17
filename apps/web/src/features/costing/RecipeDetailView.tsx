@@ -3,10 +3,13 @@ import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { appPath, canEdit, type Scope } from '../../lib/scope';
-import { date, dateTime, naira, pct, pctToRate, plain, rateAsPct, shift, humanize } from '../../lib/format';
+import { currency, date, dateTime, naira, pct, pctToRate, plain, rateAsPct, shift, humanize, sym } from '../../lib/format';
+import { useConfirm } from '../../components/Confirm';
+import { useDocumentTitle } from '../../lib/title';
+import { useUnsavedChanges } from '../../lib/unsaved';
 import { BandDetail, Banner, Button, CalcErrors, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, useToast } from '../../components/ui';
 import { PriceBar } from '../../components/PriceBar';
-import { MARGIN_STATUS, ReadOnlyNotice, isPositive, opt, trimZeros, useRecalc, type Pricing, type Recalculated, type RecipeFull } from './shared';
+import { MARGIN_STATUS, ReadOnlyNotice, isPositive, opt, trimZeros, useRecalc, useRetire, type Assessment, type Pricing, type Recalculated, type RecipeFull } from './shared';
 import { RecipeEditor } from './RecipeEditor';
 
 /** Spec 2.6.2 suggested target margins. */
@@ -26,11 +29,13 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
   const [editing, setEditing] = useState(false);
   const [scaling, setScaling] = useState(false);
   const navigate = useNavigate();
+  const confirmStep = useConfirm();
   const staff = scope.kind === 'staff';
   const editable = canEdit(scope);
 
   const key = ['recipe', recipeId];
   const recipe = useQuery({ queryKey: key, queryFn: () => api<RecipeFull>(`/v1/recipes/${recipeId}`) });
+  useDocumentTitle(recipe.data?.name);
   const versions = useQuery({
     queryKey: ['recipe-versions', recipeId],
     enabled: staff,
@@ -52,6 +57,11 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
     },
   });
 
+  // M8: a recipe no longer sold is retired, not deleted; it can be restored from the recipe list.
+  const { retire } = useRetire('recipes', () => {
+    qc.invalidateQueries({ queryKey: ['recipes'] });
+    navigate(appPath(scope, 'recipes'));
+  });
   const duplicate = useMutation({
     mutationFn: () => api<{ recipe: RecipeFull }>(`/v1/recipes/${recipeId}/duplicate`, { body: {} }),
     onSuccess: (res) => {
@@ -72,6 +82,21 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
   if (!recipe.data) return <Loading />;
   const r = recipe.data;
   const p = r.pricing;
+  // U2: approving keeps a permanent version, so it names what is being approved first.
+  const askApprove = async () => {
+    const ok = await confirmStep({
+      title: r.status !== 'approved' ? 'Approve this costing?' : 'Approve the updated figures?',
+      body: 'These figures are saved permanently as the next approved version. Reports use the approved costing.',
+      details: [
+        { label: 'Recipe', value: r.name },
+        { label: 'Version', value: r.status === 'approved' ? r.version_no + 1 : r.version_no },
+        { label: `Direct cost per ${r.output_unit}`, value: naira(r.direct_cost_per_unit) },
+        ...(p?.evaluated_price ? [{ label: PRICE_LABEL[p.evaluated_price_type]!, value: naira(p.evaluated_price) }] : []),
+      ],
+      confirmLabel: 'Approve costing',
+    });
+    if (ok) approve.mutate();
+  };
 
   return (
     <div className="stack">
@@ -92,7 +117,20 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
             {editable && <Button variant="secondary" onClick={() => setEditing(true)}>Edit recipe</Button>}
             {staff && <Button variant="secondary" busy={duplicate.isPending} onClick={() => duplicate.mutate()}>Duplicate</Button>}
             {staff && (
-              <Button busy={approve.isPending} disabled={(r.status === 'approved' && !r.changed_since_approval) || r.stale || !!r.calc_errors} onClick={() => approve.mutate()}>
+              <Button
+                variant="ghost"
+                busy={retire.isPending}
+                onClick={async () => {
+                  if (await confirmStep({ title: `Retire ${r.name}?`, body: 'It leaves the recipe list, new reports, analyses and counts. Approved versions and released reports keep it. It can be restored from the recipe list.', confirmLabel: 'Retire recipe', tone: 'danger' })) {
+                    retire.mutate({ id: r.id, name: r.name });
+                  }
+                }}
+              >
+                Retire
+              </Button>
+            )}
+            {staff && (
+              <Button busy={approve.isPending} disabled={(r.status === 'approved' && !r.changed_since_approval) || r.stale || !!r.calc_errors} onClick={askApprove}>
                 {r.status !== 'approved' ? 'Approve costing' : r.changed_since_approval ? 'Approve updated figures' : 'Costing approved'}
               </Button>
             )}
@@ -120,6 +158,13 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
           The approved version is kept under Approved versions. {staff ? 'Review the figures and approve them as the next version.' : 'Your consultant will review the new figures.'}
         </Banner>
       )}
+      {r.overheadRate?.inputsChanged && (
+        // M6: an expense or revenue month behind the approved rate changed after it was approved.
+        <Banner tone="warn">
+          An expense or a month’s revenue behind the approved overhead rate ({rateAsPct(r.overheadRate.rate)}) changed on {date(r.overheadRate.inputsChangedAt)}, after the rate was approved.
+          These prices still use the old rate. {staff ? 'Recalculate the rate on the Overhead tab and approve it again.' : 'Your consultant will update it.'}
+        </Banner>
+      )}
       <CalcErrors errors={r.calc_errors} />
 
       <PricingPanel scope={scope} recipe={r} pricing={p} cls={cls} onSaved={(rec) => { refresh(); mark(rec); }} />
@@ -133,8 +178,11 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
                 { label: 'Packaging', value: naira(r.packaging_cost) },
                 { label: 'Labour', value: naira(r.labour_cost) },
                 { label: 'Other', value: naira(r.other_cost) },
-                { label: 'Batch total', value: naira(r.batch_direct_cost) },
+                { label: 'Direct cost per batch', value: naira(r.batch_direct_cost) },
                 { label: `Per saleable ${r.output_unit}`, value: naira(r.direct_cost_per_unit) },
+                // M13: overhead and total cost for the whole batch (per unit × saleable output).
+                ...(p?.overhead_per_batch ? [{ label: 'Overhead per batch', value: naira(p.overhead_per_batch) }] : []),
+                ...(p?.total_cost_per_batch ? [{ label: 'Total cost per batch', value: naira(p.total_cost_per_batch) }] : []),
               ]}
             />
           </div>
@@ -161,7 +209,7 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
                   {r.directCosts.length === 0 && <tr><td colSpan={3} className="muted">No packaging, labour or other costs</td></tr>}
                   {r.directCosts.map((d) => (
                     <tr key={d.id}>
-                      <td>{d.description} <span className="muted small">{d.kind}</span></td>
+                      <td>{d.description} <span className="muted small">{d.kind}{d.packaging_item_id ? ', from packaging list' : ''}</span></td>
                       <td className="num">{plain(d.qty, 3)}</td>
                       <td className="num">{naira(d.unit_cost)} each</td>
                     </tr>
@@ -245,6 +293,11 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
   const [proposed, setProposed] = useState(bare(p?.proposed_price));
   const [evaluated, setEvaluated] = useState<Pricing['evaluated_price_type']>(p?.evaluated_price_type ?? (staff ? 'rounded' : 'current'));
 
+  // U6: unsaved price edits ask before the page is left.
+  useUnsavedChanges(
+    current !== bare(p?.current_price) || proposed !== bare(p?.proposed_price) ||
+    (staff && (margin !== (p ? trimZeros(shift(p.target_margin, 2)) : '20') || step !== bare(p?.rounding_step) || mode !== (p?.rounding_mode ?? 'up') || evaluated !== (p?.evaluated_price_type ?? 'rounded'))),
+  );
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = { currentPrice: opt(current), proposedPrice: opt(proposed) };
@@ -339,6 +392,7 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
             />
           </div>
         )}
+        {p?.price_assessments && !p.calc_errors && <PriceComparison a={p.price_assessments} evaluated={p.evaluated_price_type} />}
         {p && <p className="small muted" style={{ maxWidth: '75ch' }}>Overhead is a share of the selling price ({rateAsPct(p.overhead_rate)} of it). It is shown as part of the price, not added on top. The percentages are each cost ÷ the {priceLabel[p.evaluated_price_type]!.toLowerCase()}; food cost % is for reference only, not a pricing target. Margin is profit as a share of the price, which is not the same as markup on cost.</p>}
 
         {editable && (
@@ -354,7 +408,7 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
                     </Select>
                   </Field>
                   {customMargin && <Field label="Custom margin (%)"><NumberInput value={margin} onChange={setMargin} autoFocus /></Field>}
-                  <Field label="Round to the nearest (₦)" hint="Leave blank for kobo precision"><NumberInput value={step} onChange={setStep} /></Field>
+                  <Field label={`Round to the nearest (${currency().symbol.trim()})`} hint="Leave blank to keep full precision"><NumberInput value={step} onChange={setStep} /></Field>
                   <Field label="Rounding">
                     <Select value={mode} onChange={(e) => setMode(e.target.value as Pricing['rounding_mode'])}>
                       <option value="up">Round up</option>
@@ -364,8 +418,8 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
                   </Field>
                 </>
               )}
-              <Field label="Current selling price (₦)"><NumberInput value={current} onChange={setCurrent} /></Field>
-              <Field label="Proposed price (₦)"><NumberInput value={proposed} onChange={setProposed} /></Field>
+              <Field label={`Current selling price (${currency().symbol.trim()})`}><NumberInput value={current} onChange={setCurrent} /></Field>
+              <Field label={`Proposed price (${currency().symbol.trim()})`}><NumberInput value={proposed} onChange={setProposed} /></Field>
               {staff && (
                 <Field label="Assess profit at" hint="The price the verdict uses">
                   <Select value={evaluated} onChange={(e) => setEvaluated(e.target.value as Pricing['evaluated_price_type'])}>
@@ -385,6 +439,40 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
         )}
       </div>
     </Panel>
+  );
+}
+
+/** M5: every price this recipe has, each with its full breakdown, side by side. */
+function PriceComparison({ a, evaluated }: { a: NonNullable<Pricing['price_assessments']>; evaluated: Pricing['evaluated_price_type'] }) {
+  const cols = (['suggested', 'rounded', 'current', 'proposed'] as const).filter((k) => a[k]).map((k) => [k, a[k]!] as const);
+  if (cols.length < 2) return null;
+  const rows: [string, (x: Assessment) => React.ReactNode][] = [
+    ['Price', (x) => <strong>{naira(x.price)}</strong>],
+    ['Overhead', (x) => naira(x.overhead)],
+    ['Total cost', (x) => naira(x.totalCost)],
+    ['Profit', (x) => (x.profit.startsWith('-') ? <span style={{ color: 'var(--bad)' }}>−{naira(x.profit.slice(1))}</span> : naira(x.profit))],
+    ['Margin', (x) => pct(x.marginPct)],
+    ['Food cost', (x) => pct(x.foodCostPct)],
+    ['Packaging cost', (x) => pct(x.packagingCostPct)],
+    ['Direct cost', (x) => pct(x.directCostPct)],
+    ['Overhead share', (x) => pct(x.overheadPct)],
+    ['Total cost share', (x) => pct(x.totalCostPct)],
+    ['Result', (x) => <Status value={x.status} />],
+  ];
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <caption className="small muted" style={{ textAlign: 'left', captionSide: 'top', paddingBottom: 4 }}>Each price side by side. The assessed price is marked; the others are for comparison only.</caption>
+        <thead>
+          <tr><th />{cols.map(([k]) => <th key={k} className="num">{PRICE_LABEL[k]}{k === evaluated && <> <Status value="active" label="Assessed" /></>}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map(([label, f]) => (
+            <tr key={label}><th scope="row" style={{ fontWeight: 500 }}>{label}</th>{cols.map(([k, x]) => <td key={k} className="num">{f(x)}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -523,7 +611,7 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
           <div className="grid-form">
             <Field label="Competitor"><Input value={f.competitor} onChange={(e) => setF({ ...f, competitor: e.target.value })} /></Field>
             <Field label="Their product"><Input value={f.product} onChange={(e) => setF({ ...f, product: e.target.value })} /></Field>
-            <Field label="Price (₦)"><NumberInput value={f.price} onChange={(v) => setF({ ...f, price: v })} /></Field>
+            <Field label={`Price (${sym()})`}><NumberInput value={f.price} onChange={(v) => setF({ ...f, price: v })} /></Field>
             <Field label="Portion size"><Input value={f.portionSize} onChange={(e) => setF({ ...f, portionSize: e.target.value })} /></Field>
             <Field label="Location"><Input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} placeholder="Area or branch" /></Field>
             <Field label="Source"><Input value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} placeholder="Menu, delivery app, visit" /></Field>

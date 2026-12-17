@@ -5,6 +5,9 @@ import { dateTime, isPeriod, monthLabel, periodAgo } from '../../lib/format';
 import { downloadCsv, REPORT_TYPES, reportNeedsPeriod, reportToCsv, reportTypeLabel } from '../../lib/reports';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { ReportContent } from '../../components/ReportContent';
+import { useConfirm } from '../../components/Confirm';
+import { useUnsavedChanges } from '../../lib/unsaved';
+import { useDocumentTitle } from '../../lib/title';
 import { useWorkspace } from './BusinessWorkspace';
 
 type ReportRow = {
@@ -63,7 +66,7 @@ export function StaffReports() {
             </div>
           </Panel>
           {/* Keyed by report: nothing typed or shown for one report carries over to the next. */}
-          {current && <ReportDetail key={current} id={current} businessId={b.id} canApprove={scope.canApproveReports} onSelect={setSelected} />}
+          {current && <ReportDetail key={current} id={current} businessId={b.id} businessName={b.business_name} canApprove={scope.canApproveReports} onSelect={setSelected} />}
         </div>
       )}
       <CreateReport open={creating} onClose={() => setCreating(false)} businessId={b.id} onCreated={setSelected} />
@@ -71,9 +74,10 @@ export function StaffReports() {
   );
 }
 
-function ReportDetail({ id, businessId, canApprove, onSelect }: { id: string; businessId: string; canApprove: boolean; onSelect: (id: string) => void }) {
+function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { id: string; businessId: string; businessName: string; canApprove: boolean; onSelect: (id: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const confirmStep = useConfirm();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const r = useQuery({ queryKey: ['report', id], queryFn: () => api<Report>(`/v1/reports/${id}`) });
@@ -85,9 +89,11 @@ function ReportDetail({ id, businessId, canApprove, onSelect }: { id: string; bu
   };
 
   const act = useMutation({
-    mutationFn: ({ action, body }: { action: string; body?: unknown }) => api<Report>(`/v1/reports/${id}/${action}`, { method: 'POST', body }),
+    mutationFn: ({ action, body }: { action: string; body?: unknown }) => api<Report & { emailDelivered?: boolean; sentTo?: string }>(`/v1/reports/${id}/${action}`, { method: 'POST', body }),
     onSuccess: (res, { action }) => {
-      toast(({ submit: 'Submitted for review', approve: 'Report approved', release: 'Report released to the client', reject: 'Report rejected', revise: `Version ${res.version_no} started as a draft` } as Record<string, string>)[action] ?? 'Done');
+      // U1: the client is told by email only when the email actually went out.
+      const released = res.emailDelivered ? `Report released. ${res.sentTo ?? 'The client'} has been emailed.` : 'Report released. No email was sent: let the client know it is in their portal.';
+      toast(({ submit: 'Submitted for review', approve: 'Report approved', release: released, reject: 'Report rejected', revise: `Version ${res.version_no} started as a draft` } as Record<string, string>)[action] ?? 'Done', action === 'release' && !res.emailDelivered ? 'error' : undefined);
       setRejecting(false);
       setReason('');
       refresh();
@@ -103,6 +109,8 @@ function ReportDetail({ id, businessId, canApprove, onSelect }: { id: string; bu
     onSuccess: () => { toast('Report details saved'); refresh(); },
   });
 
+  useDocumentTitle(r.data?.title);
+  useUnsavedChanges((observations !== null && observations !== (r.data?.observations ?? '')) || (period !== null && period !== r.data?.period));
   if (r.error) return <ErrorBanner error={r.error} />;
   if (!r.data) return <Loading />;
   const rep = r.data;
@@ -112,6 +120,20 @@ function ReportDetail({ id, businessId, canApprove, onSelect }: { id: string; bu
   const isLatest = all.length === 0 || all[all.length - 1]!.id === rep.id;
   const blockers = act.error instanceof ApiError && act.error.code === 'REPORT_NOT_READY' ? (act.error.fields?.blockers ?? '').split(' | ').filter(Boolean) : null;
   const dirty = (observations !== null && observations !== (rep.observations ?? '')) || (period !== null && period !== rep.period);
+  // U2: approving and releasing cannot be undone, so each names exactly what it applies to first.
+  const details = [
+    { label: 'Business', value: businessName },
+    { label: 'Report', value: rep.title },
+    { label: 'Version', value: `${rep.version_no}${rep.period ? `, ${monthLabel(rep.period)}` : ''}` },
+  ];
+  const approve = async () => {
+    if (await confirmStep({ title: 'Approve this report?', body: 'The figures are saved permanently as approved. Changing them later needs a new version.', details, confirmLabel: 'Approve report' })) act.mutate({ action: 'approve' });
+  };
+  const release = async () => {
+    if (await confirmStep({ title: 'Release this report to the client?', body: 'The client can see it in their portal straight away and is told by email. This cannot be taken back.', details, confirmLabel: 'Release to client' })) act.mutate({ action: 'release' });
+  };
+  // M12: downloads are recorded in the activity log before the file is made.
+  const recordDownload = (format: 'print' | 'csv') => api(`/v1/reports/${rep.id}/download`, { body: { format } }).catch(() => undefined);
 
   return (
     <div className="stack">
@@ -123,10 +145,10 @@ function ReportDetail({ id, businessId, canApprove, onSelect }: { id: string; bu
             {rep.status === 'review' && canApprove && (
               <>
                 <Button variant="secondary" onClick={() => setRejecting(true)}>Reject</Button>
-                <Button busy={act.isPending} onClick={() => act.mutate({ action: 'approve' })}>Approve</Button>
+                <Button busy={act.isPending} onClick={approve}>Approve</Button>
               </>
             )}
-            {rep.status === 'approved' && canApprove && <Button busy={act.isPending} onClick={() => act.mutate({ action: 'release' })}>Release to client</Button>}
+            {rep.status === 'approved' && canApprove && <Button busy={act.isPending} onClick={release}>Release to client</Button>}
             {(rep.status === 'approved' || rep.status === 'released') && isLatest && (
               <Button variant="secondary" busy={act.isPending} onClick={() => act.mutate({ action: 'revise' })}>Start a new version</Button>
             )}
@@ -177,8 +199,8 @@ function ReportDetail({ id, businessId, canApprove, onSelect }: { id: string; bu
           )}
           {hasContent && (
             <div className="row">
-              <Button variant="secondary" size="small" onClick={() => window.print()}>Print or save as PDF</Button>
-              <Button variant="secondary" size="small" onClick={() => downloadCsv(`${rep.title} v${rep.version_no}.csv`, reportToCsv(rep.title, rep.content))}>Download spreadsheet (CSV)</Button>
+              <Button variant="secondary" size="small" onClick={async () => { await recordDownload('print'); window.print(); }}>Print or save as PDF</Button>
+              <Button variant="secondary" size="small" onClick={async () => { await recordDownload('csv'); downloadCsv(`${rep.title} v${rep.version_no}.csv`, reportToCsv(rep.title, rep.content)); }}>Download spreadsheet (CSV)</Button>
             </div>
           )}
         </div>

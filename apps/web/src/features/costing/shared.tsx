@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { api, errorMessage } from '../../lib/api';
 import { Banner, useToast } from '../../components/ui';
 import { canEdit, type Scope } from '../../lib/scope';
 
@@ -14,9 +16,13 @@ export const costingMethodLabel = (m: string | null | undefined) => COSTING_METH
 
 export const FREQUENCIES = [
   { value: 'monthly', label: 'This month only' },
+  // L17: each is turned into its monthly equivalent (daily ×365÷12, fortnightly ×26÷12).
+  { value: 'daily', label: 'Every day' },
   { value: 'weekly', label: 'Every week' },
+  { value: 'fortnightly', label: 'Every two weeks' },
   { value: 'quarterly', label: 'Every quarter' },
   { value: 'annual', label: 'Every year' },
+  { value: 'one_off', label: 'One-off, this month' },
 ] as const;
 
 export const MARGIN_STATUS: Record<string, string> = {
@@ -28,6 +34,10 @@ export const MARGIN_STATUS: Record<string, string> = {
 export type Recalculated = { entity: 'ingredients' | 'recipes' | 'pricing'; id: string; ok: boolean; errors?: { code: string; message: string }[] }[];
 
 export type Ingredient = {
+  // H6: the ingredient's own pack unit (tin, bag, carton): one holds custom_unit_qty of custom_unit_content.
+  custom_unit?: string | null;
+  custom_unit_qty?: string | null;
+  custom_unit_content?: string | null;
   id: string;
   name: string;
   category: string | null;
@@ -83,10 +93,22 @@ export type Pricing = {
   direct_cost_pct?: string | null;
   total_cost_pct?: string | null;
   margin_status?: string | null;
+  // M5: the same breakdown at each price; M13: per-batch figures.
+  price_assessments?: Partial<Record<'suggested' | 'rounded' | 'current' | 'proposed', Assessment | null>> | null;
+  overhead_per_batch?: string | null;
+  total_cost_per_batch?: string | null;
   calc_errors: { code: string; message: string }[] | null;
   stale: boolean;
   row_version: number;
 };
+
+export type Assessment = {
+  price: string; overhead: string; totalCost: string; profit: string; marginPct: string; foodCostPct: string; packagingCostPct: string;
+  overheadPct: string; directCostPct: string; totalCostPct: string; status: string; marginStatus: string;
+};
+
+/** The approved overhead rate prices use; inputsChanged is the M6 flag. */
+export type RateInUse = { id: string; rate: string; assessmentPeriod: string; approvedAt: string; inputsChanged: boolean; inputsChangedAt: string | null } | null;
 
 export type Recipe = {
   id: string;
@@ -117,8 +139,9 @@ export type Recipe = {
 
 export type RecipeFull = Recipe & {
   lines: { id: string; ingredient_id: string; ingredient_name: string; qty: string; unit: string; line_cost: string | null }[];
-  directCosts: { id: string; kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unit_cost: string; purchase_qty: string | null; purchase_price: string | null }[];
+  directCosts: { id: string; kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unit_cost: string; purchase_qty: string | null; purchase_price: string | null; packaging_item_id?: string | null }[];
   pricing: Pricing | null;
+  overheadRate?: RateInUse;
 };
 
 /**
@@ -172,3 +195,23 @@ export const trimZeros = (v: string | null | undefined) => (v == null ? '' : v.i
 export const isDecimal = (v: string) => /^\d+(\.\d+)?$/.test(v.trim());
 /** Strictly above zero. */
 export const isPositive = (v: string) => isDecimal(v) && !/^0+(\.0+)?$/.test(v.trim());
+
+/**
+ * M8: retire and restore a record (staff only). Retiring takes it out of lists, new reports
+ * and counts; nothing is deleted, and restoring brings it back as it was.
+ */
+export type RetireTable = 'ingredients' | 'recipes' | 'expenses' | 'competitors' | 'packaging_items';
+export function useRetire(table: RetireTable, onDone: () => void) {
+  const toast = useToast();
+  const retire = useMutation({
+    mutationFn: (v: { id: string; name: string; reason?: string }) => api(`/v1/${table}/${v.id}/retire`, { body: { reason: v.reason || undefined } }),
+    onSuccess: (_d, v) => { toast(`${v.name} retired. Restore it from the retired list at any time.`); onDone(); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const restore = useMutation({
+    mutationFn: (v: { id: string; name: string }) => api(`/v1/${table}/${v.id}/restore`, { method: 'POST' }),
+    onSuccess: (_d, v) => { toast(`${v.name} restored`); onDone(); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  return { retire, restore };
+}

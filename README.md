@@ -101,7 +101,7 @@ Test suites:
 | Phase 3 API: sales (import without double counting, corrections), sales performance, contribution, break-even for a product or the business with what-if inputs, menu engineering with observations, dashboard, Phase 3 reports | Done |
 | Web front end: staff console, client portal, onboarding forms | Done, and loaded per area. Smoke-tested in a browser. No automated UI tests yet |
 | Excel import (ingredients, sales) | Done in the browser for `.xlsx`; the first sheet is read |
-| Report output | Print or save as PDF from the browser, and a CSV spreadsheet download. A server-generated PDF file is not built |
+| Report output | PDF made on the server from the frozen report ([report-pdf.ts](apps/api/src/services/report-pdf.ts), pdfmake, no headless browser), marked "not released" until it is; clients get the released version only. Also a CSV spreadsheet and browser print |
 | Hosted database and file storage | Ready for Supabase: hardening migration, verified TLS, a private-bucket storage driver and a setup check ([supabase.md](docs/supabase.md)). Tested locally; not yet run against a live project |
 | Mailer | SMTP mailer chosen by `MAIL_DRIVER` (`smtp`, `outbox` or `off`); production refuses to start without a choice. Each email records whether it was delivered, and screens show the link to pass on by hand when it was not. The provider and sender address are still to be chosen |
 | Job queue | Durable, in Postgres: the `export_jobs` row is the queue entry, claimed under a 15-minute lease with `FOR UPDATE SKIP LOCKED` ([jobs.ts](apps/api/src/services/jobs.ts)). Survives restarts and deploys, is safe with several instances, and retries a failed export up to 3 times |

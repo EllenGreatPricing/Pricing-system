@@ -375,6 +375,73 @@ describe('reports', () => {
   });
 });
 
+describe('PDF reports (spec 3.7)', () => {
+  const pdf = (path: string, token: string) => h.call('GET', path, { token });
+  const isPdf = (r: any) => r.status === 200 && r.raw.headers['content-type'] === 'application/pdf' && r.raw.rawPayload.subarray(0, 5).toString() === '%PDF-';
+  const pages = (r: any) => Number(/\/Type \/Pages[\s\S]*?\/Count (\d+)/.exec(r.raw.rawPayload.toString('latin1'))?.[1] ?? 0);
+
+  it('every report type renders to a PDF from its frozen content, marked as not released until it is', async () => {
+    // An earlier test leaves an uncosted recipe, which rightly blocks a costing report: retire it.
+    const empty = (await h.call('GET', `/v1/businesses/${A.id}/recipes`, { token: h.superToken })).body.items.find((r: any) => r.name === 'Empty');
+    if (empty) expect((await h.call('POST', `/v1/recipes/${empty.id}/retire`, { token: h.superToken })).status).toBe(200);
+    const types = ['costing', 'pricing', 'profitability', 'summary', 'sales_performance', 'product_profitability', 'break_even', 'menu_engineering', 'dashboard'];
+    for (const type of types) {
+      const rep = await h.call('POST', '/v1/reports', { token: h.superToken, body: { businessId: A.id, type, title: `PDF ${type}`, period: '2026-10', observations: 'Raise the stew price by ₦200.' } });
+      expect(rep.status, type).toBe(201);
+      // A draft has nothing frozen yet.
+      expect((await pdf(`/v1/reports/${rep.body.id}/pdf`, h.superToken)).status, type).toBe(409);
+      const sub = await h.call('POST', `/v1/reports/${rep.body.id}/submit`, { token: h.superToken });
+      expect(sub.status, `${type} ${JSON.stringify(sub.body)}`).toBe(200);
+      const res = await pdf(`/v1/reports/${rep.body.id}/pdf`, h.superToken);
+      expect(isPdf(res), type).toBe(true);
+      expect(pages(res), type).toBeGreaterThan(0);
+      expect(res.raw.headers['content-disposition']).toContain(`PDF ${type} v1.pdf`);
+    }
+  });
+
+  it('the document carries the frozen figures, the currency and a draft marking', async () => {
+    const { reportDocument } = await import('../src/services/report-pdf');
+    const rep = (await h.call('GET', `/v1/businesses/${A.id}/reports?limit=50`, { token: h.superToken })).body.items.find((r: any) => r.title === 'PDF product_profitability');
+    const full = (await h.call('GET', `/v1/reports/${rep.id}`, { token: h.superToken })).body;
+    const doc = JSON.stringify(reportDocument(full, { timeZone: 'Africa/Lagos', audience: 'staff' }));
+    expect(doc).toContain('Stew');
+    expect(doc).toContain('₦');
+    expect(doc).toContain('NOT RELEASED');
+    expect(doc).toContain('Raise the stew price by ₦200.');
+    expect(doc).toContain('Product profitability');
+    const stew = full.content.analysis.contribution.items.find((i: any) => i.name === 'Stew');
+    expect(doc).toContain(`₦${Number(stew.totalContribution).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  });
+
+  it('a client downloads only released reports, from the approved snapshot, and each download is logged', async () => {
+    const rep = (await h.call('GET', `/v1/businesses/${A.id}/reports?limit=50`, { token: h.superToken })).body.items.find((r: any) => r.title === 'PDF menu_engineering');
+    expect((await pdf(`/v1/me/reports/${rep.id}/pdf`, A.clientToken)).status).toBe(404);
+    for (const step of ['approve', 'release']) expect((await h.call('POST', `/v1/reports/${rep.id}/${step}`, { token: h.superToken })).status).toBe(200);
+    const res = await pdf(`/v1/me/reports/${rep.id}/pdf`, A.clientToken);
+    expect(isPdf(res)).toBe(true);
+    // Another business's client cannot reach it.
+    const other = await h.activeBusiness('Elsewhere Grill', null);
+    expect((await pdf(`/v1/me/reports/${rep.id}/pdf`, other.clientToken)).status).toBe(404);
+    const log = (await h.call('GET', `/v1/audit?business_id=${A.id}&entity=reports&action=report.download`, { token: h.superToken })).body.items;
+    expect(log.some((e: any) => e.actor_type === 'client' && e.entity_id === rep.id && e.after.format === 'pdf')).toBe(true);
+    expect(log.some((e: any) => e.actor_type === 'staff' && e.after.format === 'pdf')).toBe(true);
+  });
+
+  it('amounts keep exact decimals and a currency the font cannot draw falls back to its code', async () => {
+    const { formatter, currencySymbol } = await import('../src/lib/format');
+    const f = formatter('NGN', 'Africa/Lagos');
+    expect(f.money('1234567.005')).toBe('₦1,234,567.01');
+    expect(f.money('-50')).toBe('−₦50.00');
+    expect(f.pct('12.345')).toBe('12.3%');
+    expect(f.rateAsPct('0.2')).toBe('20%');
+    expect(f.monthLabel('2026-10')).toBe('October 2026');
+    expect(f.date('2026-12-31')).toBe('31 December 2026');
+    expect(currencySymbol('GHS')).toBe('GHS ');
+    expect(currencySymbol('USD')).toBe('$');
+    expect(currencySymbol('KES')).toBe('KES ');
+  });
+});
+
 describe('engagement and licence', () => {
   it('uses the twelve statuses of spec 1.8 and only moves forward on its own', async () => {
     const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'New', businessName: 'Status Grill', contactEmail: 'status@client.test' } });

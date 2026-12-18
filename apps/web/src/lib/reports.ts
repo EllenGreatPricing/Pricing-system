@@ -43,8 +43,9 @@ export function reportToCsv(title: string, content: any): string {
     out.push([]);
   }
   if (a.contribution?.items?.length) {
-    out.push(['Product profitability (contribution, before overhead; current costing)'], ['Product', 'Units sold', 'Revenue', 'Price charged', 'Direct cost per unit', 'Contribution per unit', 'Total contribution', 'Contribution margin %']);
-    for (const i of a.contribution.items) out.push([i.name, i.qtySold, i.revenue, i.averagePrice, i.variableCost, i.contributionPerUnit, i.totalContribution, i.contributionMarginPct]);
+    out.push(['Product profitability (contribution, before overhead)'], [a.contribution.costBasisNote ?? ''],
+      ['Product', 'Units sold', 'Revenue', 'Price charged', 'Direct cost per unit', 'Cost source', 'Approved version', 'Contribution per unit', 'Total contribution', 'Contribution margin %']);
+    for (const i of a.contribution.items) out.push([i.name, i.qtySold, i.revenue, i.averagePrice, i.variableCost, i.costSource ?? '', i.costVersion ?? '', i.contributionPerUnit, i.totalContribution, i.contributionMarginPct]);
     out.push([]);
   }
   const be = a.breakEven ?? a.dashboard?.breakEven;
@@ -85,7 +86,12 @@ export function reportToCsv(title: string, content: any): string {
 
 export function downloadCsv(filename: string, csv: string) {
   // The byte-order mark makes Excel read ₦ and accented names correctly.
-  const url = URL.createObjectURL(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }));
+  downloadBlob(filename, new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }));
+}
+
+/** Saves a file the browser already holds (a CSV built here, or a PDF from the API). */
+export function downloadBlob(filename: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename.replace(/[^\w.\- ]/g, '_');

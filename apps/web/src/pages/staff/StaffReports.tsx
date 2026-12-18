@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { dateTime, isPeriod, monthLabel, periodAgo } from '../../lib/format';
-import { downloadCsv, REPORT_TYPES, reportNeedsPeriod, reportToCsv, reportTypeLabel } from '../../lib/reports';
+import { downloadBlob, downloadCsv, REPORT_TYPES, reportNeedsPeriod, reportToCsv, reportTypeLabel } from '../../lib/reports';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { ReportContent } from '../../components/ReportContent';
 import { useConfirm } from '../../components/Confirm';
@@ -134,6 +134,12 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
   };
   // M12: downloads are recorded in the activity log before the file is made.
   const recordDownload = (format: 'print' | 'csv') => api(`/v1/reports/${rep.id}/download`, { body: { format } }).catch(() => undefined);
+  // Spec 3.7: a PDF of the frozen content, marked "not released" until it is. The API records the download.
+  const pdf = useMutation({
+    mutationFn: () => api<Blob>(`/v1/reports/${rep.id}/pdf`, { blob: true }),
+    onSuccess: (file) => downloadBlob(`${rep.title} v${rep.version_no}.pdf`, file),
+    onError: (e) => toast(e instanceof ApiError ? e.message : 'Couldn’t make the PDF. Try again.', 'error'),
+  });
 
   return (
     <div className="stack">
@@ -199,8 +205,9 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
           )}
           {hasContent && (
             <div className="row">
-              <Button variant="secondary" size="small" onClick={async () => { await recordDownload('print'); window.print(); }}>Print or save as PDF</Button>
+              <Button variant="secondary" size="small" busy={pdf.isPending} onClick={() => pdf.mutate()}>Download PDF</Button>
               <Button variant="secondary" size="small" onClick={async () => { await recordDownload('csv'); downloadCsv(`${rep.title} v${rep.version_no}.csv`, reportToCsv(rep.title, rep.content)); }}>Download spreadsheet (CSV)</Button>
+              <Button variant="ghost" size="small" onClick={async () => { await recordDownload('print'); window.print(); }}>Print</Button>
             </div>
           )}
         </div>

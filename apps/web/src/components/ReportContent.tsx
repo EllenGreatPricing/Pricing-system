@@ -71,6 +71,14 @@ function CostingTag({ s }: { s: Recipe['costing_status'] }) {
       : <Status value="draft" label="Draft costing" />;
 }
 
+/** What a Phase 3 report's costs rest on (spec 3.3.2, 3.6.4); 'current' is for reports frozen before approved costs were used. */
+const DATA_USED: Record<string, string> = {
+  approved: 'Actual sales submitted for the month, with the approved costing',
+  mixed: 'Actual sales submitted for the month, with the approved costing (draft costing where a product is not yet approved, marked as such)',
+  draft: 'Actual sales submitted for the month, with draft costing (not yet approved)',
+  current: 'Actual sales submitted for the month, with the costing current when this report was prepared',
+};
+
 const MARGIN: Record<string, string> = { target_achieved: 'Target margin achieved', above_target: 'Margin above target', below_target: 'Margin below target' };
 
 const PRINT_CSS = `
@@ -122,7 +130,7 @@ export function ReportContent({ content, title }: { content: any; title?: string
               {c.overhead && <> <Status value={c.overhead.method === 'projected' ? 'pending' : 'active'} label={c.overhead.method === 'projected' ? 'Projected figures' : 'Historical figures'} /></>}
               {c.overhead?.effective_from && <span className="muted small"> from {date(c.overhead.effective_from)}</span>}
             </dd>
-            {a && (<><dt>Data used</dt><dd>Actual sales submitted for the month, with the costing current when this report was prepared</dd></>)}
+            {a && (<><dt>Data used</dt><dd>{DATA_USED[(c as { dataStatus?: { costing?: string } }).dataStatus?.costing ?? 'current'] ?? DATA_USED.current}</dd></>)}
             <dt>Figures as at</dt>
             <dd>{dateTime(c.generatedAt)}</dd>
             <dt>Calculation version</dt>

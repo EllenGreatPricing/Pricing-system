@@ -192,6 +192,8 @@ type Options = {
   form?: FormData;
   onboardingToken?: string;
   auth?: boolean;
+  /** Return the response body as a file (a PDF) instead of parsing JSON. */
+  blob?: boolean;
 };
 
 const OFFLINE = () => new ApiError(0, 'NETWORK', 'The server could not be reached. Check your connection and try again; nothing was lost.');
@@ -227,6 +229,7 @@ export async function api<T = any>(path: string, opts: Options = {}): Promise<T>
     if (r === 'ok') res = await send();
   }
   if (res.status === 204) return undefined as T;
+  if (opts.blob && res.ok) return (await res.blob()) as T;
   const text = await res.text();
   let data: any = null;
   try {

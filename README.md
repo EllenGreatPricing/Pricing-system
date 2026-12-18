@@ -104,7 +104,7 @@ Test suites:
 | Report output | Print or save as PDF from the browser, and a CSV spreadsheet download. A server-generated PDF file is not built |
 | Hosted database and file storage | Ready for Supabase: hardening migration, verified TLS, a private-bucket storage driver and a setup check ([supabase.md](docs/supabase.md)). Tested locally; not yet run against a live project |
 | Mailer | SMTP mailer chosen by `MAIL_DRIVER` (`smtp`, `outbox` or `off`); production refuses to start without a choice. Each email records whether it was delivered, and screens show the link to pass on by hand when it was not. The provider and sender address are still to be chosen |
-| Job queue | In-process `JobQueue`; an export interrupted by a restart is marked failed at start-up |
+| Job queue | Durable, in Postgres: the `export_jobs` row is the queue entry, claimed under a 15-minute lease with `FOR UPDATE SKIP LOCKED` ([jobs.ts](apps/api/src/services/jobs.ts)). Survives restarts and deploys, is safe with several instances, and retries a failed export up to 3 times |
 | Backup schedule, restore test, hosting | Procedure written ([recovery-and-backup.md](docs/recovery-and-backup.md)); not yet set up or run on a host |
 | In-app notifications, licence expiry reminders | Done (fix list M9): staff notifications page; licence reminders 30, 14, 7 and 1 days before expiry and on the day, in-app to the team and by email to the client |
 | Fix list of 11 Dec 2026 | Phases 0 to 6 done (see the commits on `fix-list`). Phase 7 waits on the decisions below |
@@ -129,8 +129,7 @@ The fix list's eight questions hold up H3, H4, M1, F1, M10, L1 and H5, plus the 
 - **Price build-up bar** ([PriceBar.tsx](apps/web/src/components/PriceBar.tsx)): shows every price split into direct cost, overhead and profit. A loss is drawn as a hatched segment beyond the price. On the recipe page a price statement sits beneath it: price, less direct cost, less overhead, profit, each as a share of the price, with today's price in a second column when it differs.
 - **Money** is formatted from the API's decimal strings, never through floats ([format.ts](apps/web/src/lib/format.ts)).
 - **Shared costing screens:** the same screens serve staff and clients through a `Scope` ([scope.ts](apps/web/src/lib/scope.ts)). Clients only see the fields they may edit, and the API enforces this anyway.
-- **Sessions:** the access token is kept in memory and the refresh token in localStorage, shared by every tab; tabs take turns to rotate it. A dropped connection no longer signs anyone out. **TODO(security):** move the refresh token to an httpOnly SameSite cookie set by the API.
+- **Sessions:** the access token is kept in memory and the refresh token in an httpOnly, SameSite=Strict cookie set by the API; tabs take turns to rotate it. A dropped connection no longer signs anyone out.
 - **Hosting:** in production the API serves the web build itself when `WEB_DIST` is set, so pages and `/v1` share one origin ([render.md](docs/render.md)).
 - **Known gaps:**
-  - Clients have no list of their own documents after activation.
   - There are no UI tests; the API suites cover the rules.

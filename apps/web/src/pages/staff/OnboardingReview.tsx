@@ -8,7 +8,7 @@ import { Banner, Button, Empty, ErrorBanner, Field, Loading, Modal, Panel, Selec
 import { businessKey, useWorkspace } from './BusinessWorkspace';
 
 type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null; validated_at: string | null; imported_at: string | null };
-type Doc = { id: string; filename: string; mime: string; size: string; section: string | null; uploaded_by_type: string; created_at: string; deleted_at: string | null; deleted_by: string | null };
+type Doc = { id: string; filename: string; mime: string; size: string; section: string | null; uploaded_by_type: string; client_visible: boolean; created_at: string; deleted_at: string | null; deleted_by: string | null };
 type SectionState = {
   section: string; title: string; status: string; submissionId: string | null; submittedAt: string | null; validatedAt: string | null;
   requestedChanges: string | null; waivedReason: string | null; waivedAt: string | null; importedAt: string | null;
@@ -243,6 +243,8 @@ function Documents({ docs, businessId, sections }: { docs: Doc[]; businessId: st
   const fileRef = useRef<HTMLInputElement>(null);
   const [section, setSection] = useState('');
   const [showRemoved, setShowRemoved] = useState(false);
+  // Staff uploads are internal unless shared (specs 1.2, 3.10).
+  const [share, setShare] = useState(false);
   const refresh = () => qc.invalidateQueries({ queryKey: ['submissions', businessId] });
   const open = useMutation({
     mutationFn: (id: string) => api<{ url: string }>(`/v1/documents/${id}/download-url`),
@@ -259,16 +261,23 @@ function Documents({ docs, businessId, sections }: { docs: Doc[]; businessId: st
     onSuccess: () => { toast('Document restored'); refresh(); },
     onError: (e) => toast(e instanceof Error ? e.message : 'Could not restore', 'error'),
   });
+  const visibility = useMutation({
+    mutationFn: ({ id, clientVisible }: { id: string; clientVisible: boolean }) =>
+      api(`/v1/documents/${id}/visibility`, { method: 'POST', body: { clientVisible } }),
+    onSuccess: (_r, v) => { toast(v.clientVisible ? 'Shared with the client' : 'Hidden from the client'); refresh(); },
+    onError: (e) => toast(e instanceof Error ? e.message : 'Could not change who can see it', 'error'),
+  });
   // U9: staff add a file for the business, such as an invoice handed over in person.
   const upload = useMutation({
     mutationFn: (file: File) => {
       const form = new FormData();
       if (section) form.append('section', section);
+      if (share) form.append('clientVisible', 'true');
       form.append('file', file);
       return api(`/v1/businesses/${businessId}/documents`, { form });
     },
     onSuccess: () => {
-      toast('Document uploaded');
+      toast(share ? 'Document uploaded and shared with the client' : 'Document uploaded. Only staff can see it.');
       if (fileRef.current) fileRef.current.value = '';
       refresh();
     },
@@ -294,6 +303,7 @@ function Documents({ docs, businessId, sections }: { docs: Doc[]; businessId: st
             {sections.map((x) => <option key={x.section} value={x.section}>{x.title}</option>)}
           </Select>
           <input ref={fileRef} type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.csv,.xlsx" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); }} />
+          <label className="check small"><input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} /> Share with the client</label>
           <Button variant="secondary" size="small" busy={upload.isPending} onClick={() => fileRef.current?.click()}>Upload a document</Button>
           <span className="small muted">PDF, image, CSV or Excel, up to 10 MB.</span>
         </div>
@@ -304,13 +314,16 @@ function Documents({ docs, businessId, sections }: { docs: Doc[]; businessId: st
       ) : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>File</th><th>Section</th><th>From</th><th className="num">Size</th><th>Uploaded</th><th /></tr></thead>
+            <thead><tr><th>File</th><th>Section</th><th>From</th><th>Client can see</th><th className="num">Size</th><th>Uploaded</th><th /></tr></thead>
             <tbody>
               {shown.map((d) => (
                 <tr key={d.id} style={d.deleted_at ? { opacity: 0.6 } : undefined}>
                   <td>{d.filename}{d.deleted_at && <> <Status value="removed" label={`Removed ${dateTime(d.deleted_at)}`} /></>}</td>
                   <td>{title(d.section) ?? <span className="muted">—</span>}</td>
                   <td className="small">{who(d.uploaded_by_type)}</td>
+                  <td className="small">
+                    {d.uploaded_by_type !== 'staff' ? 'Yes' : d.client_visible ? <Status value="shared" label="Shared" /> : <span className="muted">No, staff only</span>}
+                  </td>
                   <td className="num">{Math.max(1, Math.round(Number(d.size) / 1024))} KB</td>
                   <td className="muted">{dateTime(d.created_at)}</td>
                   <td className="num">
@@ -320,6 +333,26 @@ function Documents({ docs, businessId, sections }: { docs: Doc[]; businessId: st
                       ) : (
                         <>
                           <Button variant="ghost" size="small" onClick={() => open.mutate(d.id)}>Open</Button>
+                          {d.uploaded_by_type === 'staff' && (
+                            <Button
+                              variant="ghost"
+                              size="small"
+                              busy={visibility.isPending && visibility.variables?.id === d.id}
+                              onClick={async () => {
+                                if (!d.client_visible) {
+                                  const ok = await confirmStep({
+                                    title: `Share ${d.filename} with the client?`,
+                                    body: 'It appears in their documents and they can download it. You can hide it again later, but they may already have a copy.',
+                                    confirmLabel: 'Share',
+                                  });
+                                  if (!ok) return;
+                                }
+                                visibility.mutate({ id: d.id, clientVisible: !d.client_visible });
+                              }}
+                            >
+                              {d.client_visible ? 'Hide from client' : 'Share'}
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="small"

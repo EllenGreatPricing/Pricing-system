@@ -114,7 +114,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         await q.query('SELECT id, section, payload, status, requested_changes, submitted_at, updated_at FROM submissions WHERE business_id = $1', [req.businessId])
       ).rows;
       const documents = (
-        await q.query('SELECT id, filename, mime, size, section, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL', [req.businessId])
+        await q.query('SELECT id, filename, mime, size, section, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL AND client_visible', [req.businessId])
       ).rows;
       return { businessName: b?.business_name, forms: ONBOARDING_FORMS, submissions, documents };
     }),
@@ -171,15 +171,19 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     if (wrong) throw badRequest(wrong, { file: file.filename });
     const sectionField = file.fields.section as { value?: string } | undefined;
     const section = sectionField?.value && SECTIONS.includes(sectionField.value) ? sectionField.value : null;
+    // A staff upload is internal unless the uploader shares it now; the client's own are always theirs to see.
+    const shareField = file.fields.clientVisible as { value?: string } | undefined;
+    const clientVisible = uploadedByType !== 'staff' || shareField?.value === 'true';
     const filename = file.filename.replace(/[^\w.\- ]/g, '_').slice(0, 200) || 'upload';
     const key = `businesses/${req.businessId}/documents/${randomUUID()}`;
     await storage.put(key, data);
     return req.tx(async (q) => {
       const d = (
         await q.query(
-          `INSERT INTO documents (business_id, storage_key, filename, mime, size, section, uploaded_by, uploaded_by_type)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, filename, mime, size, section, uploaded_by_type, created_at`,
-          [req.businessId, key, filename, file.mimetype, data.length, section, req.auditActor().actorId, uploadedByType],
+          `INSERT INTO documents (business_id, storage_key, filename, mime, size, section, uploaded_by, uploaded_by_type, client_visible, shared_by, shared_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $8 = 'staff' AND $9 THEN $7::uuid END, CASE WHEN $8 = 'staff' AND $9 THEN now() END)
+           RETURNING id, filename, mime, size, section, uploaded_by_type, client_visible, created_at`,
+          [req.businessId, key, filename, file.mimetype, data.length, section, req.auditActor().actorId, uploadedByType, clientVisible],
         )
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'document.upload', entity: 'documents', entityId: d.id, after: d });
@@ -192,12 +196,13 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   // Staff add a document for the business, such as an invoice handed over in person (U9).
   route(app, 'POST', '/v1/businesses/:id/documents', { auth: 'staff', business: { param: 'id' } }, async (req, reply) =>
     reply.code(201).send(await receiveDocument(req, 'staff')));
-  // After activation the client keeps a document list and can add to it (L16).
+  // After activation the client keeps a document list and can add to it (L16). Staff uploads
+  // appear only once shared; the database enforces this too (migration 014).
   route(app, 'POST', '/v1/me/documents', { auth: 'client' }, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'client')));
   route(app, 'GET', '/v1/me/documents', { auth: 'client' }, async (req) =>
     req.tx(async (q) => ({
       items: (await q.query(
-        `SELECT id, filename, mime, size, section, uploaded_by_type, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC`,
+        `SELECT id, filename, mime, size, section, uploaded_by_type, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL AND client_visible ORDER BY created_at DESC`,
         [req.businessId])).rows,
     })));
 
@@ -207,7 +212,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       submissions: (await q.query('SELECT * FROM submissions WHERE business_id = $1 ORDER BY section', [req.businessId])).rows,
       // Every section of the form, started or not, in form order.
       sections: await sectionStates(q, req.businessId!),
-      documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, created_at, deleted_at, deleted_by FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
+      documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, client_visible, shared_by, shared_at, created_at, deleted_at, deleted_by FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
     })),
   );
 
@@ -411,6 +416,26 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         return { url: storage.signedUrl(d.storage_key, SIGNED_URL_TTL_SECONDS, d.filename), expiresInSeconds: SIGNED_URL_TTL_SECONDS };
       });
     });
+
+  // Share a document with the client, or take it back. Only staff uploads can be hidden:
+  // what the client sent is already theirs.
+  route(app, 'POST', '/v1/documents/:id/visibility', { auth: 'staff', business: { param: 'id', entity: 'documents' } }, async (req) => {
+    const { id } = req.params as { id: string };
+    const body = parse(z.object({ clientVisible: z.boolean() }), req.body);
+    return req.tx(async (q) => {
+      const before = (await q.query('SELECT id, filename, uploaded_by_type, client_visible FROM documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id])).rows[0];
+      if (!before) throw notFound('Document');
+      if (before.uploaded_by_type !== 'staff') throw conflict('The client uploaded this document, so it is always visible to them', 'CLIENT_DOCUMENT');
+      if (before.client_visible === body.clientVisible) return before;
+      const d = (await q.query(
+        `UPDATE documents SET client_visible = $2, shared_by = CASE WHEN $2 THEN $3::uuid END, shared_at = CASE WHEN $2 THEN now() END
+         WHERE id = $1 RETURNING id, filename, uploaded_by_type, client_visible, shared_by, shared_at`,
+        [id, body.clientVisible, req.auditActor().actorId])).rows[0];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: body.clientVisible ? 'document.share' : 'document.unshare', entity: 'documents', entityId: id,
+        before: { client_visible: before.client_visible }, after: { client_visible: d.client_visible, filename: d.filename } });
+      return d;
+    });
+  });
 
   route(app, 'POST', '/v1/documents/:id/delete', { auth: 'staff', business: { param: 'id', entity: 'documents' } }, async (req) => {
     const { id } = req.params as { id: string };

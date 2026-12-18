@@ -2,7 +2,6 @@ import { loadConfig } from './config';
 import { openDatabase } from './db/index';
 import { migrate } from './db/migrate';
 import { buildApp } from './app';
-import { failInterruptedExports } from './services/export';
 import { scheduleLicenceReminders } from './services/licence-reminders';
 
 const config = loadConfig();
@@ -12,15 +11,14 @@ const db = await openDatabase(config);
 if (config.DATABASE_URL.startsWith('pglite:')) await migrate(db, console.log);
 
 const { app, deps } = await buildApp({ config, db, logger: true });
-const interrupted = await failInterruptedExports(db);
-if (interrupted) app.log.warn(`${interrupted} export(s) interrupted by the last restart were marked as failed`);
+// Exports requested before a restart are still queued in the database; the worker picks them up.
+deps.queue.start();
 
 const stopReminders = scheduleLicenceReminders(db, deps.mailer, config, (err) => app.log.error({ err }, 'licence reminders failed'));
 
 const shutdown = async () => {
   stopReminders();
-  await app.close();
-  await deps.queue.drain();
+  await app.close(); // stops the export worker after the job in hand
   await db.close();
   process.exit(0);
 };

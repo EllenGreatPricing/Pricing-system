@@ -7,6 +7,7 @@ import { loadConfig } from '../src/config';
 import { refreshCookie, setup, teardown, PASSWORD, type Harness } from './helpers';
 import { runLicenceReminders } from '../src/services/licence-reminders';
 import { openSecret, sealSecret } from '../src/lib/secretbox';
+import { withContext } from '../src/db/context';
 
 let h: Harness;
 let consultant: { id: string; token: string };
@@ -609,6 +610,53 @@ describe('M7: shared packaging items', () => {
   });
 });
 
+describe('Audit 2: Phase 3 uses the approved direct cost (spec 3.3.2, 3.8)', () => {
+  const PERIOD = '2026-07';
+  const sell = async (rows: string[]) => {
+    const csv = ['period,product,qty_sold,revenue', ...rows].join('\n') + '\n';
+    expect((await h.call('POST', `${B()}/sales/import`, { token: consultant.token, headers: { 'content-type': 'text/csv' }, payload: csv })).status).toBe(201);
+    for (const l of (await h.call('GET', `${B()}/sales?period=${PERIOD}`, { token: consultant.token })).body.items.filter((x: any) => !x.reviewed)) {
+      await h.call('PATCH', `/v1/sales/${l.id}`, { token: consultant.token, body: { rowVersion: l.row_version, reviewed: true } });
+    }
+  };
+  const contribution = async () => (await h.call('GET', `${B()}/analysis/contribution?period=${PERIOD}`, { token: consultant.token })).body;
+  const item = (c: any, name: string) => c.items.find((i: any) => i.name === name);
+
+  it('a price change after approval does not move contribution until the costing is approved again', async () => {
+    const beans = (await ingredient({ name: 'Approved beans', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '2000' })).body.ingredient;
+    const moi = (await recipeWith('Approved moi moi', [{ ingredientId: beans.id, qty: '500', unit: 'g' }])).body.recipe;
+    await recipeWith('Draft akara', [{ ingredientId: beans.id, qty: '250', unit: 'g' }]);
+    expect((await h.call('POST', `/v1/recipes/${moi.id}/approve`, { token: consultant.token })).status).toBe(200);
+    await sell([`${PERIOD},Approved moi moi,10,20000`, `${PERIOD},Draft akara,10,10000`]);
+
+    let c = await contribution();
+    expect(item(c, 'Approved moi moi')).toMatchObject({ variableCost: '1000.00', costSource: 'approved', costVersion: 1 });
+    // Never approved: its draft costing is used and says so.
+    expect(item(c, 'Draft akara')).toMatchObject({ variableCost: '500.00', costSource: 'draft', costVersion: null });
+    expect(c.costBasis).toBe('mixed');
+    expect(c.costBasisNote).toMatch(/1 product has no approved costing yet/);
+
+    // Beans double in price: the recipe recalculates and is flagged, but the analysis keeps the approved figure.
+    const upd = await h.call('PATCH', `/v1/ingredients/${beans.id}`, { token: consultant.token, body: { rowVersion: beans.row_version, price: '4000' } });
+    expect(upd.status).toBe(200);
+    expect((await h.call('GET', `/v1/recipes/${moi.id}`, { token: consultant.token })).body.changed_since_approval).toBe(true);
+    c = await contribution();
+    expect(item(c, 'Approved moi moi')).toMatchObject({ variableCost: '1000.00', costSource: 'approved', costVersion: 1 });
+    expect(item(c, 'Draft akara')).toMatchObject({ variableCost: '1000.00', costSource: 'draft' });
+
+    // Approving again makes version 2 the basis.
+    expect((await h.call('POST', `/v1/recipes/${moi.id}/approve`, { token: consultant.token })).status).toBe(200);
+    c = await contribution();
+    expect(item(c, 'Approved moi moi')).toMatchObject({ variableCost: '2000.00', costSource: 'approved', costVersion: 2 });
+
+    const be = await h.call('GET', `${B()}/analysis/break-even?period=${PERIOD}&productId=${moi.id}`, { token: consultant.token });
+    expect(be.body).toMatchObject({ variableCost: '2000.00', sources: { variableCost: 'approved_costing' } });
+    const dash = (await h.call('GET', `${B()}/analysis/dashboard?period=${PERIOD}`, { token: consultant.token })).body;
+    expect(dash.dataStatus.costing).toBe('mixed');
+    expect(dash.costingPricing.productsOnDraftCosting).toBeGreaterThan(0);
+  });
+});
+
 describe('L15: sales performance over a range of months', () => {
   it('accepts a from-to range and adds the months together', async () => {
     const csv = 'period,product,qty_sold,revenue\n2026-09,Fried yam,5,10000\n';
@@ -807,18 +855,20 @@ describe('L7: the unused analyses table is gone', () => {
 
 // ── Phase 6: what the screens need from the API ───────────────────────
 describe('U7, U9, L16: documents', () => {
-  const pdf = (name = 'invoice.pdf') => {
+  const pdf = (name = 'invoice.pdf', fields: Record<string, string> = {}) => {
     const boundary = '----egf';
+    const extra = Object.entries(fields).map(([k, v]) => `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`).join('');
     return {
       headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
-      payload: `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 x\r\n--${boundary}--\r\n`,
+      payload: `${extra}--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 x\r\n--${boundary}--\r\n`,
     };
   };
+  const clientDocs = async () => (await h.call('GET', '/v1/me/documents', { token: A.clientToken })).body.items.map((d: any) => d.filename) as string[];
 
   it('U9: an Admin uploads a document for a business they are authorised for', async () => {
     const up = await h.call('POST', `${B()}/documents`, { token: consultant.token, ...pdf('staff-upload.pdf') });
     expect(up.status).toBe(201);
-    expect(up.body).toMatchObject({ filename: 'staff-upload.pdf', uploaded_by_type: 'staff' });
+    expect(up.body).toMatchObject({ filename: 'staff-upload.pdf', uploaded_by_type: 'staff', client_visible: false });
     const other = await h.createStaff('consultant', 'outsider@staff.test');
     expect((await h.call('POST', `${B()}/documents`, { token: other.token, ...pdf() })).status).toBe(404);
   });
@@ -828,10 +878,55 @@ describe('U7, U9, L16: documents', () => {
     expect(up.status).toBe(201);
     expect(up.body.uploaded_by_type).toBe('client');
     const list = await h.call('GET', '/v1/me/documents', { token: A.clientToken });
-    expect(list.body.items.map((d: any) => d.filename)).toEqual(expect.arrayContaining(['receipt.pdf', 'staff-upload.pdf']));
+    expect(list.body.items.map((d: any) => d.filename)).toContain('receipt.pdf');
     expect(JSON.stringify(list.body)).not.toContain('storage_key');
     const url = await h.call('GET', `/v1/documents/${up.body.id}/download-url`, { token: A.clientToken });
     expect(url.status).toBe(200);
+  });
+
+  it('a staff upload stays internal: not listed, not downloadable, not exported, not readable in the database', async () => {
+    const staffDoc = (await h.call('GET', `${B()}/submissions`, { token: consultant.token })).body.documents.find((d: any) => d.filename === 'staff-upload.pdf');
+    expect(staffDoc.client_visible).toBe(false);
+    expect(await clientDocs()).not.toContain('staff-upload.pdf');
+    expect((await h.call('GET', `/v1/documents/${staffDoc.id}/download-url`, { token: A.clientToken })).status).toBe(404);
+    expect((await h.call('GET', `/v1/documents/${staffDoc.id}/download-url`, { token: consultant.token })).status).toBe(200);
+    const exported = JSON.parse(await fetchFile((await downloadExport('/v1/me/export', A.clientToken)).url!)).data;
+    expect(exported.documents.map((d: any) => d.filename)).not.toContain('staff-upload.pdf');
+    // Whatever query a route might run, the database keeps the row from the client and the onboarding link.
+    for (const role of ['client', 'onboarding'] as const) {
+      const rows = await withContext(h.db, { role, actorId: null, businessId: A.id }, async (q) => (await q.query('SELECT id FROM documents WHERE id = $1', [staffDoc.id])).rows);
+      expect(rows, role).toHaveLength(0);
+    }
+    // Nor can they plant a hidden document.
+    await expect(withContext(h.db, { role: 'client', actorId: null, businessId: A.id }, (q) =>
+      q.query(`INSERT INTO documents (business_id, storage_key, filename, mime, size, uploaded_by_type, client_visible) VALUES ($1, 'k-hidden', 'x.pdf', 'application/pdf', 1, 'client', false)`, [A.id]),
+    )).rejects.toThrow();
+  });
+
+  it('staff share a document with the client and can take it back; each change is logged', async () => {
+    const shared = await h.call('POST', `${B()}/documents`, { token: consultant.token, ...pdf('price-list.pdf', { clientVisible: 'true' }) });
+    expect(shared.body).toMatchObject({ uploaded_by_type: 'staff', client_visible: true });
+    expect(await clientDocs()).toContain('price-list.pdf');
+
+    const staffDoc = (await h.call('GET', `${B()}/submissions`, { token: consultant.token })).body.documents.find((d: any) => d.filename === 'staff-upload.pdf');
+    expect((await h.call('POST', `/v1/documents/${staffDoc.id}/visibility`, { token: A.clientToken, body: { clientVisible: true } })).status).toBe(403);
+    const on = await h.call('POST', `/v1/documents/${staffDoc.id}/visibility`, { token: consultant.token, body: { clientVisible: true } });
+    expect(on.body).toMatchObject({ client_visible: true, shared_by: consultant.id });
+    expect(await clientDocs()).toContain('staff-upload.pdf');
+    expect((await h.call('GET', `/v1/documents/${staffDoc.id}/download-url`, { token: A.clientToken })).status).toBe(200);
+
+    const off = await h.call('POST', `/v1/documents/${staffDoc.id}/visibility`, { token: consultant.token, body: { clientVisible: false } });
+    expect(off.body).toMatchObject({ client_visible: false, shared_by: null });
+    expect(await clientDocs()).not.toContain('staff-upload.pdf');
+
+    const log = (await h.call('GET', `/v1/audit?business_id=${A.id}&entity=documents&action=document.`, { token: h.superToken })).body.items.map((e: any) => e.action);
+    expect(log).toEqual(expect.arrayContaining(['document.share', 'document.unshare']));
+
+    // The client's own upload is always theirs to see.
+    const own = (await h.call('GET', '/v1/me/documents', { token: A.clientToken })).body.items.find((d: any) => d.filename === 'receipt.pdf');
+    const hide = await h.call('POST', `/v1/documents/${own.id}/visibility`, { token: consultant.token, body: { clientVisible: false } });
+    expect(hide.status).toBe(409);
+    expect(hide.body.error?.code ?? hide.body.code).toBe('CLIENT_DOCUMENT');
   });
 
   it('U7: a removed document is restored by the SuperAdmin, and the log says who removed it', async () => {
@@ -869,5 +964,139 @@ describe('L10: currency per business', () => {
     expect(ghs.body.currency).toBe('GHS');
     expect((await h.call('GET', '/v1/me', { token: A.clientToken })).body.business.currency).toBe('GHS');
     await h.call('PATCH', B(), { token: h.superToken, body: { rowVersion: ghs.body.row_version, currency: 'NGN' } });
+  });
+});
+
+describe('Audit 3: the same labour is not counted as direct cost and overhead (spec 2.3.4, 2.4.3)', () => {
+  let L: { id: string; clientToken: string };
+  let recipe: any;
+  const BL = () => `/v1/businesses/${L.id}`;
+
+  it('recognises staff costs by description or category', async () => {
+    const { looksLikeLabour } = await import('../src/services/labour');
+    expect(looksLikeLabour({ description: 'Kitchen staff salaries' })).toBe(true);
+    expect(looksLikeLabour({ description: 'Monthly payment', category: 'Wages' })).toBe(true);
+    expect(looksLikeLabour({ description: 'Casual labourers' })).toBe(true);
+    expect(looksLikeLabour({ description: 'Rent', category: 'Premises' })).toBe(false);
+    expect(looksLikeLabour({ description: 'Gas refill' })).toBe(false);
+  });
+
+  it('a recipe with direct labour approves freely while overhead holds no staff cost', async () => {
+    L = await h.activeBusiness('Labour Kitchen', consultant.id);
+    const rice = (await h.call('POST', `${BL()}/ingredients`, { token: consultant.token, body: { packCount: '1', name: 'Rice', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '1500' } })).body.ingredient;
+    const made = await h.call('POST', `${BL()}/recipes`, { token: consultant.token, body: {
+      name: 'Party jollof', expectedOutput: '10', expectedSaleableOutput: '10', lines: [{ ingredientId: rice.id, qty: '2000', unit: 'g' }],
+      directCosts: [{ kind: 'labour', description: 'Batch cook', qty: '1', unitCost: '5000' }],
+    } });
+    expect(made.status).toBe(201);
+    recipe = made.body.recipe;
+    await h.call('POST', `${BL()}/expenses`, { token: consultant.token, body: { description: 'Rent', amount: '200000', period: '2026-09', classification: 'overhead' } });
+    expect((await h.call('GET', `/v1/recipes/${recipe.id}`, { token: consultant.token })).body.labourCheck.status).toBe('clear');
+    expect((await h.call('POST', `/v1/recipes/${recipe.id}/approve`, { token: consultant.token })).status).toBe(200);
+  });
+
+  it('saving salaries as overhead warns, and the next approval needs a reason that is logged', async () => {
+    const exp = await h.call('POST', `${BL()}/expenses`, { token: consultant.token, body: { description: 'Kitchen staff salaries', amount: '300000', period: '2026-09', classification: 'overhead' } });
+    expect(exp.status).toBe(201);
+    expect(exp.body.labourWarning.recipes.map((r: any) => r.name)).toEqual(['Party jollof']);
+
+    // Move the figures so the recipe needs approving again.
+    const r0 = (await h.call('GET', `/v1/recipes/${recipe.id}`, { token: consultant.token })).body;
+    expect(r0.labourCheck).toMatchObject({ status: 'warning', recipeLabour: [{ description: 'Batch cook' }], overheadLabour: [{ description: 'Kitchen staff salaries' }] });
+    const edit = await h.call('PATCH', `/v1/recipes/${recipe.id}`, { token: consultant.token, body: { rowVersion: r0.row_version, expectedOutput: '12', expectedSaleableOutput: '12' } });
+    expect(edit.status).toBe(200);
+
+    const refused = await h.call('POST', `/v1/recipes/${recipe.id}/approve`, { token: consultant.token });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('LABOUR_DOUBLE_COUNT');
+    expect(refused.body.details.overheadLabour[0].description).toBe('Kitchen staff salaries');
+    expect((await h.call('POST', `/v1/recipes/${recipe.id}/approve`, { token: consultant.token, body: { confirmLabourNotInOverhead: true } })).status).toBe(400);
+
+    const note = 'The batch cook is paid per batch and is not on the monthly payroll';
+    const ok = await h.call('POST', `/v1/recipes/${recipe.id}/approve`, { token: consultant.token, body: { confirmLabourNotInOverhead: true, labourNote: note } });
+    expect(ok.status).toBe(200);
+    const after = (await h.call('GET', `/v1/recipes/${recipe.id}`, { token: consultant.token })).body;
+    expect(after.labourCheck).toMatchObject({ status: 'confirmed', confirmation: { note } });
+    const log = (await h.call('GET', `/v1/audit?business_id=${L.id}&action=recipe.labour_confirm`, { token: h.superToken })).body.items;
+    expect(log[0].after.note).toBe(note);
+
+    // The client never sees the check or the note.
+    const asClient = (await h.call('GET', `/v1/recipes/${recipe.id}`, { token: L.clientToken })).body;
+    expect(asClient.labourCheck).toBeUndefined();
+    expect(JSON.stringify(asClient)).not.toContain(note);
+  });
+
+  it('the confirmation lapses when the labour lines or the staff costs change', async () => {
+    await h.call('POST', `${BL()}/expenses`, { token: consultant.token, body: { description: 'Cleaner wages', amount: '50000', period: '2026-09', classification: 'overhead' } });
+    expect((await h.call('GET', `/v1/recipes/${recipe.id}`, { token: consultant.token })).body.labourCheck.status).toBe('warning');
+    // While it is unresolved, a costing report cannot go for review.
+    const rep = await h.call('POST', '/v1/reports', { token: consultant.token, body: { businessId: L.id, type: 'costing', title: 'Labour check' } });
+    const sub = await h.call('POST', `/v1/reports/${rep.body.id}/submit`, { token: consultant.token });
+    expect(sub.status).toBe(409);
+    expect(JSON.stringify(sub.body)).toContain('Party jollof: its direct labour may also be in the overhead expenses');
+  });
+});
+
+describe('Audit 4: exports survive a restart (durable queue)', () => {
+  const SYS = { role: 'super_admin' as const, actorId: null, businessId: null };
+  const sql = (text: string, params: unknown[] = []) => withContext(h.db, SYS, async (q) => (await q.query(text, params)).rows);
+  /** A job row as the API writes it, without waking any worker: as if the server stopped right after. */
+  const pending = async (extra = '', requestedBy?: string) => {
+    const client = (await sql('SELECT id FROM client_accounts WHERE business_id = $1', [A.id]))[0].id;
+    return (await sql(
+      `INSERT INTO export_jobs (business_id, requested_by_type, requested_by, audience, format${extra ? ', status, attempts, locked_until, locked_by' : ''})
+       VALUES ($1, 'client', $2, 'client', 'json'${extra}) RETURNING id`, [A.id, requestedBy ?? client]))[0].id as string;
+  };
+  const job = async (id: string) => (await sql('SELECT status, attempts, error, locked_until, storage_key FROM export_jobs WHERE id = $1', [id]))[0];
+
+  it('a job queued before a restart runs when a worker starts, and the client can download it', async () => {
+    const id = await pending();
+    await h.deps.queue.drain();
+    expect(await job(id)).toMatchObject({ status: 'done', attempts: 1, error: null });
+    const status = await h.call('GET', `/v1/me/exports/${id}`, { token: A.clientToken });
+    expect(status.body.url).toBeTruthy();
+  });
+
+  it('a job held by a server that died is taken over once its lease runs out, but not before', async () => {
+    const dead = await pending(", 'running', 1, now() - interval '1 minute', 'dead-box'");
+    const live = await pending(", 'running', 1, now() + interval '10 minutes', 'other-box'");
+    await h.deps.queue.drain();
+    expect(await job(dead)).toMatchObject({ status: 'done', attempts: 2 });
+    expect(await job(live)).toMatchObject({ status: 'running', attempts: 1 });
+    await sql('UPDATE export_jobs SET status = $2, locked_until = NULL WHERE id = $1', [live, 'failed']);
+  });
+
+  it('a failing job is retried with a delay, then marked failed after three attempts', async () => {
+    const { JobQueue, MAX_ATTEMPTS } = await import('../src/services/jobs');
+    const broken = { ...h.deps.storage, put: async () => { throw new Error('storage unavailable'); } };
+    const worker = new JobQueue(h.db, broken);
+    const id = await pending();
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      await worker.drain();
+      const j = await job(id);
+      expect(j.attempts).toBe(attempt);
+      expect(j.error).toContain('storage unavailable');
+      if (attempt < MAX_ATTEMPTS) {
+        expect(j.status).toBe('queued');
+        expect(new Date(j.locked_until).getTime()).toBeGreaterThan(Date.now()); // waiting before the next try
+        await sql(`UPDATE export_jobs SET locked_until = now() - interval '1 second' WHERE id = $1`, [id]);
+      } else {
+        expect(j.status).toBe('failed');
+      }
+    }
+    await worker.stop();
+  });
+
+  it('a staff export is not delivered once the requester has been deactivated', async () => {
+    const leaver = await h.createStaff('consultant', 'export-leaver@staff.test');
+    await h.call('PUT', `${B()}/assignment`, { token: h.superToken, body: { consultantId: leaver.id } });
+    const id = (await sql(
+      `INSERT INTO export_jobs (business_id, requested_by_type, requested_by, audience, format) VALUES ($1, 'staff', $2, 'staff', 'json') RETURNING id`,
+      [A.id, leaver.id]))[0].id;
+    expect((await h.call('POST', `/v1/staff/${leaver.id}/deactivate`, { token: h.superToken })).status).toBe(200);
+    await h.deps.queue.drain();
+    expect(await job(id)).toMatchObject({ status: 'failed', attempts: 1, storage_key: null });
+    expect((await job(id)).error).toMatch(/no longer active/);
+    await h.call('PUT', `${B()}/assignment`, { token: h.superToken, body: { consultantId: consultant.id } });
   });
 });

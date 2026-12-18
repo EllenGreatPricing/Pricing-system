@@ -301,7 +301,7 @@ describe('sales and analysis (phase 3)', () => {
     const be = await h.call('GET', url, { token: h.superToken });
     // Fixed: rent at 100,000 a month. Price 5,000 realised; cost (8,000 × 4.00 + 1,500) ÷ 10 = 3,350.
     expect(be.body).toMatchObject({ scope: 'product', fixedCosts: '100000.00', price: '5000.00', variableCost: '3350.00', contributionPerUnit: '1650.00', breakEvenQuantity: '61', qtySold: '110' });
-    expect(be.body.sources).toMatchObject({ price: 'realised', variableCost: 'costing', fixedCosts: 'expenses' });
+    expect(be.body.sources).toMatchObject({ price: 'realised', variableCost: 'approved_costing', fixedCosts: 'expenses' });
     const whatIf = await h.call('GET', `${url}&price=6000&fixedCosts=200000`, { token: h.superToken });
     expect(whatIf.body.breakEvenQuantity).toBe('76');
     expect(whatIf.body.sources.price).toBe('assumption');

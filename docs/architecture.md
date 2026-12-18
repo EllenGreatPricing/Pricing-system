@@ -81,4 +81,4 @@ Phase 3 analyses (`apps/api/src/services/analysis.ts`) are computed on request f
 
 ## Not yet in place
 
-These are deployment items, tracked in the README: a production mail provider, object storage on a managed service, a durable job queue, the hosting environment, and scheduled backups (the procedure is in `recovery-and-backup.md`).
+These are deployment items, tracked in the README: a production mail provider, object storage on a managed service, the hosting environment, and scheduled backups (the procedure is in `recovery-and-backup.md`).

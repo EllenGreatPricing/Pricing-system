@@ -12,6 +12,7 @@ import { expenseAppliesSql } from '../services/analysis';
 import { recalculate } from '../services/recalculate';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../errors';
 import { flagRatesFor } from '../services/overhead';
+import { labourCheck, looksLikeLabour, recipesWithLabour } from '../services/labour';
 
 // ── Shared ─────────────────────────────────────────────────────────────
 const unit = z.string().min(1).max(20).refine((u) => unitDimension(u) !== null, 'Unknown unit');
@@ -372,7 +373,15 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   const toRecipeColumns = (o: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(o).filter(([k, v]) => R_COLUMN[k] && v !== undefined).map(([k, v]) => [R_COLUMN[k]!, v]));
 
-  route(app, 'GET', '/v1/recipes/:id', entity('recipes'), async (req) => req.tx((q) => loadRecipe(q, (req.params as { id: string }).id)));
+  route(app, 'GET', '/v1/recipes/:id', entity('recipes'), async (req) =>
+    req.tx(async (q) => {
+      const id = (req.params as { id: string }).id;
+      const { labour_check_by, labour_check_at, labour_check_note, labour_check_fingerprint, ...r } = await loadRecipe(q, id);
+      // Spec 2.3.4: staff see whether this costing may count labour twice. An internal check, not for the client.
+      if (isClient(req)) return r;
+      const { fingerprint, ...check } = await labourCheck(q, id);
+      return { ...r, labourCheck: check };
+    }));
 
   route(app, 'PATCH', '/v1/recipes/:id', entity('recipes'), async (req) => {
     const id = (req.params as { id: string }).id;
@@ -425,11 +434,30 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
 
   route(app, 'POST', '/v1/recipes/:id/approve', entity('recipes', false), async (req) => {
     const id = (req.params as { id: string }).id;
+    // Spec 2.3.4: when direct labour may also be in overhead, approval needs the consultant's word that it is not.
+    const body = parse(z.object({
+      confirmLabourNotInOverhead: z.literal(true).optional(),
+      labourNote: z.string().trim().min(10, 'Say briefly why the labour is not counted twice').max(1000).optional(),
+    }), req.body ?? {});
     return req.tx(async (q) => {
       const r = await loadRecipe(q, id);
       refuseRetired(r);
       if (r.stale || r.calc_errors) throw conflict('Resolve calculation errors before approving this costing', 'NOT_CALCULATED');
       if (r.status === 'approved' && !r.changed_since_approval) throw conflict('This version is already approved', 'INVALID_TRANSITION');
+      const labour = await labourCheck(q, id);
+      if (labour.status === 'warning') {
+        if (!body.confirmLabourNotInOverhead) {
+          throw new AppError(409, 'LABOUR_DOUBLE_COUNT', labour.message!, undefined, {
+            recipeLabour: labour.recipeLabour, overheadLabour: labour.overheadLabour,
+          });
+        }
+        if (!body.labourNote) throw badRequest('Say briefly why the labour is not counted twice', { labourNote: 'Required' });
+        await q.query(
+          'UPDATE recipes SET labour_check_by = $2, labour_check_at = now(), labour_check_note = $3, labour_check_fingerprint = $4 WHERE id = $1',
+          [id, req.auditActor().actorId, body.labourNote, labour.fingerprint]);
+        await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.labour_confirm', entity: 'recipes', entityId: id,
+          after: { note: body.labourNote, recipeLabour: labour.recipeLabour.map((l) => l.description), overheadLabour: labour.overheadLabour.map((e) => e.description) } });
+      }
       if (r.status === 'approved') {
         // Figures moved under an approved costing (an ingredient price or the overhead rate changed):
         // approving again records them as the next version.
@@ -529,6 +557,18 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     costBehaviour: z.enum(['fixed', 'variable', 'unclassified']).default('unclassified'),
   });
 
+  /** Spec 2.3.4: an overhead expense that looks like staff costs, saved while recipes carry direct labour. */
+  async function labourWarning(q: Queryable, businessId: string, e: { classification: string; description: string; category: string | null }) {
+    if (e.classification !== 'overhead' || !looksLikeLabour(e)) return null;
+    const recipes = await recipesWithLabour(q, businessId);
+    if (recipes.length === 0) return null;
+    return {
+      recipes,
+      message: `This looks like a staff cost, and ${recipes.length === 1 ? 'a recipe includes' : `${recipes.length} recipes include`} direct labour. ` +
+        'Make sure the same wages are not counted in both. Affected costings must be confirmed before they are approved again.',
+    };
+  }
+
   scoped(app, 'GET', '/expenses', { client: false }, async (req) => {
     const f = parse(z.object({ retired }), req.query);
     return req.tx(async (q) => ({ items: (await q.query('SELECT * FROM expenses WHERE business_id = $1 AND (archived_at IS NOT NULL) = $2 ORDER BY period DESC, description', [req.businessId, f.retired])).rows }));
@@ -547,7 +587,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       ).rows[0];
       const flagged = e.classification === 'overhead' ? await flagRatesFor(q, req.businessId!, [e.period], e.frequency) : [];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'expense.create', entity: 'expenses', entityId: e.id, after: e });
-      return { ...e, overheadRateInputsChanged: flagged.length > 0 };
+      return { ...e, overheadRateInputsChanged: flagged.length > 0, labourWarning: await labourWarning(q, req.businessId!, e) };
     });
     return reply.code(201).send(row);
   });
@@ -570,7 +610,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
         ? await flagRatesFor(q, req.businessId!, [before.period, after.period], [before.frequency, after.frequency].find((f) => f !== 'monthly') ?? 'monthly')
         : [];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'expense.update', entity: 'expenses', entityId: id, before, after });
-      return { ...after, overheadRateInputsChanged: flagged.length > 0 };
+      return { ...after, overheadRateInputsChanged: flagged.length > 0, labourWarning: await labourWarning(q, req.businessId!, after) };
     });
   });
 

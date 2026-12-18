@@ -14,6 +14,8 @@ Who can do what, as enforced by the API (specification 1.3 to 1.5, 1.21). The we
 | View a business | All | Assigned | Assigned | Own only |
 | Send onboarding links, review and validate submissions, carry answers into the workspace | Yes | Assigned | Assigned | No |
 | Fill in onboarding, upload documents | No | No | No | Own, before activation |
+| Upload documents for a business; share one with the client or hide it again | Yes | Assigned | Assigned | No |
+| See and download documents | All | Assigned | Assigned | Own uploads, and staff uploads only once shared |
 | Edit costing, overhead, pricing, competitors | Yes | Assigned | Assigned | See below |
 | Approve a recipe costing | Yes | Assigned | Assigned | No |
 | Prepare and revise reports | Yes | Assigned | Assigned | No |

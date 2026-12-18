@@ -42,7 +42,7 @@ const STAFF_TABLES = [
 export const CLIENT_EXPORT: Record<string, { columns: string[]; where?: string }> = {
   licences: { columns: ['starts_on', 'expires_on', 'status'] },
   submissions: { columns: ['id', 'section', 'payload', 'status', 'requested_changes', 'submitted_at'] },
-  documents: { columns: ['id', 'filename', 'mime', 'size', 'section', 'created_at'], where: 'deleted_at IS NULL' },
+  documents: { columns: ['id', 'filename', 'mime', 'size', 'section', 'created_at'], where: 'deleted_at IS NULL AND client_visible' },
   ingredients: {
     columns: ['id', 'name', 'category', 'purchase_qty', 'purchase_unit', 'pack_count', 'qty_per_pack', 'standard_unit', 'price', 'price_date',
       'usable_qty', 'yield_pct', 'loss_pct', 'yield_method', 'density_g_per_ml', 'costing_method', 'supplier', 'notes',

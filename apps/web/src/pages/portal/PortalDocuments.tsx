@@ -56,7 +56,7 @@ export function PortalDocuments() {
         ) : !list.data ? (
           <div className="panel-body"><Loading /></div>
         ) : list.data.items.length === 0 ? (
-          <Empty title="No documents yet">{canUpload ? 'Upload invoices, menus or price lists as PDF, image, CSV or Excel files up to 10 MB.' : 'Documents you or your consultant add appear here.'}</Empty>
+          <Empty title="No documents yet">{canUpload ? 'Upload invoices, menus or price lists as PDF, image, CSV or Excel files up to 10 MB.' : 'Documents you add, and any your consultant shares with you, appear here.'}</Empty>
         ) : (
           <div className="table-wrap">
             <table className="table cards">

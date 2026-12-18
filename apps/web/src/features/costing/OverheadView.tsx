@@ -30,6 +30,9 @@ const periodText = (r: Rate) => (r.method === 'projected' && !r.assessment_perio
 // Counted on year and month, so the default never skips a month at the end of a long one.
 const monthsBack = periodAgo;
 
+type LabourWarning = { message: string; recipes: { id: string; name: string }[] };
+type ExpenseSaved = { overheadRateInputsChanged?: boolean; labourWarning?: LabourWarning | null };
+
 export function OverheadView({ scope }: { scope: Scope }) {
   const base = basePath(scope);
   const qc = useQueryClient();
@@ -50,6 +53,8 @@ export function OverheadView({ scope }: { scope: Scope }) {
   const rates = useQuery({ queryKey: ['overhead-rates', base], queryFn: () => api<{ items: Rate[] }>(`${base}/overhead-rates`) });
 
   const [adding, setAdding] = useState(false);
+  // Spec 2.3.4: a staff cost saved as overhead while recipes carry direct labour.
+  const [labourWarning, setLabourWarning] = useState<LabourWarning | null>(null);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [from, setFrom] = useState(monthsBack(3));
   const [to, setTo] = useState(monthsBack(1));
@@ -201,6 +206,14 @@ export function OverheadView({ scope }: { scope: Scope }) {
       <div className="grid-2" style={{ alignItems: 'start' }}>
         <Panel title="Expenses" actions={<Button onClick={() => setAdding(true)}>Add expense</Button>} flush>
           <ErrorBanner error={expenses.error} />
+          {labourWarning && (
+            <div className="panel-body">
+              <Banner tone="warn">
+                {labourWarning.message} Recipes with direct labour: {labourWarning.recipes.map((r) => r.name).join(', ')}.{' '}
+                <Button variant="ghost" size="small" onClick={() => setLabourWarning(null)}>Dismiss</Button>
+              </Banner>
+            </div>
+          )}
           {expenses.isLoading ? (
             <div className="panel-body"><Loading /></div>
           ) : byPeriod.length === 0 ? (
@@ -230,6 +243,7 @@ export function OverheadView({ scope }: { scope: Scope }) {
             setEditing(null);
           }}
           onSaved={(r) => {
+            setLabourWarning(r?.labourWarning ?? null);
             toast(r?.overheadRateInputsChanged ? 'Saved. The approved overhead rate used this month, so it is flagged for recalculation.' : editing ? 'Expense saved' : 'Expense added');
             qc.invalidateQueries({ queryKey: ['overhead-rates', base] });
             qc.invalidateQueries({ queryKey: ['recipes'] });
@@ -275,7 +289,7 @@ function PeriodRows({ period, rows, onEdit, onRetire }: { period: string; rows: 
   );
 }
 
-function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expense: Expense | null; onClose: () => void; onSaved: (r: { overheadRateInputsChanged?: boolean } | undefined) => void }) {
+function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expense: Expense | null; onClose: () => void; onSaved: (r: ExpenseSaved | undefined) => void }) {
   const [initial] = useState(() => ({
     description: expense?.description ?? '',
     category: expense?.category ?? '',
@@ -292,8 +306,8 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
     mutationFn: () => {
       const body = { ...f, category: opt(f.category), notes: opt(f.notes) };
       return expense
-        ? api<{ overheadRateInputsChanged?: boolean }>(`/v1/expenses/${expense.id}`, { method: 'PATCH', body: { rowVersion: expense.row_version, ...body } })
-        : api<{ overheadRateInputsChanged?: boolean }>(`${base}/expenses`, { body });
+        ? api<ExpenseSaved>(`/v1/expenses/${expense.id}`, { method: 'PATCH', body: { rowVersion: expense.row_version, ...body } })
+        : api<ExpenseSaved>(`${base}/expenses`, { body });
     },
     onSuccess: onSaved,
   });

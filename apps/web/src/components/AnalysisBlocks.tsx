@@ -24,7 +24,7 @@ export type SalesPerformance = {
 export type Contribution = {
   period: string; costBasisNote: string; totalContribution: string | null; unmatchedSalesLines: number;
   items: {
-    productId: string; name: string; category: string | null; qtySold: string; revenue: string | null; averagePrice?: string | null; variableCost?: string | null;
+    productId: string; name: string; category: string | null; qtySold: string; revenue: string | null; averagePrice?: string | null; variableCost?: string | null; costSource?: 'approved' | 'draft' | null; costVersion?: number | null;
     contributionPerUnit?: string | null; totalContribution?: string | null; contributionMarginPct?: string | null; warnings?: string[]; error?: string;
   }[];
   rankings: { highestTotalContribution: string[]; highestContributionPerUnit: string[]; lowestContributionPerUnit: string[]; highestSalesVolume: string[]; highestRevenue: string[] };
@@ -79,7 +79,8 @@ const names = (refs: Ref[] | undefined): ReactNode =>
   refs && refs.length ? <span style={{ fontSize: 'var(--text-md, 0.875rem)', fontWeight: 600, letterSpacing: 0 }}>{refs.map((r) => r.name ?? 'Unnamed').join(', ')}</span> : '—';
 const SOURCE: Record<string, string> = {
   realised: 'average price actually charged this month', current: 'current selling price', assessed: 'assessed price',
-  costing: 'current costing', expenses: 'recorded fixed expenses', assumption: 'your assumption',
+  costing: 'current costing', approved_costing: 'approved costing', draft_costing: 'draft costing (not yet approved)',
+  approved_and_draft_costing: 'approved costing, with draft costing for products not yet approved', expenses: 'recorded fixed expenses', assumption: 'your assumption',
 };
 
 export function SalesPerformanceTable({ data }: { data: SalesPerformance }) {
@@ -169,7 +170,12 @@ export function ContributionTable({ data }: { data: Contribution }) {
                 ) : (
                   <>
                     <td className="num">{naira(i.averagePrice)}</td>
-                    <td className="num">{naira(i.variableCost)}</td>
+                    <td className="num">
+                      {naira(i.variableCost)}
+                      {i.costSource === 'draft'
+                        ? <div><span className="badge warn" title="This product's costing has not been approved yet">Draft cost</span></div>
+                        : i.costVersion ? <div className="small muted">Approved v{i.costVersion}</div> : null}
+                    </td>
                     <td className="num" style={i.contributionPerUnit?.startsWith('-') ? { color: 'var(--loss)', fontWeight: 600 } : undefined}>{naira(i.contributionPerUnit)}</td>
                     <td className="num" style={i.totalContribution?.startsWith('-') ? { color: 'var(--loss)', fontWeight: 600 } : undefined}>{naira(i.totalContribution)}</td>
                     <td className="num">{pct(i.contributionMarginPct)}</td>

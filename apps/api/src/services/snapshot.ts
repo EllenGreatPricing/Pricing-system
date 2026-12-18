@@ -2,6 +2,7 @@ import { ENGINE_VERSION, competitorStats } from '@egf/engine';
 import type { Queryable } from '../db/types';
 import { approvedOverheadRate } from './recalculate';
 import { breakEvenFor, contributionFor, dashboardFor, menuEngineeringFor, salesPerformanceFor } from './analysis';
+import { labourCheck, recipesWithLabour } from './labour';
 
 /**
  * Builds the frozen content of a report: everything a reader needs to see and
@@ -86,6 +87,13 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
     if (r.pricing_set && (r.pricing_stale || r.pricing_errors)) return [`${r.name}: the price is not calculated${reason(r.pricing_errors)}`];
     return [];
   });
+  // Spec 2.3.4: a price must not carry the same wages twice. Until the consultant resolves or
+  // confirms it on the recipe, the report would freeze figures that may count labour twice.
+  for (const r of await recipesWithLabour(q, businessId)) {
+    if ((await labourCheck(q, r.id)).status === 'warning') {
+      blockers.push(`${r.name}: its direct labour may also be in the overhead expenses. Resolve or confirm it on the recipe`);
+    }
+  }
 
   const notIncluded = (
     await q.query<{ name: string }>('SELECT name FROM recipes WHERE business_id = $1 AND archived_at IS NOT NULL ORDER BY lower(name)', [businessId])
@@ -162,6 +170,10 @@ export async function buildReportContent(
   }
   // Phase 3 reports are not held up by an unrelated product that is still being costed;
   // those products are left out of the analysis and named here instead.
-  return { ...base, blockers, warnings: [...costing.warnings, ...costing.blockers], dataStatus: { sales: 'actual', costing: 'current' }, analysis };
+  // Spec 3.3.2, 3.8: costs come from approved recipe versions; a product never approved uses
+  // its draft costing and is marked so, here and on each line.
+  const costBasis = (analysis.contribution as { costBasis?: string } | undefined)?.costBasis
+    ?? (analysis.dashboard as { dataStatus?: { costing?: string } } | undefined)?.dataStatus?.costing ?? 'approved';
+  return { ...base, blockers, warnings: [...costing.warnings, ...costing.blockers], dataStatus: { sales: 'actual', costing: costBasis }, analysis };
 }
 

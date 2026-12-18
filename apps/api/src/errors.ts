@@ -1,10 +1,12 @@
-/** One error shape for every endpoint: { code, message, fields? }. */
+/** One error shape for every endpoint: { code, message, fields?, details? }. */
 export class AppError extends Error {
   constructor(
     public statusCode: number,
     public code: string,
     message: string,
     public fields?: Record<string, string>,
+    /** Structured context the screen needs to resolve the error, such as the records in conflict. */
+    public details?: Record<string, unknown>,
   ) {
     super(message);
   }

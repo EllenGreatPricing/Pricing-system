@@ -7,7 +7,7 @@ import { currency, date, dateTime, naira, pct, pctToRate, plain, rateAsPct, shif
 import { useConfirm } from '../../components/Confirm';
 import { useDocumentTitle } from '../../lib/title';
 import { useUnsavedChanges } from '../../lib/unsaved';
-import { BandDetail, Banner, Button, CalcErrors, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, useToast } from '../../components/ui';
+import { BandDetail, Banner, Button, CalcErrors, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { PriceBar } from '../../components/PriceBar';
 import { MARGIN_STATUS, ReadOnlyNotice, isPositive, opt, trimZeros, useRecalc, useRetire, type Assessment, type Pricing, type Recalculated, type RecipeFull } from './shared';
 import { RecipeEditor } from './RecipeEditor';
@@ -28,6 +28,9 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
   const { mark, cls } = useRecalc();
   const [editing, setEditing] = useState(false);
   const [scaling, setScaling] = useState(false);
+  // Spec 2.3.4: approving a costing whose labour may also be in overhead needs a reason.
+  const [labourConfirm, setLabourConfirm] = useState(false);
+  const [labourNote, setLabourNote] = useState('');
   const navigate = useNavigate();
   const confirmStep = useConfirm();
   const staff = scope.kind === 'staff';
@@ -50,10 +53,17 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
   };
 
   const approve = useMutation({
-    mutationFn: () => api(`/v1/recipes/${recipeId}/approve`, { method: 'POST' }),
+    mutationFn: (labour?: { labourNote: string }) =>
+      api(`/v1/recipes/${recipeId}/approve`, labour ? { body: { confirmLabourNotInOverhead: true, labourNote: labour.labourNote } } : { method: 'POST' }),
     onSuccess: () => {
       toast('Costing approved and saved as a version');
+      setLabourConfirm(false);
+      setLabourNote('');
       refresh();
+    },
+    onError: (e) => {
+      // The check can turn up between loading the page and approving: show the reason form.
+      if (e instanceof ApiError && e.code === 'LABOUR_DOUBLE_COUNT') { refresh(); setLabourConfirm(true); }
     },
   });
 
@@ -84,6 +94,7 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
   const p = r.pricing;
   // U2: approving keeps a permanent version, so it names what is being approved first.
   const askApprove = async () => {
+    if (r.labourCheck?.status === 'warning') { approve.reset(); setLabourConfirm(true); return; }
     const ok = await confirmStep({
       title: r.status !== 'approved' ? 'Approve this costing?' : 'Approve the updated figures?',
       body: 'These figures are saved permanently as the next approved version. Reports use the approved costing.',
@@ -151,7 +162,59 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
       />
       {r.description && <p style={{ maxWidth: '62ch' }}>{r.description}</p>}
       <ReadOnlyNotice scope={scope} />
-      <ErrorBanner error={approve.error} />
+      {staff && r.labourCheck && (
+        <Modal
+          open={labourConfirm}
+          wide
+          onClose={() => setLabourConfirm(false)}
+          title="Is this labour also in overhead?"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setLabourConfirm(false)}>Cancel</Button>
+              <Button busy={approve.isPending} disabled={labourNote.trim().length < 10} onClick={() => approve.mutate({ labourNote: labourNote.trim() })}>
+                Confirm and approve
+              </Button>
+            </>
+          }
+        >
+          <div className="stack">
+            <p>
+              The same wages must not be counted as a direct cost of this product and again as an overhead expense, or the price carries them twice.
+              If they overlap, cancel and remove the labour from the recipe or from the overhead expenses.
+            </p>
+            <div className="row" style={{ alignItems: 'flex-start', gap: 'var(--space-6, 2rem)' }}>
+              <div>
+                <h4>Direct labour in this recipe</h4>
+                <ul>{r.labourCheck.recipeLabour.map((l) => <li key={l.id}>{l.description}: {plain(l.qty)} × {naira(l.unitCost)}</li>)}</ul>
+              </div>
+              <div>
+                <h4>Staff costs in overhead</h4>
+                <ul>
+                  {r.labourCheck.overheadLabour.map((e) => (
+                    <li key={e.id}>{e.description}{e.category ? ` (${e.category})` : ''}, {e.period}{e.monthlyAmount ? `: ${naira(e.monthlyAmount)} a month` : ''}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+            <Field label="Why they are not the same cost" hint="For example: the batch cook is paid per batch and is not on the monthly payroll. Saved in the activity log.">
+              <Textarea rows={3} value={labourNote} onChange={(e) => setLabourNote(e.target.value)} maxLength={1000} />
+            </Field>
+            {approve.error && !(approve.error instanceof ApiError && approve.error.code === 'LABOUR_DOUBLE_COUNT') && <ErrorBanner error={approve.error} />}
+          </div>
+        </Modal>
+      )}
+      {!labourConfirm && !(approve.error instanceof ApiError && approve.error.code === 'LABOUR_DOUBLE_COUNT') && <ErrorBanner error={approve.error} />}
+      {staff && r.labourCheck?.status === 'warning' && (
+        <Banner tone="warn">
+          <strong>Labour may be counted twice.</strong> {r.labourCheck.message}{' '}
+          <Button variant="secondary" size="small" onClick={() => { approve.reset(); setLabourConfirm(true); }}>Review labour</Button>
+        </Banner>
+      )}
+      {staff && r.labourCheck?.status === 'confirmed' && r.labourCheck.confirmation && (
+        <p className="small muted">
+          Labour checked against overhead on {date(r.labourCheck.confirmation.at)}: {r.labourCheck.confirmation.note}
+        </p>
+      )}
       {r.changed_since_approval && (
         <Banner tone="warn">
           An ingredient price or the overhead rate changed after this costing was approved, so the figures below differ from version {r.version_no}.

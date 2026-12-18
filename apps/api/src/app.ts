@@ -72,7 +72,7 @@ export async function buildApp(opts: {
 
   app.setErrorHandler((err: FastifyError & { code?: string }, req, reply) => {
     if (err instanceof AppError) {
-      return reply.code(err.statusCode).send({ code: err.code, message: err.message, ...(err.fields && { fields: err.fields }) });
+      return reply.code(err.statusCode).send({ code: err.code, message: err.message, ...(err.fields && { fields: err.fields }), ...(err.details && { details: err.details }) });
     }
     // Postgres errors surfaced from constraints, triggers and RLS.
     switch (err.code) {

@@ -129,8 +129,7 @@ The fix list's eight questions hold up H3, H4, M1, F1, M10, L1 and H5, plus the 
 - **Price build-up bar** ([PriceBar.tsx](apps/web/src/components/PriceBar.tsx)): shows every price split into direct cost, overhead and profit. A loss is drawn as a hatched segment beyond the price. On the recipe page a price statement sits beneath it: price, less direct cost, less overhead, profit, each as a share of the price, with today's price in a second column when it differs.
 - **Money** is formatted from the API's decimal strings, never through floats ([format.ts](apps/web/src/lib/format.ts)).
 - **Shared costing screens:** the same screens serve staff and clients through a `Scope` ([scope.ts](apps/web/src/lib/scope.ts)). Clients only see the fields they may edit, and the API enforces this anyway.
-- **Sessions:** the access token is kept in memory and the refresh token in localStorage, shared by every tab; tabs take turns to rotate it. A dropped connection no longer signs anyone out. **TODO(security):** move the refresh token to an httpOnly SameSite cookie set by the API.
+- **Sessions:** the access token is kept in memory and the refresh token in an httpOnly, SameSite=Strict cookie set by the API; tabs take turns to rotate it. A dropped connection no longer signs anyone out.
 - **Hosting:** in production the API serves the web build itself when `WEB_DIST` is set, so pages and `/v1` share one origin ([render.md](docs/render.md)).
 - **Known gaps:**
-  - Clients have no list of their own documents after activation.
   - There are no UI tests; the API suites cover the rules.

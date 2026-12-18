@@ -123,6 +123,8 @@ export type Recipe = {
   preparation: string | null;
   notes: string | null;
   changed_since_approval: boolean;
+  /** Spec 2.3.4: staff only. Whether direct labour may also be in the overhead expenses. */
+  labourCheck?: LabourCheck;
   version_no: number;
   status: 'draft' | 'approved';
   ingredient_cost: string | null;
@@ -135,6 +137,14 @@ export type Recipe = {
   calc_errors: { code: string; message: string }[] | null;
   stale: boolean;
   row_version: number;
+};
+
+export type LabourCheck = {
+  status: 'none' | 'clear' | 'warning' | 'confirmed';
+  recipeLabour: { id: string; description: string; qty: string; unitCost: string }[];
+  overheadLabour: { id: string; description: string; category: string | null; period: string; frequency: string; monthlyAmount: string | null }[];
+  confirmation: { by: string; at: string; note: string } | null;
+  message: string | null;
 };
 
 export type RecipeFull = Recipe & {

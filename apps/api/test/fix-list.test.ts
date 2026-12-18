@@ -1036,3 +1036,67 @@ describe('Audit 3: the same labour is not counted as direct cost and overhead (s
     expect(JSON.stringify(sub.body)).toContain('Party jollof: its direct labour may also be in the overhead expenses');
   });
 });
+
+describe('Audit 4: exports survive a restart (durable queue)', () => {
+  const SYS = { role: 'super_admin' as const, actorId: null, businessId: null };
+  const sql = (text: string, params: unknown[] = []) => withContext(h.db, SYS, async (q) => (await q.query(text, params)).rows);
+  /** A job row as the API writes it, without waking any worker: as if the server stopped right after. */
+  const pending = async (extra = '', requestedBy?: string) => {
+    const client = (await sql('SELECT id FROM client_accounts WHERE business_id = $1', [A.id]))[0].id;
+    return (await sql(
+      `INSERT INTO export_jobs (business_id, requested_by_type, requested_by, audience, format${extra ? ', status, attempts, locked_until, locked_by' : ''})
+       VALUES ($1, 'client', $2, 'client', 'json'${extra}) RETURNING id`, [A.id, requestedBy ?? client]))[0].id as string;
+  };
+  const job = async (id: string) => (await sql('SELECT status, attempts, error, locked_until, storage_key FROM export_jobs WHERE id = $1', [id]))[0];
+
+  it('a job queued before a restart runs when a worker starts, and the client can download it', async () => {
+    const id = await pending();
+    await h.deps.queue.drain();
+    expect(await job(id)).toMatchObject({ status: 'done', attempts: 1, error: null });
+    const status = await h.call('GET', `/v1/me/exports/${id}`, { token: A.clientToken });
+    expect(status.body.url).toBeTruthy();
+  });
+
+  it('a job held by a server that died is taken over once its lease runs out, but not before', async () => {
+    const dead = await pending(", 'running', 1, now() - interval '1 minute', 'dead-box'");
+    const live = await pending(", 'running', 1, now() + interval '10 minutes', 'other-box'");
+    await h.deps.queue.drain();
+    expect(await job(dead)).toMatchObject({ status: 'done', attempts: 2 });
+    expect(await job(live)).toMatchObject({ status: 'running', attempts: 1 });
+    await sql('UPDATE export_jobs SET status = $2, locked_until = NULL WHERE id = $1', [live, 'failed']);
+  });
+
+  it('a failing job is retried with a delay, then marked failed after three attempts', async () => {
+    const { JobQueue, MAX_ATTEMPTS } = await import('../src/services/jobs');
+    const broken = { ...h.deps.storage, put: async () => { throw new Error('storage unavailable'); } };
+    const worker = new JobQueue(h.db, broken);
+    const id = await pending();
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      await worker.drain();
+      const j = await job(id);
+      expect(j.attempts).toBe(attempt);
+      expect(j.error).toContain('storage unavailable');
+      if (attempt < MAX_ATTEMPTS) {
+        expect(j.status).toBe('queued');
+        expect(new Date(j.locked_until).getTime()).toBeGreaterThan(Date.now()); // waiting before the next try
+        await sql(`UPDATE export_jobs SET locked_until = now() - interval '1 second' WHERE id = $1`, [id]);
+      } else {
+        expect(j.status).toBe('failed');
+      }
+    }
+    await worker.stop();
+  });
+
+  it('a staff export is not delivered once the requester has been deactivated', async () => {
+    const leaver = await h.createStaff('consultant', 'export-leaver@staff.test');
+    await h.call('PUT', `${B()}/assignment`, { token: h.superToken, body: { consultantId: leaver.id } });
+    const id = (await sql(
+      `INSERT INTO export_jobs (business_id, requested_by_type, requested_by, audience, format) VALUES ($1, 'staff', $2, 'staff', 'json') RETURNING id`,
+      [A.id, leaver.id]))[0].id;
+    expect((await h.call('POST', `/v1/staff/${leaver.id}/deactivate`, { token: h.superToken })).status).toBe(200);
+    await h.deps.queue.drain();
+    expect(await job(id)).toMatchObject({ status: 'failed', attempts: 1, storage_key: null });
+    expect((await job(id)).error).toMatch(/no longer active/);
+    await h.call('PUT', `${B()}/assignment`, { token: h.superToken, body: { consultantId: consultant.id } });
+  });
+});

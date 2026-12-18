@@ -1,15 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppDeps } from '../app';
-import { contextRole, actorId, route } from '../guard';
+import { route } from '../guard';
 import { audit } from '../lib/audit';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
-import { runExport } from '../services/export';
 import { notFound } from '../errors';
 import { z } from 'zod';
 import { parse } from '../lib/validate';
 import { effectiveLicenceSql } from '../lib/engagement';
 
-export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: AppDeps) {
+export function meRoutes(app: FastifyInstance, { storage, queue, config }: AppDeps) {
   route(app, 'GET', '/v1/me', { auth: 'staff_or_client', clientGate: 'none' }, async (req) => {
     const a = req.actor;
     if (a.kind === 'staff') {
@@ -52,8 +51,8 @@ export function meRoutes(app: FastifyInstance, { db, storage, queue, config }: A
       await audit(q, { ...a, businessId: req.businessId, action: 'export.request', entity: 'export_jobs', entityId: j.id, after: { format } });
       return j;
     });
-    const ctx = { role: contextRole(req.actor), actorId: actorId(req.actor), businessId: req.businessId };
-    queue.enqueue(runExport(db, storage, ctx, job.id, audience, format));
+    // The committed row is the queue entry (services/jobs.ts); this only saves waiting for the next poll.
+    queue.wake();
     return job;
   }
 

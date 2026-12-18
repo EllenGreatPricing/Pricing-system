@@ -104,7 +104,7 @@ Test suites:
 | Report output | Print or save as PDF from the browser, and a CSV spreadsheet download. A server-generated PDF file is not built |
 | Hosted database and file storage | Ready for Supabase: hardening migration, verified TLS, a private-bucket storage driver and a setup check ([supabase.md](docs/supabase.md)). Tested locally; not yet run against a live project |
 | Mailer | SMTP mailer chosen by `MAIL_DRIVER` (`smtp`, `outbox` or `off`); production refuses to start without a choice. Each email records whether it was delivered, and screens show the link to pass on by hand when it was not. The provider and sender address are still to be chosen |
-| Job queue | In-process `JobQueue`; an export interrupted by a restart is marked failed at start-up |
+| Job queue | Durable, in Postgres: the `export_jobs` row is the queue entry, claimed under a 15-minute lease with `FOR UPDATE SKIP LOCKED` ([jobs.ts](apps/api/src/services/jobs.ts)). Survives restarts and deploys, is safe with several instances, and retries a failed export up to 3 times |
 | Backup schedule, restore test, hosting | Procedure written ([recovery-and-backup.md](docs/recovery-and-backup.md)); not yet set up or run on a host |
 | In-app notifications, licence expiry reminders | Done (fix list M9): staff notifications page; licence reminders 30, 14, 7 and 1 days before expiry and on the day, in-app to the team and by email to the client |
 | Fix list of 11 Dec 2026 | Phases 0 to 6 done (see the commits on `fix-list`). Phase 7 waits on the decisions below |

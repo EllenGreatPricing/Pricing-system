@@ -9,7 +9,7 @@ import { registerGuard, route } from './guard';
 import { AppError } from './errors';
 import { createStorage, type Storage } from './lib/storage';
 import { createMailer, type Mailer } from './lib/mailer';
-import { JobQueue } from './services/export';
+import { JobQueue } from './services/jobs';
 import { authRoutes } from './routes/auth';
 import { staffRoutes } from './routes/staff';
 import { businessRoutes } from './routes/businesses';
@@ -49,14 +49,17 @@ export async function buildApp(opts: {
     trustProxy: opts.config.TRUST_PROXY as FastifyServerOptions['trustProxy'] & boolean,
   };
   const app = Fastify(serverOptions);
+  const storage = opts.storage ?? createStorage(opts.config);
   const deps: AppDeps = {
     config: opts.config,
     db: opts.db,
     tokens: new TokenService(opts.config.JWT_SECRET),
     mailer: opts.mailer ?? createMailer(opts.config, { info: (m) => app.log.info(m), error: (o, m) => app.log.error(o, m) }),
-    storage: opts.storage ?? createStorage(opts.config),
-    queue: new JobQueue((err) => app.log.error({ err }, 'background job failed')),
+    storage,
+    queue: new JobQueue(opts.db, storage, (err) => app.log.error({ err }, 'background job failed')),
   };
+  // Finish the job in hand before the database closes; queued jobs wait for the next start.
+  app.addHook('onClose', async () => { await deps.queue.stop(); });
 
   await app.register(helmet);
   if (opts.rateLimit ?? opts.config.NODE_ENV !== 'test') {

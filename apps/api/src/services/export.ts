@@ -3,28 +3,6 @@ import { withContext, type DbContext } from '../db/context';
 import type { Storage } from '../lib/storage';
 import { toCsv } from '../lib/csv';
 
-/**
- * Minimal in-process job queue. Bulk work and exports go through it; ordinary
- * recalculation does not (it runs synchronously). Swap for a durable queue
- * (pg-boss, BullMQ, a managed queue) before production traffic.
- */
-export class JobQueue {
-  private running = new Set<Promise<void>>();
-  constructor(private onError: (err: unknown) => void = () => {}) {}
-
-  enqueue(fn: () => Promise<void>) {
-    const p: Promise<void> = Promise.resolve()
-      .then(fn)
-      .catch(this.onError)
-      .finally(() => this.running.delete(p));
-    this.running.add(p);
-  }
-
-  async drain() {
-    while (this.running.size) await Promise.all([...this.running]);
-  }
-}
-
 /** Everything a business holds, for the staff export. Rows are limited to the tenant by RLS. */
 const STAFF_TABLES = [
   'licences', 'submissions', 'documents', 'ingredients', 'ingredient_prices', 'recipes', 'recipe_lines',
@@ -96,45 +74,35 @@ async function collect(q: Queryable, businessId: string, audience: 'staff' | 'cl
   return tables;
 }
 
-export function runExport(db: Database, storage: Storage, ctx: DbContext, jobId: string, audience: 'staff' | 'client', format: 'json' | 'csv' = 'json') {
-  const businessId = ctx.businessId!;
-  return async () => {
-    try {
-      await withContext(db, ctx, (q) => q.query(`UPDATE export_jobs SET status = 'running' WHERE id = $1`, [jobId]));
-      const tables = await withContext(db, ctx, (q) => collect(q, businessId, audience));
-      const base = `businesses/${businessId}/exports/${jobId}`;
-      let key: string | null = null;
-      let files: { table: string; key: string; rows: number }[] | null = null;
-      if (format === 'csv') {
-        files = [];
-        for (const [table, rows] of Object.entries(tables)) {
-          const fileKey = `${base}/${table}.csv`;
-          await storage.put(fileKey, Buffer.from(toCsv(rows, audience === 'client' && CLIENT_EXPORT[table] ? CLIENT_EXPORT[table]!.columns : undefined)));
-          files.push({ table, key: fileKey, rows: rows.length });
-        }
-      } else {
-        const { business, ...rest } = tables;
-        key = `${base}.json`;
-        await storage.put(key, Buffer.from(JSON.stringify({ exportedAt: new Date().toISOString(), audience, data: { business: business?.[0] ?? null, ...rest } }, null, 2)));
-      }
-      await withContext(db, ctx, (q) =>
-        q.query(`UPDATE export_jobs SET status = 'done', storage_key = $2, files = $3, completed_at = now() WHERE id = $1`, [jobId, key, files ? JSON.stringify(files) : null]),
-      );
-    } catch (err) {
-      await withContext(db, ctx, (q) =>
-        q.query(`UPDATE export_jobs SET status = 'failed', error = $2 WHERE id = $1`, [jobId, String(err).slice(0, 500)]),
-      );
-      throw err;
-    }
-  };
-}
+/** The queue entry, as services/jobs.ts claims it. */
+export type ExportJob = {
+  id: string; business_id: string; requested_by_type: 'staff' | 'client'; requested_by: string;
+  audience: 'staff' | 'client'; format: 'json' | 'csv'; attempts: number;
+};
 
-/**
- * Jobs run in this process, so one that was queued or running when the server stopped will
- * never finish. Called at start-up: they are marked failed and the user can ask again.
- */
-export async function failInterruptedExports(db: Database): Promise<number> {
-  return withContext(db, { role: 'super_admin', actorId: null, businessId: null }, async (q) =>
-    (await q.query(`UPDATE export_jobs SET status = 'failed', error = 'Interrupted when the server restarted. Request the export again.' WHERE status IN ('queued', 'running')`)).rowCount,
+/** Builds the export file(s) for a claimed job. Failures are left to the queue to retry or record. */
+export async function runExport(db: Database, storage: Storage, ctx: DbContext, job: ExportJob) {
+  const { id: jobId, audience, format } = job;
+  const businessId = ctx.businessId!;
+  const tables = await withContext(db, ctx, (q) => collect(q, businessId, audience));
+  const base = `businesses/${businessId}/exports/${jobId}`;
+  let key: string | null = null;
+  let files: { table: string; key: string; rows: number }[] | null = null;
+  if (format === 'csv') {
+    files = [];
+    for (const [table, rows] of Object.entries(tables)) {
+      const fileKey = `${base}/${table}.csv`;
+      await storage.put(fileKey, Buffer.from(toCsv(rows, audience === 'client' && CLIENT_EXPORT[table] ? CLIENT_EXPORT[table]!.columns : undefined)));
+      files.push({ table, key: fileKey, rows: rows.length });
+    }
+  } else {
+    const { business, ...rest } = tables;
+    key = `${base}.json`;
+    await storage.put(key, Buffer.from(JSON.stringify({ exportedAt: new Date().toISOString(), audience, data: { business: business?.[0] ?? null, ...rest } }, null, 2)));
+  }
+  await withContext(db, ctx, (q) =>
+    q.query(
+      `UPDATE export_jobs SET status = 'done', storage_key = $2, files = $3, completed_at = now(), error = NULL, locked_until = NULL, locked_by = NULL WHERE id = $1`,
+      [jobId, key, files ? JSON.stringify(files) : null]),
   );
 }

@@ -145,7 +145,9 @@ export function Team() {
                       {!isSuper && !inactive && m.totp_enabled && (
                         <Button variant="ghost" size="small" onClick={() => { if (confirm(`Reset two-step sign-in for ${m.full_name}? Use this when they have lost their authenticator. They are signed out and set it up again at next sign-in.`)) act.mutate({ m, action: 'reset-2fa' }); }}>Reset two-step</Button>
                       )}
-                      {!isSuper && !inactive && !m.last_login_at && (
+                      {/* A SuperAdmin added by the database owner (020) gets their first password this way too,
+                          but only until they have signed in; after that, nobody else can reset it here. */}
+                      {!inactive && !m.last_login_at && (
                         <Button variant="ghost" size="small" busy={sendLink.isPending && sendLink.variables?.id === m.id} onClick={() => sendLink.mutate(m)}>New set-password link</Button>
                       )}
                       {!isSuper && !inactive && (

@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { missingMigrations } from '../src/db/schema-check';
 import { footer } from '../src/lib/mailer';
+import { seedSuperAdmin } from '../src/db/seed';
+import { PASSWORD } from './helpers';
 import { setup, teardown, type Harness } from './helpers';
 
 let h: Harness;
@@ -141,5 +143,21 @@ describe('email from a no-reply address', () => {
   it('ends every email with where to get help', () => {
     expect(footer('pricing@ellengreat.com')).toContain('This address does not receive replies. For help, contact pricing@ellengreat.com.');
     expect(footer(undefined)).toContain('contact your Ellen Great Consulting consultant');
+  });
+});
+
+describe('a second SuperAdmin added by the database owner (020)', () => {
+  it('gets a first set-password link from the Team page, and once signed in nobody else can reset it', async () => {
+    const email = 'pricing@ellengreat.test';
+    const s = await seedSuperAdmin(h.db, email, 'Ellen Great Consulting', `unusable-${Date.now()}-password`);
+    const link = await h.call('POST', `/v1/staff/${s.id}/password-link`, { token: h.superToken });
+    expect(link.status).toBe(200);
+    const reset = await h.call('POST', '/v1/auth/password/reset', { body: { token: h.lastTokenFor(email), password: PASSWORD } });
+    expect(reset.status).toBe(204);
+    const token = await h.staffLogin(email);
+    expect(token).toBeTruthy();
+    const again = await h.call('POST', `/v1/staff/${s.id}/password-link`, { token: h.superToken });
+    expect(again.status).toBe(403);
+    expect(again.body.message).toContain('Forgot password');
   });
 });

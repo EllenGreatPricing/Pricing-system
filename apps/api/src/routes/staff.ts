@@ -88,9 +88,14 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
   route(app, 'POST', '/v1/staff/:id/password-link', SUPER, async (req) => {
     const { id } = req.params as { id: string };
     return req.tx(async (q) => {
-      const target = (await q.query('SELECT id, email, status FROM staff_accounts WHERE id = $1', [id])).rows[0];
+      const target = (await q.query('SELECT id, email, status, role, last_login_at FROM staff_accounts WHERE id = $1', [id])).rows[0];
       if (!target) throw notFound('Staff account');
       if (target.status !== 'active') throw conflict('Reactivate this account before sending a link', 'INVALID_TRANSITION');
+      // A new SuperAdmin (added by the database owner) is given a first password this way. Once they have
+      // signed in, their password is theirs alone: they use "Forgot password", or the recovery procedure.
+      if (target.role === 'super_admin' && target.last_login_at) {
+        throw forbidden('This SuperAdmin has already signed in. They can use "Forgot password" on the staff sign-in page.');
+      }
       const token = await createPasswordToken(q, 'staff', id, 72);
       const url = `${staffBaseUrl(config)}/reset-password?token=${token}&for=staff`;
       const mail = await sendEmail(q, mailer, { to: target.email, template: 'password_reset', subject: 'Set your password', text: `Set your password: ${url} (valid for 72 hours)` });

@@ -151,6 +151,20 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
         await notifyStaff(q, { event: existing?.status === 'correction_requested' ? 'correction_submitted' : 'information_submitted', businessId: req.businessId!,
           audience: ['team'], payload: { section, sectionTitle: form.title } });
+        // Spec 1.16 "information submission received": one confirmation to the client once every
+        // section is in (and again after a requested correction), not one email per section.
+        if (counts.submitted >= SECTIONS.length) {
+          const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+          if (b?.contact_email) {
+            await sendEmail(q, mailer, {
+              to: b.contact_email, template: 'submission_received', subject: `We have your information for ${b.business_name}`,
+              text: existing?.status === 'correction_requested'
+                ? `Thank you. We have received your corrected "${form.title}" section. Your consultant will review it and contact you if anything else is needed.`
+                : 'Thank you. We have received all your onboarding information. Your consultant will review it and contact you if anything else is needed.',
+              businessId: req.businessId, payload: { section },
+            });
+          }
+        }
       }
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: body.submit ? 'submission.submit' : 'submission.save', entity: 'submissions', entityId: row.id });
       return row;

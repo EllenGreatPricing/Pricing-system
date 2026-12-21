@@ -7,7 +7,7 @@ import { withContext } from '../db/context';
 import type { Queryable } from '../db/types';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ACCOUNT_MAX_FAILED_LOGINS, hashPassword, LOCK_MINUTES, MAX_FAILED_LOGINS, passwordSchema, verifyPassword } from '../auth/passwords';
-import { consumeRefreshToken, issueRefreshToken, revokeRefreshToken, SESSION_MAX_DAYS } from '../auth/tokens';
+import { consumeRefreshToken, issueRefreshToken, limitSessions, revokeRefreshToken, SESSION_MAX_DAYS } from '../auth/tokens';
 import { isSealed, openSecret, sealSecret } from '../lib/secretbox';
 import { newTotpSecret, otpauthUrl, verifyTotp } from '../auth/totp';
 import { audit } from '../lib/audit';
@@ -209,10 +209,13 @@ export function authRoutes(app: FastifyInstance, deps: AppDeps) {
       }
       await q.query('UPDATE client_accounts SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1', [c.id]);
       await clearedLogin(q, 'client', c.id, req.ip);
-      await audit(q, { actorType: 'client', actorId: c.id, businessId: c.business_id, action: 'client.login', ip: req.ip });
+      const refreshToken = await issueRefreshToken(q, 'client', c.id);
+      // Spec 1.4 (8): one account for one business, on a limited number of devices at once.
+      const ended = await limitSessions(q, 'client', c.id, config.CLIENT_MAX_SESSIONS);
+      await audit(q, { actorType: 'client', actorId: c.id, businessId: c.business_id, action: 'client.login', ip: req.ip, ...(ended ? { after: { sessionsEnded: ended } } : {}) });
       return {
         accessToken: await tokens.signAccess({ typ: 'client', sub: c.id, bid: c.business_id }),
-        refreshToken: await issueRefreshToken(q, 'client', c.id),
+        refreshToken,
       };
     }));
     setRefresh(reply, 'client', refreshToken);

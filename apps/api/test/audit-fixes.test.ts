@@ -77,6 +77,24 @@ describe('security defects', () => {
     expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(rotated) })).status).toBe(401);
   });
 
+  it('spec 1.4: a client account is signed in on at most three devices; the oldest is ended, not the whole account', async () => {
+    const S = await h.activeBusiness('Shared Login Cafe', null);
+    const login = () => h.call('POST', '/v1/auth/client/login', { body: { email: S.email, password: PASSWORD } });
+    // activeBusiness signed in once already; three more sign-ins make four.
+    const first = await login();
+    const second = await login();
+    const third = await login();
+    const fourth = await login();
+    // The two oldest sessions (activeBusiness's and `first`) are over; the device is told why.
+    const evicted = await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(first) });
+    expect(evicted.status).toBe(401);
+    expect(evicted.body.message).toMatch(/another device/);
+    // Ending them is not treated as token theft: the three newest sessions still work.
+    for (const s of [second, third, fourth]) expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(s) })).status).toBe(200);
+    const log = (await h.call('GET', `/v1/audit?business_id=${S.id}&action=client.login`, { token: h.superToken })).body.items;
+    expect(log.some((e: any) => e.after?.sessionsEnded >= 1)).toBe(true);
+  });
+
   it('a session ends after the idle window', async () => {
     const login = await h.call('POST', '/v1/auth/client/login', { body: { email: A.email, password: PASSWORD } });
     await h.db.execAsOwner(`UPDATE refresh_tokens SET expires_at = now() - interval '1 minute' WHERE revoked_at IS NULL`);

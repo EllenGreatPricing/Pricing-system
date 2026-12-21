@@ -52,6 +52,9 @@ const schema = z.object({
   // Key that encrypts authenticator secrets before they are stored. Falls back to one derived from JWT_SECRET.
   // Changing either without re-encrypting makes every member of staff enrol their authenticator again.
   TOTP_ENC_KEY: z.string().min(32).optional(),
+  // Spec 1.4 (8): devices a client account may be signed in on at once. A sign-in past the limit
+  // ends the oldest session. 0 turns the limit off.
+  CLIENT_MAX_SESSIONS: z.coerce.number().int().min(0).max(50).default(3),
   // Shown on error screens and in emails: who a user should contact for help.
   SUPPORT_CONTACT: z.string().max(200).optional(),
 });

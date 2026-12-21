@@ -107,6 +107,7 @@ Test suites:
 | Job queue | Durable, in Postgres: the `export_jobs` row is the queue entry, claimed under a 15-minute lease with `FOR UPDATE SKIP LOCKED` ([jobs.ts](apps/api/src/services/jobs.ts)). Survives restarts and deploys, is safe with several instances, and retries a failed export up to 3 times |
 | Backup schedule, restore test, hosting | Procedure written ([recovery-and-backup.md](docs/recovery-and-backup.md)); not yet set up or run on a host |
 | In-app notifications, licence expiry reminders | Done (fix list M9): staff notifications page; licence reminders 30, 14, 7 and 1 days before expiry and on the day, in-app to the team and by email to the client |
+| End-to-end audit (21 Dec 2026) | [journey.test.ts](apps/api/test/journey.test.ts) takes one client through the whole specification in order, with its worked figures: registration, onboarding, correction, activation, costing, overhead, pricing, rounding, competitors, the client's own price change, sales, contribution, break-even, menu engineering, dashboard, report approval and release, revision, suspension, archive, export and the audit trail |
 | Fix list of 11 Dec 2026 | Phases 0 to 6 done (see the commits on `fix-list`). Phase 7 waits on the decisions below |
 
 ### Waiting on Ellen Great Consulting
@@ -118,6 +119,7 @@ The fix list's eight questions hold up H3, H4, M1, F1, M10, L1 and H5, plus the 
 - **Client-editable fields.** Narrower than specification 1.5 in three places (ingredient name, units and yield; expenses; target margin). See [permissions.md](docs/permissions.md).
 - **Access when suspended or expired.** A suspended or lapsed client can still read and export.
 - **Hiding work in progress.** After activation a client sees draft recipes as well as approved ones.
+- **Devices per client account.** Spec 1.4 asks for restrictions against account sharing. A client account can be signed in on 3 devices at once (`CLIENT_MAX_SESSIONS`); a fourth sign-in ends the oldest session. Confirm the number.
 
 ## Front end notes
 

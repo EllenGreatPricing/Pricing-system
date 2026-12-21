@@ -19,6 +19,7 @@ The service is described in [render.yaml](../render.yaml):
 | `APP_BASE_URL`, `API_BASE_URL` | The client portal's public address, such as `https://ellen-great-pricing.onrender.com`, or the custom domain once added |
 | `STAFF_BASE_URL` | Optional. The staff console's own address, such as `https://staff.ellengreat.com`. See below |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | From the Supabase project |
+| `CLIENT_MAX_SESSIONS` | Optional, default 3. Devices a client account may be signed in on at once (spec 1.4); 0 turns the limit off |
 
 When the service runs in production it refuses to start with development secrets or the embedded database.
 

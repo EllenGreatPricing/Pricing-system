@@ -36,3 +36,6 @@ Thumbs.db
 
 # Design-review screenshots are regenerated on demand
 .impeccable/review/
+
+# One-off SQL for the hosted database; not part of the code.
+RUN-IN-SUPABASE.sql

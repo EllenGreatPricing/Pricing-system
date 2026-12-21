@@ -24,7 +24,7 @@ npm test               # engine + API suites
 npm run typecheck
 ```
 
-Staff log in with email and password, then a TOTP code. The first login returns an enrolment secret.
+Staff sign in at `/staff/login` with email and password, then a TOTP code; the first sign-in returns an enrolment secret. Business owners sign in at `/login`. The two never share a page, and with `STAFF_BASE_URL` set they are on separate addresses ([render.md](docs/render.md#separate-addresses-for-staff-and-clients)).
 
 ### Click through it with demo data
 
@@ -101,12 +101,13 @@ Test suites:
 | Phase 3 API: sales (import without double counting, corrections), sales performance, contribution, break-even for a product or the business with what-if inputs, menu engineering with observations, dashboard, Phase 3 reports | Done |
 | Web front end: staff console, client portal, onboarding forms | Done, and loaded per area. Smoke-tested in a browser. No automated UI tests yet |
 | Excel import (ingredients, sales) | Done in the browser for `.xlsx`; the first sheet is read |
-| Report output | Print or save as PDF from the browser, and a CSV spreadsheet download. A server-generated PDF file is not built |
+| Report output | PDF made on the server from the frozen report ([report-pdf.ts](apps/api/src/services/report-pdf.ts), pdfmake on a worker thread, no headless browser), marked "not released" until it is; clients get the released version only. Also a CSV spreadsheet and browser print. Costing reports carry the spec 2.10.2 contents (ingredient register, overhead basis with its expenses, competitor records and price comparison); costing, pricing and profitability reports each show their own sections, a summary shows all |
 | Hosted database and file storage | Ready for Supabase: hardening migration, verified TLS, a private-bucket storage driver and a setup check ([supabase.md](docs/supabase.md)). Tested locally; not yet run against a live project |
 | Mailer | SMTP mailer chosen by `MAIL_DRIVER` (`smtp`, `outbox` or `off`); production refuses to start without a choice. Each email records whether it was delivered, and screens show the link to pass on by hand when it was not. The provider and sender address are still to be chosen |
 | Job queue | Durable, in Postgres: the `export_jobs` row is the queue entry, claimed under a 15-minute lease with `FOR UPDATE SKIP LOCKED` ([jobs.ts](apps/api/src/services/jobs.ts)). Survives restarts and deploys, is safe with several instances, and retries a failed export up to 3 times |
 | Backup schedule, restore test, hosting | Procedure written ([recovery-and-backup.md](docs/recovery-and-backup.md)); not yet set up or run on a host |
 | In-app notifications, licence expiry reminders | Done (fix list M9): staff notifications page; licence reminders 30, 14, 7 and 1 days before expiry and on the day, in-app to the team and by email to the client |
+| End-to-end audit (21 Dec 2026) | [journey.test.ts](apps/api/test/journey.test.ts) takes one client through the whole specification in order, with its worked figures: registration, onboarding, correction, activation, costing, overhead, pricing, rounding, competitors, the client's own price change, sales, contribution, break-even, menu engineering, dashboard, report approval and release, revision, suspension, archive, export and the audit trail |
 | Fix list of 11 Dec 2026 | Phases 0 to 6 done (see the commits on `fix-list`). Phase 7 waits on the decisions below |
 
 ### Waiting on Ellen Great Consulting
@@ -118,6 +119,7 @@ The fix list's eight questions hold up H3, H4, M1, F1, M10, L1 and H5, plus the 
 - **Client-editable fields.** Narrower than specification 1.5 in three places (ingredient name, units and yield; expenses; target margin). See [permissions.md](docs/permissions.md).
 - **Access when suspended or expired.** A suspended or lapsed client can still read and export.
 - **Hiding work in progress.** After activation a client sees draft recipes as well as approved ones.
+- **Devices per client account.** Spec 1.4 asks for restrictions against account sharing. A client account can be signed in on 3 devices at once (`CLIENT_MAX_SESSIONS`); a fourth sign-in ends the oldest session. Confirm the number.
 
 ## Front end notes
 

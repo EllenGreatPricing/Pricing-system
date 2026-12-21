@@ -42,14 +42,14 @@ export function StaffLayout() {
   const unread = useUnreadCount(kind === 'staff');
   const businessId = useMatch('/staff/businesses/:businessId/*')?.params.businessId;
 
-  if (kind !== 'staff') return <Navigate to="/login" replace />;
+  if (kind !== 'staff') return <Navigate to="/staff/login" replace />;
   if (me.error) return <div className="main"><ErrorBanner error={me.error} /></div>;
   if (!me.data) return <div className="main"><Loading /></div>;
 
   const signOut = async () => {
     await endSession();
     qc.clear();
-    navigate('/login', { replace: true });
+    navigate('/staff/login', { replace: true });
   };
 
   const sections: NavSection[] = [

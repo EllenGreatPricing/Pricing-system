@@ -77,6 +77,24 @@ describe('security defects', () => {
     expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(rotated) })).status).toBe(401);
   });
 
+  it('spec 1.4: a client account is signed in on at most three devices; the oldest is ended, not the whole account', async () => {
+    const S = await h.activeBusiness('Shared Login Cafe', null);
+    const login = () => h.call('POST', '/v1/auth/client/login', { body: { email: S.email, password: PASSWORD } });
+    // activeBusiness signed in once already; three more sign-ins make four.
+    const first = await login();
+    const second = await login();
+    const third = await login();
+    const fourth = await login();
+    // The two oldest sessions (activeBusiness's and `first`) are over; the device is told why.
+    const evicted = await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(first) });
+    expect(evicted.status).toBe(401);
+    expect(evicted.body.message).toMatch(/another device/);
+    // Ending them is not treated as token theft: the three newest sessions still work.
+    for (const s of [second, third, fourth]) expect((await h.call('POST', '/v1/auth/client/refresh', { headers: refreshCookie(s) })).status).toBe(200);
+    const log = (await h.call('GET', `/v1/audit?business_id=${S.id}&action=client.login`, { token: h.superToken })).body.items;
+    expect(log.some((e: any) => e.after?.sessionsEnded >= 1)).toBe(true);
+  });
+
   it('a session ends after the idle window', async () => {
     const login = await h.call('POST', '/v1/auth/client/login', { body: { email: A.email, password: PASSWORD } });
     await h.db.execAsOwner(`UPDATE refresh_tokens SET expires_at = now() - interval '1 minute' WHERE revoked_at IS NULL`);
@@ -372,6 +390,146 @@ describe('reports', () => {
     expect(old.body.content.observations).toBe('Keep Stew on the board.');
     const log = await h.call('GET', `/v1/audit?business_id=${A.id}&entity=reports`, { token: h.superToken });
     expect(log.body.items.some((e: any) => e.action === 'report.view' && e.actor_type === 'client')).toBe(true);
+  });
+});
+
+describe('PDF reports (spec 3.7)', () => {
+  const pdf = (path: string, token: string) => h.call('GET', path, { token });
+  const isPdf = (r: any) => r.status === 200 && r.raw.headers['content-type'] === 'application/pdf' && r.raw.rawPayload.subarray(0, 5).toString() === '%PDF-';
+  const pages = (r: any) => Number(/\/Type \/Pages[\s\S]*?\/Count (\d+)/.exec(r.raw.rawPayload.toString('latin1'))?.[1] ?? 0);
+
+  it('every report type renders to a PDF from its frozen content, marked as not released until it is', async () => {
+    // An earlier test leaves an uncosted recipe, which rightly blocks a costing report: retire it.
+    const empty = (await h.call('GET', `/v1/businesses/${A.id}/recipes`, { token: h.superToken })).body.items.find((r: any) => r.name === 'Empty');
+    if (empty) expect((await h.call('POST', `/v1/recipes/${empty.id}/retire`, { token: h.superToken })).status).toBe(200);
+    const types = ['costing', 'pricing', 'profitability', 'summary', 'sales_performance', 'product_profitability', 'break_even', 'menu_engineering', 'dashboard'];
+    for (const type of types) {
+      const rep = await h.call('POST', '/v1/reports', { token: h.superToken, body: { businessId: A.id, type, title: `PDF ${type}`, period: '2026-10', observations: 'Raise the stew price by ₦200.' } });
+      expect(rep.status, type).toBe(201);
+      // A draft has nothing frozen yet.
+      expect((await pdf(`/v1/reports/${rep.body.id}/pdf`, h.superToken)).status, type).toBe(409);
+      const sub = await h.call('POST', `/v1/reports/${rep.body.id}/submit`, { token: h.superToken });
+      expect(sub.status, `${type} ${JSON.stringify(sub.body)}`).toBe(200);
+      const res = await pdf(`/v1/reports/${rep.body.id}/pdf`, h.superToken);
+      expect(isPdf(res), type).toBe(true);
+      expect(pages(res), type).toBeGreaterThan(0);
+      expect(res.raw.headers['content-disposition']).toContain(`PDF ${type} v1.pdf`);
+    }
+  });
+
+  it('the document carries the frozen figures, the currency and a draft marking', async () => {
+    const { reportDocument } = await import('../src/services/report-pdf');
+    const rep = (await h.call('GET', `/v1/businesses/${A.id}/reports?limit=50`, { token: h.superToken })).body.items.find((r: any) => r.title === 'PDF product_profitability');
+    const full = (await h.call('GET', `/v1/reports/${rep.id}`, { token: h.superToken })).body;
+    const doc = JSON.stringify(reportDocument(full, { timeZone: 'Africa/Lagos', audience: 'staff' }));
+    expect(doc).toContain('Stew');
+    expect(doc).toContain('₦');
+    expect(doc).toContain('NOT RELEASED');
+    expect(doc).toContain('Raise the stew price by ₦200.');
+    expect(doc).toContain('Product profitability');
+    const stew = full.content.analysis.contribution.items.find((i: any) => i.name === 'Stew');
+    expect(doc).toContain(`₦${Number(stew.totalContribution).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  });
+
+  it('costing reports carry the spec 2.10.2 contents, and each type shows its own sections', async () => {
+    const { reportDocument } = await import('../src/services/report-pdf');
+    const list = (await h.call('GET', `/v1/businesses/${A.id}/reports?limit=50`, { token: h.superToken })).body.items;
+    const docOf = async (type: string, edit?: (c: any) => void) => {
+      const full = (await h.call('GET', `/v1/reports/${list.find((r: any) => r.title === `PDF ${type}`).id}`, { token: h.superToken })).body;
+      edit?.(full.content);
+      return { content: full.content, doc: JSON.stringify(reportDocument(full, { timeZone: 'Africa/Lagos', audience: 'staff' })) };
+    };
+
+    const summary = await docOf('summary');
+    const c = summary.content;
+    expect(c.layout).toBe(2);
+    // Overhead: the period's months, the operating expenses behind them and the assumptions.
+    expect(c.overhead.assessment_period).toBe('2026-08..2026-09');
+    expect(c.overhead.months.map((m: any) => m.period)).toEqual(['2026-08', '2026-09']);
+    expect(c.overhead.expenses.length).toBeGreaterThan(0);
+    expect(c.overhead.expenses[0]).toHaveProperty('total');
+    // Competitors: every record, and each of the client's prices against the average (spec 2.7.4).
+    const stewRow = c.recipes.find((r: any) => r.name === 'Stew');
+    expect(stewRow.competitors.records.length).toBeGreaterThan(0);
+    expect(stewRow.competitors.comparison.map((x: any) => x.kind)).toEqual(['current', 'suggested', 'proposed']);
+    const suggested = stewRow.competitors.comparison.find((x: any) => x.kind === 'suggested');
+    expect(suggested.position).toMatch(/below|at|above/);
+    for (const heading of ['Ingredient costing', 'Usable unit cost', 'Operating expense', 'Rent paid yearly', 'Competitor benchmarking', 'Against the average', 'Target profit margin', 'Food cost']) {
+      expect(summary.doc, heading).toContain(heading);
+    }
+
+    const costing = (await docOf('costing')).doc;
+    expect(costing).toContain('Ingredient costing');
+    expect(costing).toContain('Operating expense');
+    expect(costing).toContain('Direct cost per saleable unit');
+    expect(costing).not.toContain('Competitor benchmarking');
+    expect(costing).not.toContain('Suggested price');
+
+    const pricing = (await docOf('pricing')).doc;
+    expect(pricing).toContain('Suggested price');
+    expect(pricing).toContain('Competitor benchmarking');
+    expect(pricing).toContain('Overhead recovery rate');
+    expect(pricing).not.toContain('Ingredient costing');
+
+    const profitability = (await docOf('profitability')).doc;
+    expect(profitability).toContain('Food cost');
+    expect(profitability).toContain('Competitor benchmarking');
+    expect(profitability).not.toContain('Ingredient costing');
+    expect(profitability).not.toContain('Operating expense');
+
+    // A report frozen before layout 2 still shows everything, as it did when released.
+    const legacy = (await docOf('costing', (content) => { delete content.layout; })).doc;
+    expect(legacy).toContain('Suggested price');
+    expect(legacy).toContain('Competitor benchmarking');
+  });
+
+  it('a client downloads only released reports, from the approved snapshot, and each download is logged', async () => {
+    const rep = (await h.call('GET', `/v1/businesses/${A.id}/reports?limit=50`, { token: h.superToken })).body.items.find((r: any) => r.title === 'PDF menu_engineering');
+    expect((await pdf(`/v1/me/reports/${rep.id}/pdf`, A.clientToken)).status).toBe(404);
+    for (const step of ['approve', 'release']) expect((await h.call('POST', `/v1/reports/${rep.id}/${step}`, { token: h.superToken })).status).toBe(200);
+    const res = await pdf(`/v1/me/reports/${rep.id}/pdf`, A.clientToken);
+    expect(isPdf(res)).toBe(true);
+    // Another business's client cannot reach it.
+    const other = await h.activeBusiness('Elsewhere Grill', null);
+    expect((await pdf(`/v1/me/reports/${rep.id}/pdf`, other.clientToken)).status).toBe(404);
+    const log = (await h.call('GET', `/v1/audit?business_id=${A.id}&entity=reports&action=report.download`, { token: h.superToken })).body.items;
+    expect(log.some((e: any) => e.actor_type === 'client' && e.entity_id === rep.id && e.after.format === 'pdf')).toBe(true);
+    expect(log.some((e: any) => e.actor_type === 'staff' && e.after.format === 'pdf')).toBe(true);
+  });
+
+  it('a long report is built off the request thread, and a failed build is an error, not a crash', async () => {
+    const { renderPdfInWorker } = await import('../src/services/pdf-pool');
+    const rec = (i: number) => ({
+      id: String(i), name: `Dish ${i}`, expected_output: '10', expected_saleable_output: '10', costing_status: 'approved', evaluated_price: '2500', evaluated_price_type: 'rounded',
+      direct_cost_per_unit: '1330', overhead_amount: '300', profit: '870', total_cost: '1630', actual_margin_pct: '34.8', profitability_status: 'profit',
+      lines: Array.from({ length: 15 }, (_, j) => ({ ingredient: `Ingredient ${j}`, qty: '250', unit: 'g', line_cost: '800' })),
+    });
+    const big = { id: 'x', title: 'Big', type: 'summary', version_no: 1, status: 'released', content: { layout: 2, reportType: 'summary', business: { business_name: 'B', currency: 'NGN' }, recipes: Array.from({ length: 60 }, (_, i) => rec(i)) } };
+    // While the worker builds it, this thread keeps answering: timers fire on time.
+    let worst = 0;
+    let last = performance.now();
+    const tick = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; }, 10);
+    const buf = await renderPdfInWorker(big, { timeZone: 'Africa/Lagos', audience: 'staff' });
+    clearInterval(tick);
+    expect(buf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(worst).toBeLessThan(400);
+    // Content the renderer cannot read rejects the request, and the next one still works.
+    await expect(renderPdfInWorker({ ...big, content: { recipes: 'not a list' } }, { timeZone: 'Africa/Lagos', audience: 'staff' })).rejects.toThrow(/PDF could not be built/);
+    expect((await renderPdfInWorker({ ...big, content: { recipes: [] } }, { timeZone: 'Africa/Lagos', audience: 'staff' })).subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  it('amounts keep exact decimals and a currency the font cannot draw falls back to its code', async () => {
+    const { formatter, currencySymbol } = await import('../src/lib/format');
+    const f = formatter('NGN', 'Africa/Lagos');
+    expect(f.money('1234567.005')).toBe('₦1,234,567.01');
+    expect(f.money('-50')).toBe('−₦50.00');
+    expect(f.pct('12.345')).toBe('12.3%');
+    expect(f.rateAsPct('0.2')).toBe('20%');
+    expect(f.monthLabel('2026-10')).toBe('October 2026');
+    expect(f.date('2026-12-31')).toBe('31 December 2026');
+    expect(currencySymbol('GHS')).toBe('GHS ');
+    expect(currencySymbol('USD')).toBe('$');
+    expect(currencySymbol('KES')).toBe('KES ');
   });
 });
 

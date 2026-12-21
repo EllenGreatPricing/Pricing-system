@@ -5,6 +5,7 @@ import type { StaffRole, TokenService } from './auth/tokens';
 import type { Config } from './config';
 import { audit } from './lib/audit';
 import { sha256 } from './lib/crypto';
+import { areaResolver, type Area } from './lib/area';
 import { AppError, forbidden, notFound, unauthorized } from './errors';
 
 export type StaffPerm = 'can_approve_reports' | 'can_assign_consultants' | 'can_manage_workspaces';
@@ -47,6 +48,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     actor: Actor;
     businessId: string | null;
+    /** Which side of the system the address this request came to serves (lib/area.ts). */
+    readonly area: Area;
     /** Runs fn in one transaction with this request's RLS context. */
     tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T>;
     /** Audit helper bound to this request's actor. */
@@ -80,6 +83,8 @@ export function actorId(actor: Actor): string | null {
 
 export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenService, config: Config) {
   limits = { auth: config.RATE_LIMIT_AUTH_PER_MINUTE, onboarding: config.RATE_LIMIT_ONBOARDING_PER_MINUTE };
+  const areaOf = areaResolver(config);
+  app.decorateRequest('area', { getter(this: FastifyRequest) { return areaOf(this.host); } });
   app.decorateRequest('actor', null as any);
   app.decorateRequest('businessId', null);
   app.decorateRequest('tx', function (this: FastifyRequest, fn: (q: Queryable) => Promise<unknown>) {
@@ -193,8 +198,26 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
     const access = req.routeOptions.config?.access;
     if (!access) throw new AppError(500, 'ROUTE_ACCESS_UNDECLARED', 'Route has no access declaration');
 
+    // 0. Staff and clients use different addresses when STAFF_BASE_URL is set: a route for the
+    //    other side answers "not found" here, as if it did not exist.
+    const area = req.area;
+    if (area !== 'both') {
+      const url = req.routeOptions.url ?? '';
+      const staffOnly = access.auth === 'staff' || url.startsWith('/v1/auth/staff/');
+      const clientOnly = access.auth === 'client' || access.auth === 'onboarding' || url.startsWith('/v1/auth/client/') || url.startsWith('/v1/onboarding/');
+      if ((area === 'client' && staffOnly) || (area === 'staff' && clientOnly)) {
+        req.actor = { kind: 'anonymous' };
+        await deny(req, null, `${area} address`);
+        throw notFound('Page');
+      }
+    }
+
     req.actor = await loadActor(req, access);
     const actor = req.actor;
+    if ((area === 'client' && actor.kind === 'staff') || (area === 'staff' && (actor.kind === 'client' || actor.kind === 'onboarding'))) {
+      await deny(req, null, `${area} address`);
+      throw notFound('Page');
+    }
 
     // 1. Who may call this route at all.
     const allowed =

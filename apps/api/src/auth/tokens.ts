@@ -71,6 +71,24 @@ export async function issueRefreshToken(q: Queryable, accountType: 'staff' | 'cl
   return token;
 }
 
+/**
+ * Spec 1.4 (8): keeps at most `max` live sessions for an account, ending the oldest ones.
+ * Each live session holds exactly one unrevoked refresh token (rotation revokes the old one).
+ * Returns how many sessions were ended.
+ */
+export async function limitSessions(q: Queryable, accountType: 'staff' | 'client', accountId: string, max: number): Promise<number> {
+  if (max <= 0) return 0;
+  const { rowCount } = await q.query(
+    `UPDATE refresh_tokens SET revoked_at = now(), revoke_reason = 'evicted'
+     WHERE id IN (
+       SELECT id FROM refresh_tokens
+       WHERE account_type = $1 AND account_id = $2 AND revoked_at IS NULL AND expires_at > now()
+       ORDER BY session_started_at DESC, created_at DESC OFFSET $3)`,
+    [accountType, accountId, max],
+  );
+  return rowCount ?? 0;
+}
+
 export type Consumed = { accountId: string; sessionStartedAt: Date | string } | { error: ReturnType<typeof unauthorized> };
 
 /**
@@ -78,14 +96,18 @@ export type Consumed = { accountId: string; sessionStartedAt: Date | string } | 
  * commit, and a throw inside the caller's transaction would roll it back.
  */
 export async function consumeRefreshToken(q: Queryable, accountType: 'staff' | 'client', token: string): Promise<Consumed> {
-  const { rows } = await q.query<{ id: string; account_id: string; expires_at: Date; revoked_at: Date | null; session_started_at: Date; too_old: boolean }>(
-    `SELECT id, account_id, expires_at, revoked_at, session_started_at,
+  const { rows } = await q.query<{ id: string; account_id: string; expires_at: Date; revoked_at: Date | null; revoke_reason: string | null; session_started_at: Date; too_old: boolean }>(
+    `SELECT id, account_id, expires_at, revoked_at, revoke_reason, session_started_at,
             session_started_at < now() - make_interval(days => $3) AS too_old
      FROM refresh_tokens WHERE token_hash = $1 AND account_type = $2 FOR UPDATE`,
     [sha256(token), accountType, SESSION_MAX_DAYS],
   );
   const row = rows[0];
   if (!row) return { error: unauthorized('Invalid refresh token') };
+  if (row.revoked_at && row.revoke_reason === 'evicted') {
+    // Ended by a sign-in on another device (spec 1.4): not a stolen token.
+    return { error: unauthorized('Signed out because this account signed in on another device') };
+  }
   if (row.revoked_at) {
     // Reuse of a rotated token: revoke the whole family for this account.
     await q.query(`UPDATE refresh_tokens SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL`, [row.account_id]);

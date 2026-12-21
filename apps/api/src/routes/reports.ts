@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ENGINE_VERSION } from '@egf/engine';
 import type { AppDeps } from '../app';
 import { route } from '../guard';
@@ -9,6 +9,8 @@ import { advanceEngagement } from '../lib/engagement';
 import { notifyStaff, sendEmail } from '../lib/notify';
 import { paging, parse, period, uuid } from '../lib/validate';
 import { ANALYSIS_REPORT_TYPES, REPORT_TYPES, buildReportContent } from '../services/snapshot';
+import { pdfFilename, type PdfReport } from '../services/report-pdf';
+import { renderPdfInWorker } from '../services/pdf-pool';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import type { Queryable } from '../db/types';
 
@@ -27,7 +29,7 @@ function expectStatus(r: { status: string }, allowed: string[], action: string) 
 
 const needsPeriod = (type: string) => (ANALYSIS_REPORT_TYPES as readonly string[]).includes(type);
 
-export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
+export function reportRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
   route(app, 'POST', '/v1/reports', { auth: 'staff', business: { param: 'businessId', from: 'body' } }, async (req, reply) => {
     const body = parse(
       z.object({
@@ -277,6 +279,53 @@ export function reportRoutes(app: FastifyInstance, { mailer }: AppDeps) {
       return r;
     }),
   );
+
+  // ── PDF (spec 3.7) ───────────────────────────────────────────────────
+  // Rendered on the server from the frozen content, so the file shows exactly what was
+  // submitted or approved. Each download is in the audit trail (spec 1.11, fix list M12).
+  // The file is built before the download is logged, so the log never records a copy that failed to render.
+  const sendPdf = async (req: FastifyRequest, reply: FastifyReply, report: PdfReport, audience: 'staff' | 'client') => {
+    const pdf = await renderPdfInWorker(report, { timeZone: config.APP_TIMEZONE, audience });
+    await req.tx((q) =>
+      audit(q, {
+        ...req.auditActor(), businessId: req.businessId, action: 'report.download', entity: 'reports', entityId: report.id,
+        after: { format: 'pdf', version_no: report.version_no, ...(audience === 'staff' ? { status: report.status } : {}) },
+      }),
+    );
+    const name = pdfFilename(report);
+    return reply
+      .type('application/pdf')
+      .header('content-disposition', `attachment; filename="${name.replace(/[^\x20-\x7E]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header('cache-control', 'no-store')
+      .send(pdf);
+  };
+
+  route(app, 'GET', '/v1/reports/:id/pdf', REPORT, async (req, reply) => {
+    const report = await req.tx(async (q) => {
+      const r = (await q.query('SELECT id, title, type, version_no, status, period, approved_at, released_at, content FROM reports WHERE id = $1', [(req.params as { id: string }).id])).rows[0];
+      if (!r) throw notFound('Report');
+      // A draft has no frozen content yet: its figures are only fixed when it is submitted for review.
+      if (!r.content || Object.keys(r.content).length === 0) throw conflict('Submit the report for review first: its figures are frozen then', 'NOT_FROZEN');
+      return r as PdfReport;
+    });
+    return sendPdf(req, reply, report, 'staff');
+  });
+
+  route(app, 'GET', '/v1/me/reports/:id/pdf', { auth: 'client' }, async (req, reply) => {
+    const report = await req.tx(async (q) => {
+      // The approved snapshot, never the working copy, and released reports only (also enforced by RLS).
+      const r = (
+        await q.query(
+          `SELECT r.id, r.title, r.type, r.version_no, r.status, r.period, r.approved_at, r.released_at, v.snapshot AS content
+           FROM reports r JOIN versions v ON v.id = r.snapshot_version_id WHERE r.id = $1 AND r.status = 'released'`,
+          [(req.params as { id: string }).id],
+        )
+      ).rows[0];
+      if (!r) throw notFound('Report');
+      return r as PdfReport;
+    });
+    return sendPdf(req, reply, report, 'client');
+  });
 
   // ── Downloads (fix list M12) ─────────────────────────────────────────
   // The report is printed or saved as CSV in the browser; the print and CSV buttons call

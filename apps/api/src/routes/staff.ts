@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { staffBaseUrl } from '../lib/area';
 import type { FastifyInstance } from 'fastify';
 import type { AppDeps } from '../app';
 import { route } from '../guard';
@@ -57,7 +58,7 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       ).rows[0];
       const token = await createPasswordToken(q, 'staff', s.id, 72);
       await audit(q, { ...req.auditActor(), action: 'staff.create', entity: 'staff_accounts', entityId: s.id, after: s });
-      const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+      const url = `${staffBaseUrl(config)}/reset-password?token=${token}&for=staff`;
       const mail = await sendEmail(q, mailer, {
         to: body.email,
         template: 'staff_invite',
@@ -78,7 +79,7 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
       if (!target) throw notFound('Staff account');
       if (target.status !== 'active') throw conflict('Reactivate this account before sending a link', 'INVALID_TRANSITION');
       const token = await createPasswordToken(q, 'staff', id, 72);
-      const url = `${config.APP_BASE_URL}/reset-password?token=${token}`;
+      const url = `${staffBaseUrl(config)}/reset-password?token=${token}&for=staff`;
       const mail = await sendEmail(q, mailer, { to: target.email, template: 'password_reset', subject: 'Set your password', text: `Set your password: ${url} (valid for 72 hours)` });
       await audit(q, { ...req.auditActor(), action: 'staff.password_link', entity: 'staff_accounts', entityId: id, after: { emailDelivered: mail.delivered } });
       return { emailDelivered: mail.delivered, setPasswordUrl: mail.delivered ? null : url, linkValidHours: 72 };

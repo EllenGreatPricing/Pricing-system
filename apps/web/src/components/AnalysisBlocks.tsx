@@ -49,6 +49,8 @@ export type MenuEngineering = {
 
 export type Dashboard = {
   period: string; categories: string[];
+  /** What each block rests on; costing is approved, draft or mixed (absent on older reports). */
+  dataStatus?: { sales?: string; costing?: string };
   overview: { products: number; productsCosted: number; productsWithApprovedPrices: number; totalRevenue: string | null };
   costingPricing: {
     totalDirectCost: string | null;
@@ -68,6 +70,9 @@ export const MENU_CLASSES: { key: MenuClass; title: string; one: string; meaning
   { key: 'puzzle', title: 'Puzzles', one: 'Puzzle', meaning: 'Low popularity but high contribution.', action: 'Review positioning, visibility, promotion and customer awareness.' },
   { key: 'dog', title: 'Dogs', one: 'Dog', meaning: 'Low popularity and low contribution.', action: 'Review pricing, relevance, production effort and whether it should stay on the menu.' },
 ];
+
+/** The costing the profitability figures rest on (spec 3.6.4). */
+const COSTING_BASIS: Record<string, string> = { approved: 'Approved costing', mixed: 'Approved and draft costing', draft: 'Draft costing', current: 'Current costing' };
 
 /** "Not yet available", said plainly, with the reason (spec 3.6.4). */
 export function Unavailable({ children }: { children: ReactNode }) {
@@ -336,7 +341,7 @@ export function DashboardSections({ d }: { d: Dashboard }) {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h3>Profitability</h3><Status value="pending" label="Current costing" /></div>
+        <div className="panel-head"><h3>Profitability</h3><Status value={d.dataStatus?.costing === 'approved' ? 'approved' : 'pending'} label={COSTING_BASIS[d.dataStatus?.costing ?? 'current'] ?? COSTING_BASIS.current} /></div>
         <div className="panel-body stack-sm">
           {d.profitability.available ? (
             <>

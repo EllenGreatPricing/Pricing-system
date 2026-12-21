@@ -1,4 +1,5 @@
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import { closePdfWorker } from './services/pdf-pool';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
@@ -59,7 +60,7 @@ export async function buildApp(opts: {
     queue: new JobQueue(opts.db, storage, (err) => app.log.error({ err }, 'background job failed')),
   };
   // Finish the job in hand before the database closes; queued jobs wait for the next start.
-  app.addHook('onClose', async () => { await deps.queue.stop(); });
+  app.addHook('onClose', async () => { await deps.queue.stop(); await closePdfWorker(); });
 
   await app.register(helmet);
   if (opts.rateLimit ?? opts.config.NODE_ENV !== 'test') {
@@ -106,7 +107,9 @@ export async function buildApp(opts: {
   registerGuard(app, deps.db, deps.tokens, opts.config);
   route(app, 'GET', '/health', { auth: 'public' }, async () => ({ ok: true }));
   // What the screens need to know before anyone signs in. Nothing here is secret.
-  route(app, 'GET', '/v1/config', { auth: 'public' }, async () => ({
+  route(app, 'GET', '/v1/config', { auth: 'public' }, async (req) => ({
+    // 'staff' or 'client' when the two sides have their own addresses; 'both' when they share one.
+    area: req.area,
     emailEnabled: deps.mailer.enabled,
     timezone: opts.config.APP_TIMEZONE,
     supportContact: opts.config.SUPPORT_CONTACT ?? null,

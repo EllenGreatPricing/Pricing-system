@@ -1,9 +1,9 @@
 import { Link, useParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { date, monthLabel } from '../../lib/format';
-import { downloadCsv, reportToCsv, reportTypeLabel } from '../../lib/reports';
-import { Button, ErrorBanner, Loading, PageBand } from '../../components/ui';
+import { downloadBlob, downloadCsv, reportToCsv, reportTypeLabel } from '../../lib/reports';
+import { Button, ErrorBanner, Loading, PageBand, useToast } from '../../components/ui';
 import { useDocumentTitle } from '../../lib/title';
 import { ReportContent } from '../../components/ReportContent';
 
@@ -24,6 +24,13 @@ export function PortalReportView() {
   useDocumentTitle(q.data?.title);
   // M12: each download is recorded before the file is made.
   const recordDownload = (format: 'print' | 'csv') => api(`/v1/me/reports/${reportId}/download`, { body: { format } }).catch(() => undefined);
+  const toast = useToast();
+  // Spec 3.7: the PDF is made on the server from the released version; the API records the download.
+  const pdf = useMutation({
+    mutationFn: () => api<Blob>(`/v1/me/reports/${reportId}/pdf`, { blob: true }),
+    onSuccess: (file) => downloadBlob(`${q.data!.title} v${q.data!.version_no}.pdf`, file),
+    onError: () => toast('Couldn’t make the PDF. Try again.', 'error'),
+  });
 
   if (q.error) {
     return (
@@ -45,7 +52,8 @@ export function PortalReportView() {
         actions={
           <>
             <Button variant="secondary" onClick={async () => { await recordDownload('csv'); downloadCsv(`${r.title} v${r.version_no}.csv`, reportToCsv(r.title, r.content)); }}>Download spreadsheet</Button>
-            <Button variant="secondary" onClick={async () => { await recordDownload('print'); window.print(); }}>Print or save as PDF</Button>
+            <Button busy={pdf.isPending} onClick={() => pdf.mutate()}>Download PDF</Button>
+            <Button variant="ghost" onClick={async () => { await recordDownload('print'); window.print(); }}>Print</Button>
           </>
         }
       />

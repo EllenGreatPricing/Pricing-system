@@ -26,11 +26,19 @@ export function AuthFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function Login() {
+/** Business owners sign in here (/login). */
+export const ClientLogin = () => <SignIn kind="client" />;
+/** Ellen Great staff sign in here (/staff/login), with their authenticator. */
+export const StaffLogin = () => <SignIn kind="staff" />;
+
+/**
+ * One sign-in form for one kind of account. Staff and business owners have separate links
+ * and never see each other's sign-in page.
+ */
+function SignIn({ kind }: { kind: Kind }) {
   const navigate = useNavigate();
   const config = useAppConfig();
   const emailOff = config.data?.emailEnabled === false;
-  const [kind, setKind] = useState<Kind>('staff');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -160,11 +168,8 @@ export function Login() {
 
   return (
     <AuthFrame>
-      <h2>Sign in</h2>
-      <div className="segmented" role="group" aria-label="Account type">
-        <button type="button" aria-pressed={kind === 'staff'} onClick={() => setKind('staff')}>Ellen Great staff</button>
-        <button type="button" aria-pressed={kind === 'client'} onClick={() => setKind('client')}>Business owner</button>
-      </div>
+      <h2>{kind === 'staff' ? 'Staff sign in' : 'Sign in to your business'}</h2>
+      <p className="muted">{kind === 'staff' ? 'For Ellen Great Consulting staff. You will need your authenticator app.' : 'For business owners with an Ellen Great workspace.'}</p>
       <form className="stack" onSubmit={submitPassword}>
         <Field label="Email"><Input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         <Field label="Password"><Input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>

@@ -3,7 +3,11 @@ import { api } from './api';
 import { setTimeZone } from './format';
 
 /** What the API says about this installation. Public and cached for the session. */
-export type AppConfig = { emailEnabled: boolean; timezone: string; supportContact: string | null };
+/** area: 'staff' or 'client' when this address serves one side only; 'both' when staff and clients share it. */
+export type AppConfig = { area: 'staff' | 'client' | 'both'; emailEnabled: boolean; timezone: string; supportContact: string | null };
+
+/** Where each side signs in. They are separate links, never one page with a switch. */
+export const loginPath = (kind: 'staff' | 'client') => (kind === 'staff' ? '/staff/login' : '/login');
 
 export function useAppConfig() {
   return useQuery({

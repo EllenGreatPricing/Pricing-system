@@ -1,7 +1,7 @@
-import { ENGINE_VERSION, competitorStats } from '@egf/engine';
+import { D, ENGINE_VERSION, competitorStats, priceComparison } from '@egf/engine';
 import type { Queryable } from '../db/types';
 import { approvedOverheadRate } from './recalculate';
-import { breakEvenFor, contributionFor, dashboardFor, menuEngineeringFor, salesPerformanceFor } from './analysis';
+import { breakEvenFor, contributionFor, dashboardFor, expenseAppliesSql, menuEngineeringFor, salesPerformanceFor } from './analysis';
 import { labourCheck, recipesWithLabour } from './labour';
 
 /**
@@ -58,17 +58,55 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
         low: s.low?.toFixed(2) ?? null,
         high: s.high?.toFixed(2) ?? null,
         records: recs.map(({ recipe_id, ...c }) => c),
+        // Spec 2.7.4, 2.10.2 "client price comparison": each of the client's prices against the average.
+        comparison: (['current', 'suggested', 'proposed'] as const).map((kind) => {
+          const price = r[`${kind}_price`] ?? null;
+          const c = price !== null && s.average ? priceComparison(price, s.average) : null;
+          return c?.ok
+            ? { kind, price, difference: c.value.difference.toFixed(2), differencePct: c.value.differencePct.toFixed(2), position: c.value.position }
+            : { kind, price, difference: null, differencePct: null, position: null };
+        }),
       },
     };
   });
 
-  const rate = (
+  const rateRow = (
     await q.query(
-      `SELECT rate, method, assessment_period, total_overhead, total_revenue, assumptions, effective_from, approved_at
+      `SELECT rate, method, assessment_period, total_overhead, total_revenue, assumptions, effective_from, approved_at, inputs_changed_at, source
        FROM overhead_rates WHERE business_id = $1 AND approved ORDER BY approved_at DESC LIMIT 1`,
       [businessId],
     )
   ).rows[0] ?? null;
+  // Spec 2.10.2 "Overhead": the operating expenses, the assessment period and the figures the rate
+  // was calculated from. `months` are the monthly totals as they stood when the rate was calculated;
+  // `expenses` are the overhead expenses of those months as recorded now.
+  let rate: Record<string, unknown> | null = null;
+  if (rateRow) {
+    const { source, ...r } = rateRow;
+    const months: { period: string; overhead: string; revenue: string | null }[] = Array.isArray(source?.months) ? source.months : [];
+    const periods = months.map((m) => m.period).filter((p) => /^\d{4}-\d{2}$/.test(p));
+    const expenses = r.method === 'historical' && periods.length
+      ? (
+          await q.query(
+            `SELECT e.description, e.category, e.frequency, COALESCE(e.monthly_amount, e.amount)::text AS monthly_amount,
+                    count(*)::int AS months, sum(COALESCE(e.monthly_amount, e.amount))::text AS total
+             FROM expenses e JOIN unnest($2::text[]) AS m(p) ON ${expenseAppliesSql('e', 'm.p')}
+             WHERE e.business_id = $1 AND e.classification = 'overhead' AND e.archived_at IS NULL
+             GROUP BY e.id, e.description, e.category, e.frequency, e.monthly_amount, e.amount
+             ORDER BY lower(COALESCE(e.category, '')), lower(e.description)`,
+            [businessId, periods],
+          )
+        ).rows
+      : [];
+    const recordedNow = expenses.reduce((t, e) => t.plus(e.total), new D(0));
+    rate = {
+      ...r,
+      months,
+      expenses,
+      // The expenses no longer add up to the total the approved rate used: say so rather than show two figures silently.
+      expensesChanged: r.method === 'historical' && (!!r.inputs_changed_at || !recordedNow.eq(new D(r.total_overhead))),
+    };
+  }
   const ingredients = (
     await q.query(
       `SELECT name, category, purchase_unit, pack_count, qty_per_pack, standard_unit, price, price_date, purchased_std_qty,
@@ -101,6 +139,9 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const unapproved = withDetail.filter((r) => r.costing_status !== 'approved').map((r) => (r.costing_status === 'draft' ? `${r.name} (draft)` : `${r.name} (changed since approval)`));
 
   return {
+    // 2: costing reports show the sections that match their type (costing, pricing, profitability, summary).
+    // Reports frozen before carry no layout and keep showing everything.
+    layout: 2,
     generatedAt: new Date().toISOString(),
     engineVersion: ENGINE_VERSION,
     business,

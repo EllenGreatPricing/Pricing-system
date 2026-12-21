@@ -14,6 +14,21 @@ export const REPORT_TYPES = [
 export const reportTypeLabel = (t: string) => REPORT_TYPES.find((x) => x.value === t)?.label ?? t.replace(/_/g, ' ');
 export const reportNeedsPeriod = (t: string) => !!REPORT_TYPES.find((x) => x.value === t)?.needsPeriod;
 
+/**
+ * Which parts of a costing report its type shows (spec 2.10.2). A summary shows everything;
+ * a report frozen before layout 2 also shows everything, so it reads as it did when released.
+ * Mirrors costingSections in the API's report-pdf.ts, so screen and PDF agree.
+ */
+export type CostingSections = { ingredients: boolean; overhead: boolean; costing: boolean; pricing: boolean; profitability: boolean; competitors: boolean };
+export function costingSections(type: string | undefined, layout: number | undefined): CostingSections {
+  const all = { ingredients: true, overhead: true, costing: true, pricing: true, profitability: true, competitors: true };
+  if (!layout || layout < 2) return all;
+  if (type === 'costing') return { ingredients: true, overhead: true, costing: true, pricing: false, profitability: false, competitors: false };
+  if (type === 'pricing') return { ingredients: false, overhead: true, costing: false, pricing: true, profitability: false, competitors: true };
+  if (type === 'profitability') return { ingredients: false, overhead: false, costing: false, pricing: false, profitability: true, competitors: true };
+  return all;
+}
+
 const cell = (v: unknown) => {
   const s = v === null || v === undefined ? '' : String(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -74,9 +89,34 @@ export function reportToCsv(title: string, content: any): string {
       ]);
     }
     out.push([]);
-    if (c.ingredients?.length) {
-      out.push(['Ingredients'], ['Ingredient', 'Packs', 'Quantity per pack', 'Pack unit', 'Price', 'Price date', 'Quantity bought (recipe unit)', 'Recipe unit', 'Cost per unit', 'Usable quantity', 'Yield %', 'Loss %', 'Yield basis', 'Usable cost per unit', 'Costing method']);
-      for (const i of c.ingredients) out.push([i.name, i.pack_count, i.qty_per_pack, i.purchase_unit, i.price, i.price_date, i.purchased_std_qty, i.standard_unit, i.cost_per_standard_unit, i.usable_qty, i.yield_pct, i.loss_pct, i.yield_method, i.usable_unit_cost, i.costing_method]);
+    const sec = costingSections(c.reportType, c.layout);
+    if (sec.ingredients && c.ingredients?.length) {
+      out.push(['Ingredients'], ['Ingredient', 'Supplier', 'Category', 'Packs', 'Quantity per pack', 'Pack unit', 'Price', 'Price date', 'Quantity bought (recipe unit)', 'Recipe unit', 'Cost per unit', 'Usable quantity', 'Yield %', 'Loss %', 'Yield basis', 'Usable cost per unit', 'Costing method']);
+      for (const i of c.ingredients) out.push([i.name, i.supplier, i.category, i.pack_count, i.qty_per_pack, i.purchase_unit, i.price, i.price_date, i.purchased_std_qty, i.standard_unit, i.cost_per_standard_unit, i.usable_qty, i.yield_pct, i.loss_pct, i.yield_method, i.usable_unit_cost, i.costing_method]);
+      out.push([]);
+    }
+    const o = c.overhead;
+    if (sec.overhead && o) {
+      out.push(['Overhead'], ['Basis', o.method], ['Assessment period', o.assessment_period], ['Total overhead', o.total_overhead], ['Total revenue', o.total_revenue],
+        ['Overhead recovery rate (fraction of price)', o.rate ?? c.overheadRate], ['Approved', o.approved_at ?? ''], ['Assumptions', o.assumptions ?? '']);
+      if (o.months?.length) {
+        out.push(['Month', 'Overhead', 'Revenue']);
+        for (const m of o.months) out.push([m.period, m.overhead, m.revenue]);
+      }
+      if (o.expenses?.length) {
+        out.push(['Operating expense', 'Category', 'Frequency', 'Per month', 'Months', 'In the period']);
+        for (const e of o.expenses) out.push([e.description, e.category, e.frequency, e.monthly_amount, e.months, e.total]);
+      }
+      if (o.expensesChanged) out.push(['Note', 'The expenses for this period have changed since the rate was approved; the rate uses the totals as approved.']);
+      out.push([]);
+    }
+    if (sec.competitors && c.recipes.some((r: any) => r.competitors?.records?.length)) {
+      out.push(['Competitor prices'], ['Our product', 'Competitor', 'Location', 'Their product', 'Portion', 'Price', 'Observed', 'Source', 'In the average', 'Reason left out']);
+      for (const r of c.recipes) {
+        for (const x of r.competitors?.records ?? []) {
+          out.push([r.name, x.competitor, x.location, x.product, x.portion_size, x.price, x.observed_on, x.source, x.include_in_average && x.comparable !== false ? 'yes' : 'no', x.exclusion_reason ?? (x.comparable === false ? 'not comparable' : '')]);
+        }
+      }
       out.push([]);
     }
   }

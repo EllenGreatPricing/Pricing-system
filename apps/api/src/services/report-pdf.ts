@@ -44,6 +44,24 @@ const BASIS: Record<string, string> = {
   current: 'Actual sales submitted for the month, with the costing current when this report was prepared',
 };
 
+/**
+ * Which parts of a costing report its type shows (spec 2.10.2). A summary shows everything;
+ * a report frozen before layout 2 also shows everything, so it reads as it did when released.
+ */
+export type CostingSections = { ingredients: boolean; overhead: boolean; costing: boolean; pricing: boolean; profitability: boolean; competitors: boolean };
+export function costingSections(type: string | undefined, layout: number | undefined): CostingSections {
+  const all = { ingredients: true, overhead: true, costing: true, pricing: true, profitability: true, competitors: true };
+  if (!layout || layout < 2) return all;
+  if (type === 'costing') return { ingredients: true, overhead: true, costing: true, pricing: false, profitability: false, competitors: false };
+  if (type === 'pricing') return { ingredients: false, overhead: true, costing: false, pricing: true, profitability: false, competitors: true };
+  if (type === 'profitability') return { ingredients: false, overhead: false, costing: false, pricing: false, profitability: true, competitors: true };
+  return all;
+}
+const OUR_PRICE: Record<string, string> = { current: 'Current price', suggested: 'Suggested price', proposed: 'Proposed price' };
+const YIELD_BASIS: Record<string, string> = { measured: 'Measured', estimated: 'Estimated' };
+const COSTING_METHOD: Record<string, string> = { standard: 'No yield loss', yield_adjusted: 'Adjusted for yield', direct_usable: 'Priced as usable' };
+const FREQUENCY = (f: string | null | undefined) => (f === 'one_off' ? 'One-off' : humanize(f));
+
 /** Where a report stands, in words: "in review", "approved but not yet released". */
 const STATUS_PHRASE: Record<string, string> = {
   draft: 'a draft', review: 'in review, not yet approved', approved: 'approved but not yet released', rejected: 'rejected and being revised', released: 'released',
@@ -265,7 +283,15 @@ function dashboard(d: any, f: Formatter): Node[] {
 }
 
 // ── Phase 2 costing ─────────────────────────────────────────────────────
-function costingSummary(recipes: any[], f: Formatter): Node {
+function costingSummary(recipes: any[], f: Formatter, sec: CostingSections): Node {
+  // A costing report stops at cost; prices and results belong to the pricing and profitability reports.
+  if (!sec.pricing && !sec.profitability) {
+    return table(['Product', 'Batch direct cost', 'Saleable output', 'Direct cost per unit'],
+      recipes.map((r) => [
+        { stack: [{ text: r.name }, ...(r.costing_status && r.costing_status !== 'approved' ? [{ text: COSTING_TAG[r.costing_status], style: 'small' }] : [])] },
+        f.money(r.batch_direct_cost), `${f.plain(r.expected_saleable_output)} ${r.output_unit ?? ''}`.trim(), f.money(r.direct_cost_per_unit),
+      ]), [false, true, true, true]);
+  }
   const today = recipes.some((r) => r.current_price && r.current_status);
   const head = ['Product', 'Direct cost per unit', ...(today ? ['You charge today', 'Result today'] : []), 'Assessed price', 'Margin', 'Result at assessed price'];
   const numeric = [false, true, ...(today ? [true, false] : []), true, true, false];
@@ -285,51 +311,134 @@ function costingSummary(recipes: any[], f: Formatter): Node {
   return table(head, rows, numeric);
 }
 
-function recipeSection(r: any, f: Formatter): Node[] {
+/** Spec 2.10.2 "Ingredient costing": purchase, conversion, yield and usable unit cost. */
+function ingredientRegister(items: any[], f: Formatter): Node[] {
+  if (!items?.length) return [unavailable('No ingredients were recorded.')];
+  const rows = items.map((i: any) => {
+    const pack = `${f.plain(i.pack_count)} × ${f.plain(i.qty_per_pack, 3)} ${i.purchase_unit ?? ''}`.trim();
+    const custom = i.custom_unit ? `\n1 ${i.custom_unit} = ${f.plain(i.custom_unit_qty, 3)} ${i.custom_unit_content}` : '';
+    return [
+      { stack: [{ text: i.name }, { text: [i.supplier, i.category].filter(Boolean).join(' · ') || ' ', style: 'small' }] },
+      `${pack}${custom}`,
+      { stack: [{ text: f.money(i.price) }, { text: i.price_date ? f.date(i.price_date) : ' ', style: 'small' }] },
+      `${f.plain(i.purchased_std_qty, 3)} ${i.standard_unit ?? ''}`.trim(),
+      `${f.money(i.cost_per_standard_unit, 4)} / ${i.standard_unit ?? 'unit'}`,
+      i.yield_pct ? { stack: [{ text: `${f.pct(i.yield_pct)} usable` }, { text: YIELD_BASIS[i.yield_method] ?? 'Not stated', style: 'small' }] } : 'No loss',
+      `${f.money(i.usable_unit_cost, 4)} / ${i.standard_unit ?? 'unit'}`,
+    ];
+  });
+  return [
+    table(['Ingredient', 'Bought as', 'Price paid', 'Quantity bought', 'Cost per unit', 'Yield', 'Usable unit cost'], rows,
+      [false, false, true, true, true, false, true], ['*', 'auto', 'auto', 'auto', 'auto', 'auto', 'auto']),
+    small('Usable unit cost is the cost of each unit that ends up in the dish, after trimming and cooking loss. Estimated yields have not been measured in the kitchen.'),
+  ];
+}
+
+/** Spec 2.10.2 "Overhead": expenses, period, basis, assumptions and the resulting rate. */
+function overheadBasis(o: any, rate: string | null | undefined, f: Formatter): Node[] {
+  if (!o) return [unavailable('No overhead recovery rate had been approved.')];
+  const projected = o.method === 'projected';
+  const period = projected ? 'One projected month' : String(o.assessment_period ?? '').split('..').map((p: string) => f.monthLabel(p)).join(' to ');
+  const out: Node[] = [figures([
+    ['Basis', projected ? 'Projected figures' : 'Historical figures'],
+    ['Assessment period', period],
+    ['Total overhead', f.money(o.total_overhead)],
+    [projected ? 'Projected revenue' : 'Total revenue', f.money(o.total_revenue)],
+    ['Overhead recovery rate', `${f.rateAsPct(rate ?? o.rate)} of selling price`],
+    ['Approved', f.date(o.approved_at)],
+  ])];
+  if (o.months?.length > 1) {
+    out.push(table(['Month', 'Overhead', 'Revenue'], o.months.map((m: any) => [f.monthLabel(m.period), f.money(m.overhead), f.money(m.revenue)]), [false, true, true], ['*', 80, 80]));
+  }
+  if (o.expenses?.length) {
+    out.push(table(['Operating expense', 'Frequency', 'Per month', 'Months', 'In the period'],
+      o.expenses.map((e: any) => [{ stack: [{ text: e.description }, ...(e.category ? [{ text: e.category, style: 'small' }] : [])] }, FREQUENCY(e.frequency), f.money(e.monthly_amount), String(e.months), f.money(e.total)]),
+      [false, false, true, true, true]));
+  }
+  if (o.expensesChanged) out.push(notice('The expenses for this period have changed since the rate was approved. The rate still uses the totals above, as approved, until it is recalculated and approved again.'));
+  out.push(small(`Overhead = total overhead ÷ total revenue for the period. It is recovered as a share of each selling price and is not added again after pricing.${o.assumptions ? ` Assumptions: ${o.assumptions}` : ''}`));
+  return out;
+}
+
+function competitorBlock(r: any, f: Formatter): Node[] {
+  const c = r.competitors;
+  if (!c || !(c.records?.length || c.count)) return [];
+  const out: Node[] = [{ text: 'Competitor benchmarking', bold: true, margin: [0, 6, 0, 2] }];
+  if (c.count > 0) out.push(small(`${c.count} comparable price${c.count === 1 ? '' : 's'} in the average: average ${f.money(c.average)}, lowest ${f.money(c.low)}, highest ${f.money(c.high)}.`));
+  else out.push(small('No comparable competitor price is included in the average.'));
+  if (c.records?.length) {
+    out.push(table(['Competitor', 'Product', 'Portion', 'Price', 'Observed', 'In the average'],
+      c.records.map((x: any) => [
+        { stack: [{ text: x.competitor }, ...(x.location ? [{ text: x.location, style: 'small' }] : [])] },
+        x.product, x.portion_size ?? '—', f.money(x.price), x.observed_on ? f.date(x.observed_on) : '—',
+        x.include_in_average && x.comparable !== false ? 'Yes' : { text: `No${x.exclusion_reason ? `: ${x.exclusion_reason}` : x.comparable === false ? ': not comparable' : ''}`, color: MUTED },
+      ]), [false, false, false, true, false, false], ['auto', '*', 'auto', 'auto', 'auto', 'auto']));
+  }
+  const cmp = (c.comparison ?? []).filter((x: any) => x.price !== null);
+  if (cmp.length && c.average) {
+    out.push(table(['Our price', 'Price', 'Against the average', 'Position'],
+      cmp.map((x: any) => [OUR_PRICE[x.kind] ?? humanize(x.kind), f.money(x.price),
+        x.difference === null ? '—' : `${isNeg(x.difference) ? '' : '+'}${f.money(x.difference)} (${isNeg(x.differencePct) ? '' : '+'}${f.pct(x.differencePct)})`,
+        x.position === null ? '—' : x.position === 'at' ? 'At the average' : `${x.position === 'below' ? 'Below' : 'Above'} the average`]),
+      [false, true, true, false], ['*', 'auto', 'auto', 'auto']));
+  }
+  out.push(small('Competitor prices are a reference for judgement. They never change the suggested price.'));
+  return out;
+}
+
+function recipeSection(r: any, f: Formatter, sec: CostingSections): Node[] {
   const unit = r.output_unit ?? 'unit';
+  const priced = sec.pricing || sec.profitability;
   const makes = `Makes ${f.plain(r.expected_output)} ${String(r.expected_output).replace(/\.0+$/, '') === '1' || unit.endsWith('s') ? unit : unit + 's'}, ${f.plain(r.expected_saleable_output)} saleable`;
-  const tags = [COSTING_TAG[r.costing_status], r.profitability_status ? RESULT[r.profitability_status] : 'Not priced',
-    r.margin_status && r.profitability_status === 'profit' ? MARGIN[r.margin_status] : null].filter(Boolean).join(' · ');
+  const tags = [COSTING_TAG[r.costing_status], ...(priced ? [r.profitability_status ? RESULT[r.profitability_status] : 'Not priced',
+    r.margin_status && r.profitability_status === 'profit' ? MARGIN[r.margin_status] : null] : [])].filter(Boolean).join(' · ');
   const out: Node[] = [
     { text: r.name, style: 'h3', margin: [0, 16, 0, 1] },
     small([r.category, r.portion_size && `Portion ${r.portion_size}`, makes].filter(Boolean).join('. ') + (tags ? `.  ${tags}` : '')),
   ];
-  if (r.evaluated_price) {
-    out.push(figures([
-      [`${humanize(r.evaluated_price_type)} price per ${unit}`, f.money(r.evaluated_price)],
-      ['Direct cost', f.money(r.direct_cost_per_unit)],
-      ['Overhead', f.money(r.overhead_amount)],
-      [isNeg(r.profit) ? 'Loss' : 'Profit', { text: f.money(isNeg(r.profit) ? String(r.profit).slice(1) : r.profit), color: isNeg(r.profit) ? LOSS : INK }],
-      ['Margin', f.pct(r.actual_margin_pct)],
-      ['Total cost', f.money(r.total_cost)],
-    ]));
-  } else out.push({ text: 'No price was set for this product.', color: MUTED, margin: [0, 4, 0, 4] });
-  if (r.current_price && r.current_profit && r.evaluated_price_type !== 'current') {
-    out.push(notice(`At the ${f.money(r.current_price)} charged today, each ${unit} ${isNeg(r.current_profit) ? `loses ${f.money(String(r.current_profit).slice(1))}` : `earns ${f.money(r.current_profit)}`}${r.current_margin_pct ? ` (${f.pct(r.current_margin_pct)} margin)` : ''}.`,
-      isNeg(r.current_profit) ? 'loss' : 'warn'));
+  if (priced) {
+    if (r.evaluated_price) {
+      out.push(figures([
+        [`${humanize(r.evaluated_price_type)} price per ${unit}`, f.money(r.evaluated_price)],
+        ['Direct cost', f.money(r.direct_cost_per_unit)],
+        ['Allocated overhead', f.money(r.overhead_amount)],
+        [isNeg(r.profit) ? 'Loss' : 'Profit', { text: f.money(isNeg(r.profit) ? String(r.profit).slice(1) : r.profit), color: isNeg(r.profit) ? LOSS : INK }],
+        ['Margin', f.pct(r.actual_margin_pct)],
+        ['Total cost', f.money(r.total_cost)],
+      ]));
+    } else out.push({ text: 'No price was set for this product.', color: MUTED, margin: [0, 4, 0, 4] });
+    if (r.current_price && r.current_profit && r.evaluated_price_type !== 'current') {
+      out.push(notice(`At the ${f.money(r.current_price)} charged today, each ${unit} ${isNeg(r.current_profit) ? `loses ${f.money(String(r.current_profit).slice(1))}` : `earns ${f.money(r.current_profit)}`}${r.current_margin_pct ? ` (${f.pct(r.current_margin_pct)} margin)` : ''}.`,
+        isNeg(r.current_profit) ? 'loss' : 'warn'));
+    }
   }
-  const left: [string, Node][] = [
-    ['Suggested price', `${f.money(r.suggested_price)}${r.target_margin ? ` at ${f.rateAsPct(r.target_margin)} target margin` : ''}`],
+  const pricing: [string, Node][] = sec.pricing ? [
+    ['Target profit margin', f.rateAsPct(r.target_margin)],
+    ['Suggested price', f.money(r.suggested_price)],
     ['Rounded price', f.money(r.rounded_price)],
     ['Current price', f.money(r.current_price)],
     ...(r.proposed_price ? [['Proposed price', f.money(r.proposed_price)]] as [string, Node][] : []),
+  ] : [];
+  const profitability: [string, Node][] = sec.profitability ? [
     ['Food cost', `${f.pct(r.food_cost_pct)} of price`],
     ...(r.total_cost_pct ? [
       ['Packaging cost', `${f.pct(r.packaging_cost_pct)} of price`], ['Direct cost', `${f.pct(r.direct_cost_pct)} of price`],
       ['Overhead', `${f.pct(r.overhead_pct)} of price`], ['Total cost', `${f.pct(r.total_cost_pct)} of price`],
     ] as [string, Node][] : []),
-  ];
-  const right: [string, Node][] = [
-    ['Ingredients per batch', f.money(r.ingredient_cost)], ['Packaging', f.money(r.packaging_cost)], ['Labour', f.money(r.labour_cost)],
+  ] : [];
+  const costing: [string, Node][] = sec.costing ? [
+    ['Ingredients per batch', f.money(r.ingredient_cost)], ['Packaging', f.money(r.packaging_cost)], ['Direct labour', f.money(r.labour_cost)],
     ['Other direct costs', f.money(r.other_cost)], ['Batch direct cost', f.money(r.batch_direct_cost)],
-  ];
-  out.push({ columns: [keyValues(left), keyValues(right)], columnGap: 16, margin: [0, 4, 0, 4] });
-  if (r.competitors && r.competitors.count > 0) {
-    out.push(small(`Competitors (${r.competitors.count} comparable): average ${f.money(r.competitors.average)}, from ${f.money(r.competitors.low)} to ${f.money(r.competitors.high)}.`));
-  }
-  if (r.lines?.length) {
+    ['Expected output', `${f.plain(r.expected_output)} ${unit}`], ['Expected saleable output', `${f.plain(r.expected_saleable_output)} ${unit}`],
+    ['Direct cost per saleable unit', f.money(r.direct_cost_per_unit)],
+  ] : [];
+  const left = [...pricing, ...profitability];
+  if (left.length && costing.length) out.push({ columns: [keyValues(left), keyValues(costing)], columnGap: 16, margin: [0, 4, 0, 4] });
+  else if (left.length || costing.length) out.push({ ...keyValues(left.length ? left : costing), margin: [0, 4, 0, 4] });
+  if (sec.costing && r.lines?.length) {
     out.push(table(['Ingredient', 'Quantity', 'Cost per batch'], r.lines.map((l: any) => [l.ingredient, `${f.plain(l.qty, 3)} ${l.unit}`, f.money(l.line_cost)]), [false, true, true]));
   }
+  if (sec.competitors) out.push(...competitorBlock(r, f));
   return out;
 }
 
@@ -379,11 +488,18 @@ export function reportDocument(report: PdfReport, opts: { timeZone: string; audi
   if (a?.menuEngineering) body.push(h3('Menu engineering'), ...menuEngineering(a.menuEngineering, f));
   if (!a) {
     const recipes: any[] = c.recipes ?? [];
+    const sec = costingSections(c.reportType ?? report.type, c.layout);
     if (recipes.length === 0) body.push({ text: 'This report has no products.', color: MUTED, margin: [0, 10, 0, 0] });
     else {
-      body.push(h3('Summary'), costingSummary(recipes, f));
-      for (const r of recipes) body.push({ stack: recipeSection(r, f), unbreakable: (r.lines?.length ?? 0) < 12 });
+      body.push(h3('Summary'), costingSummary(recipes, f, sec));
+      for (const r of recipes) {
+        const long = (r.lines?.length ?? 0) + (sec.competitors ? r.competitors?.records?.length ?? 0 : 0);
+        body.push({ stack: recipeSection(r, f, sec), unbreakable: long < 12 });
+      }
     }
+    // Reference sections after the products, as an appendix to the figures above.
+    if (sec.overhead) body.push(h3('Overhead'), ...overheadBasis(c.overhead, c.overheadRate, f));
+    if (sec.ingredients && c.ingredients) body.push(h3('Ingredient costing'), ...ingredientRegister(c.ingredients, f));
   }
 
   return {

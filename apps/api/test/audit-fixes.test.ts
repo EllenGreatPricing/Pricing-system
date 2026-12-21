@@ -413,6 +413,58 @@ describe('PDF reports (spec 3.7)', () => {
     expect(doc).toContain(`₦${Number(stew.totalContribution).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
   });
 
+  it('costing reports carry the spec 2.10.2 contents, and each type shows its own sections', async () => {
+    const { reportDocument } = await import('../src/services/report-pdf');
+    const list = (await h.call('GET', `/v1/businesses/${A.id}/reports?limit=50`, { token: h.superToken })).body.items;
+    const docOf = async (type: string, edit?: (c: any) => void) => {
+      const full = (await h.call('GET', `/v1/reports/${list.find((r: any) => r.title === `PDF ${type}`).id}`, { token: h.superToken })).body;
+      edit?.(full.content);
+      return { content: full.content, doc: JSON.stringify(reportDocument(full, { timeZone: 'Africa/Lagos', audience: 'staff' })) };
+    };
+
+    const summary = await docOf('summary');
+    const c = summary.content;
+    expect(c.layout).toBe(2);
+    // Overhead: the period's months, the operating expenses behind them and the assumptions.
+    expect(c.overhead.assessment_period).toBe('2026-08..2026-09');
+    expect(c.overhead.months.map((m: any) => m.period)).toEqual(['2026-08', '2026-09']);
+    expect(c.overhead.expenses.length).toBeGreaterThan(0);
+    expect(c.overhead.expenses[0]).toHaveProperty('total');
+    // Competitors: every record, and each of the client's prices against the average (spec 2.7.4).
+    const stewRow = c.recipes.find((r: any) => r.name === 'Stew');
+    expect(stewRow.competitors.records.length).toBeGreaterThan(0);
+    expect(stewRow.competitors.comparison.map((x: any) => x.kind)).toEqual(['current', 'suggested', 'proposed']);
+    const suggested = stewRow.competitors.comparison.find((x: any) => x.kind === 'suggested');
+    expect(suggested.position).toMatch(/below|at|above/);
+    for (const heading of ['Ingredient costing', 'Usable unit cost', 'Operating expense', 'Rent paid yearly', 'Competitor benchmarking', 'Against the average', 'Target profit margin', 'Food cost']) {
+      expect(summary.doc, heading).toContain(heading);
+    }
+
+    const costing = (await docOf('costing')).doc;
+    expect(costing).toContain('Ingredient costing');
+    expect(costing).toContain('Operating expense');
+    expect(costing).toContain('Direct cost per saleable unit');
+    expect(costing).not.toContain('Competitor benchmarking');
+    expect(costing).not.toContain('Suggested price');
+
+    const pricing = (await docOf('pricing')).doc;
+    expect(pricing).toContain('Suggested price');
+    expect(pricing).toContain('Competitor benchmarking');
+    expect(pricing).toContain('Overhead recovery rate');
+    expect(pricing).not.toContain('Ingredient costing');
+
+    const profitability = (await docOf('profitability')).doc;
+    expect(profitability).toContain('Food cost');
+    expect(profitability).toContain('Competitor benchmarking');
+    expect(profitability).not.toContain('Ingredient costing');
+    expect(profitability).not.toContain('Operating expense');
+
+    // A report frozen before layout 2 still shows everything, as it did when released.
+    const legacy = (await docOf('costing', (content) => { delete content.layout; })).doc;
+    expect(legacy).toContain('Suggested price');
+    expect(legacy).toContain('Competitor benchmarking');
+  });
+
   it('a client downloads only released reports, from the approved snapshot, and each download is logged', async () => {
     const rep = (await h.call('GET', `/v1/businesses/${A.id}/reports?limit=50`, { token: h.superToken })).body.items.find((r: any) => r.title === 'PDF menu_engineering');
     expect((await pdf(`/v1/me/reports/${rep.id}/pdf`, A.clientToken)).status).toBe(404);
@@ -425,6 +477,27 @@ describe('PDF reports (spec 3.7)', () => {
     const log = (await h.call('GET', `/v1/audit?business_id=${A.id}&entity=reports&action=report.download`, { token: h.superToken })).body.items;
     expect(log.some((e: any) => e.actor_type === 'client' && e.entity_id === rep.id && e.after.format === 'pdf')).toBe(true);
     expect(log.some((e: any) => e.actor_type === 'staff' && e.after.format === 'pdf')).toBe(true);
+  });
+
+  it('a long report is built off the request thread, and a failed build is an error, not a crash', async () => {
+    const { renderPdfInWorker } = await import('../src/services/pdf-pool');
+    const rec = (i: number) => ({
+      id: String(i), name: `Dish ${i}`, expected_output: '10', expected_saleable_output: '10', costing_status: 'approved', evaluated_price: '2500', evaluated_price_type: 'rounded',
+      direct_cost_per_unit: '1330', overhead_amount: '300', profit: '870', total_cost: '1630', actual_margin_pct: '34.8', profitability_status: 'profit',
+      lines: Array.from({ length: 15 }, (_, j) => ({ ingredient: `Ingredient ${j}`, qty: '250', unit: 'g', line_cost: '800' })),
+    });
+    const big = { id: 'x', title: 'Big', type: 'summary', version_no: 1, status: 'released', content: { layout: 2, reportType: 'summary', business: { business_name: 'B', currency: 'NGN' }, recipes: Array.from({ length: 60 }, (_, i) => rec(i)) } };
+    // While the worker builds it, this thread keeps answering: timers fire on time.
+    let worst = 0;
+    let last = performance.now();
+    const tick = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; }, 10);
+    const buf = await renderPdfInWorker(big, { timeZone: 'Africa/Lagos', audience: 'staff' });
+    clearInterval(tick);
+    expect(buf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(worst).toBeLessThan(400);
+    // Content the renderer cannot read rejects the request, and the next one still works.
+    await expect(renderPdfInWorker({ ...big, content: { recipes: 'not a list' } }, { timeZone: 'Africa/Lagos', audience: 'staff' })).rejects.toThrow(/PDF could not be built/);
+    expect((await renderPdfInWorker({ ...big, content: { recipes: [] } }, { timeZone: 'Africa/Lagos', audience: 'staff' })).subarray(0, 5).toString()).toBe('%PDF-');
   });
 
   it('amounts keep exact decimals and a currency the font cannot draw falls back to its code', async () => {

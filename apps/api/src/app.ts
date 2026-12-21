@@ -1,4 +1,5 @@
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import { closePdfWorker } from './services/pdf-pool';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
@@ -59,7 +60,7 @@ export async function buildApp(opts: {
     queue: new JobQueue(opts.db, storage, (err) => app.log.error({ err }, 'background job failed')),
   };
   // Finish the job in hand before the database closes; queued jobs wait for the next start.
-  app.addHook('onClose', async () => { await deps.queue.stop(); });
+  app.addHook('onClose', async () => { await deps.queue.stop(); await closePdfWorker(); });
 
   await app.register(helmet);
   if (opts.rateLimit ?? opts.config.NODE_ENV !== 'test') {

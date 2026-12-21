@@ -53,7 +53,7 @@ export class SmtpMailer implements Mailer {
   readonly enabled = true;
   private transport: nodemailer.Transporter;
   constructor(
-    private opts: { host: string; port: number; secure: boolean; user?: string; password?: string; from: string },
+    private opts: { host: string; port: number; secure: boolean; user?: string; password?: string; from: string; support?: string },
     private onError: (err: unknown, mail: Mail) => void = () => {},
   ) {
     this.transport = nodemailer.createTransport({
@@ -65,7 +65,11 @@ export class SmtpMailer implements Mailer {
   }
   async send(mail: Mail) {
     try {
-      await this.transport.sendMail({ from: this.opts.from, to: mail.to, subject: mail.subject, text: mail.text });
+      await this.transport.sendMail({
+        from: this.opts.from, to: mail.to, subject: mail.subject, text: mail.text + footer(this.opts.support),
+        // The sender is a no-reply address: a reply goes to the support contact when it is an email address.
+        ...(this.opts.support && EMAIL.test(this.opts.support) ? { replyTo: this.opts.support } : {}),
+      });
       return SENT;
     } catch (err) {
       // A failed message never fails the action that triggered it: the caller shows the link instead.
@@ -75,10 +79,15 @@ export class SmtpMailer implements Mailer {
   }
 }
 
+const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+/** Every email says where to get help, since nobody reads the sending address. */
+export const footer = (support: string | undefined) =>
+  `\n\n--\nEllen Great Consulting. This address does not receive replies. ${support ? `For help, contact ${support}.` : 'For help, contact your Ellen Great Consulting consultant.'}`;
+
 export function createMailer(cfg: Config, log: { info(m: string): void; error(o: unknown, m: string): void }): Mailer {
   if (cfg.MAIL_DRIVER === 'smtp') {
     return new SmtpMailer(
-      { host: cfg.SMTP_HOST!, port: cfg.SMTP_PORT, secure: cfg.SMTP_SECURE ?? cfg.SMTP_PORT === 465, user: cfg.SMTP_USER, password: cfg.SMTP_PASSWORD, from: cfg.MAIL_FROM! },
+      { host: cfg.SMTP_HOST!, port: cfg.SMTP_PORT, secure: cfg.SMTP_SECURE ?? cfg.SMTP_PORT === 465, user: cfg.SMTP_USER, password: cfg.SMTP_PASSWORD, from: cfg.MAIL_FROM!, support: cfg.SUPPORT_CONTACT },
       (err, mail) => log.error({ err, template: mail.template }, 'email could not be sent'),
     );
   }

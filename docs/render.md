@@ -52,6 +52,17 @@ The API does not migrate the hosted database by itself. Apply new migrations to 
 
 If a migration is missed, the new deploy fails its health check: `/health` answers 503 with the number of migrations missing, the Render log names them ("database is missing N migration(s)"), and Render keeps the previous version live. Apply the migrations and redeploy. In December 2026 migrations 014 to 016 were missed this way; before this check, the deploy went live and the onboarding, recipe, report and export screens failed with "Something went wrong".
 
+## Email (Resend)
+
+The app sends through Resend's SMTP service, from `no-reply@ellengreat.com`. Replies to that address are not read, so every email names where to get help: set `SUPPORT_CONTACT` (for example `pricing@ellengreat.com`) and it is shown on the sign-in pages.
+
+1. In Resend, add the domain `ellengreat.com`. Resend lists DNS records to add where the domain's DNS is managed: a DKIM record (`resend._domainkey`) and, for the `send` subdomain, an MX and an SPF (TXT) record. They sit beside the existing mail records for ellengreat.com and do not change how its mailboxes receive mail. Wait until Resend shows the domain as verified.
+2. In Resend, create an API key with "Sending access" restricted to `ellengreat.com`.
+3. In the Render dashboard, set `SMTP_PASSWORD` to that key, check `SMTP_HOST=smtp.resend.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER=resend`, `MAIL_FROM=Ellen Great Pricing <no-reply@ellengreat.com>`, then set `MAIL_DRIVER=smtp` and redeploy.
+4. Check: as a Super Admin, use "Forgot password" on the staff sign-in page for your own address. The email should arrive from no-reply@ellengreat.com. `/v1/config` shows `"emailEnabled": true`.
+
+If an email cannot be sent, the action still completes and the screen shows the link to pass on by hand, as it does while email is off.
+
 ## The caller's address in the activity log
 
 `TRUST_PROXY` is the number of proxies in front of the API. If the activity log shows `127.0.0.1` (or another internal address) instead of people's own addresses, sign in as the Super Admin and open `/v1/staff/diagnostics/address`. `xForwardedFor` lists the addresses the request came through, your own first (check it against a "what is my IP" site), and `socket` is the proxy that connected to the API. Set `TRUST_PROXY` to the number of entries in `xForwardedFor` after your own address, plus one for `socket`. Redeploy and open the page again: `recorded` should now be your own address.

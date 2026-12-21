@@ -1,5 +1,4 @@
-import { useRef, useState } from 'react';
-import { D, convertUnit, type Dec } from '@egf/engine';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
@@ -15,24 +14,17 @@ type Cost = { kind: 'packaging' | 'labour' | 'other'; description: string; qty: 
 const bulk = (c: Cost) => !c.packagingItemId && (!!c.purchaseQty || !!c.purchasePrice);
 const bare = (v: string | null) => (v === null ? '' : plain(v, 6).replace(/,/g, ''));
 
-/**
- * Spec 2.2.5: each line's cost and the batch total while the recipe is being built. Worked out
- * here from the ingredient's stored usable cost, the same way the API costs a line; the saved
- * figure (from the ingredient's full-precision cost) is the one that counts.
- */
-function lineCost(l: Line, ing: Ingredient | undefined): Dec | null {
-  if (!ing?.usable_unit_cost || !isPositive(l.qty)) return null;
-  const custom = ing.custom_unit ? { name: ing.custom_unit, qty: ing.custom_unit_qty!, unit: ing.custom_unit_content! } : null;
-  const inStd = convertUnit(l.qty, l.unit, ing.standard_unit, ing.density_g_per_ml ?? undefined, custom);
-  return inStd.ok ? inStd.value.times(ing.usable_unit_cost) : null;
-}
-function costAmount(c: Cost, packCost: string | undefined): Dec | null {
-  const qty = c.qty || '1';
-  if (!isDecimal(qty)) return null;
-  const each = c.packagingItemId && c.kind === 'packaging' ? (packCost ?? c.unitCost)
-    : bulk(c) ? (isPositive(c.purchaseQty) && isDecimal(c.purchasePrice) ? new D(c.purchasePrice).div(c.purchaseQty) : null)
-    : isDecimal(c.unitCost) ? c.unitCost : null;
-  return each === null || each === '' ? null : new D(qty).times(each);
+
+type Preview = { lineCosts: (string | null)[]; directCosts: (string | null)[]; batchDirectCost: string | null; directCostPerUnit: string | null; errors: { message: string }[] | null };
+
+/** The value once it has stopped changing for `ms`, so typing does not send a request per key. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
 }
 
 /** Create (staff) or edit (staff and permitted clients) a recipe, including its lines and direct costs. */
@@ -105,11 +97,27 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
     : costs.some((c) => !(c.packagingItemId && c.kind === 'packaging') && (bulk(c) ? !(isPositive(c.purchaseQty) && isDecimal(c.purchasePrice)) : !isDecimal(c.unitCost))) ? 'Each direct cost needs a cost each, or both the quantity bought and the price paid'
     : null;
   const valid = !problem;
-  const lineCosts = lines.map((l) => lineCost(l, byId.get(l.ingredientId)));
-  const costAmounts = costs.map((c) => costAmount(c, packs.find((k) => k.id === c.packagingItemId)?.cost_per_unit));
-  const incomplete = lineCosts.some((x) => x === null) || costAmounts.some((x) => x === null);
-  const batchTotal = [...lineCosts, ...costAmounts].reduce<Dec>((sum, x) => (x ? sum.plus(x) : sum), new D(0));
-  const perSaleable = isPositive(saleable) ? batchTotal.div(saleable) : null;
+  // Spec 2.2.5: line costs and the batch total while building. The API costs the draft exactly
+  // as a save would and keeps nothing; the screen does no money arithmetic of its own.
+  const draft = useSettled(JSON.stringify(valid ? {
+    expectedOutput, expectedSaleableOutput: saleable, lines,
+    directCosts: costs.map((c) =>
+      c.packagingItemId && c.kind === 'packaging'
+        ? { kind: c.kind, description: c.description, qty: c.qty || '1', packagingItemId: c.packagingItemId }
+        : bulk(c)
+          ? { kind: c.kind, description: c.description, qty: c.qty || '1', purchaseQty: c.purchaseQty, purchasePrice: c.purchasePrice }
+          : { kind: c.kind, description: c.description, qty: c.qty || '1', unitCost: c.unitCost }),
+  } : null), 400);
+  const preview = useQuery({
+    queryKey: ['recipe-preview', base, draft],
+    queryFn: () => api<Preview>(`${base}/recipes/preview`, { body: JSON.parse(draft) }),
+    enabled: draft !== 'null' && lines.length > 0,
+    placeholderData: (prev) => prev,
+    retry: false,
+  });
+  const shown = preview.data && draft !== 'null' ? preview.data : null;
+  const lineCost = (i: number) => (shown && shown.lineCosts.length === lines.length ? shown.lineCosts[i] ?? null : null);
+  const costAmount = (i: number) => (shown && shown.directCosts.length === costs.length ? shown.directCosts[i] ?? null : null);
 
   return (
     <Modal
@@ -181,7 +189,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
                         </Select>
                       </td>
                       <td className="num small">{ing?.usable_unit_cost ? `${naira(ing.usable_unit_cost, 4)} / ${ing.standard_unit}` : ing ? <span className="badge warn">Not costed</span> : ''}</td>
-                      <td className="num">{lineCosts[i] ? naira(lineCosts[i]!.toFixed(2)) : ing && isPositive(l.qty) && ing.usable_unit_cost ? <span className="badge warn">Unit does not convert</span> : '—'}</td>
+                      <td className="num">{lineCost(i) ? naira(lineCost(i)) : '—'}</td>
                       <td className="num"><Button variant="ghost" size="small" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</Button></td>
                     </tr>
                   );
@@ -240,7 +248,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
                       </td>
                       <td style={{ width: 120 }}>{!linked && <NumberInput aria-label="Quantity bought" value={c.purchaseQty} onChange={(v) => update({ purchaseQty: v })} />}</td>
                       <td style={{ width: 130 }}>{!linked && <NumberInput aria-label="Price paid" value={c.purchasePrice} onChange={(v) => update({ purchasePrice: v })} />}</td>
-                      <td className="num">{costAmounts[i] ? naira(costAmounts[i]!.toFixed(2)) : '—'}</td>
+                      <td className="num">{costAmount(i) ? naira(costAmount(i)) : '—'}</td>
                       <td className="num"><Button variant="ghost" size="small" onClick={() => setCosts((cs) => cs.filter((_, j) => j !== i))}>Remove</Button></td>
                     </tr>
                   );
@@ -252,12 +260,17 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
         {(lines.length > 0 || costs.length > 0) && (
           <div className="row-between" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
             <span className="small muted">
-              {incomplete ? 'Some lines are not costed yet, so the total is incomplete.' : 'Worked out as you type; the saved costing is exact.'}
+              {!valid ? 'The total appears once every line is complete.'
+                : preview.isFetching ? 'Working out…'
+                : shown?.errors?.length ? shown.errors.map((e) => e.message).join('; ')
+                : 'Worked out as a save would; nothing is saved until you choose Save.'}
             </span>
-            <span>
-              Batch total <strong>{naira(batchTotal.toFixed(2))}</strong>
-              {perSaleable && <span className="muted"> · {naira(perSaleable.toFixed(2))} per saleable {outputUnit || 'unit'}</span>}
-            </span>
+            {shown?.batchDirectCost && (
+              <span>
+                Batch total <strong>{naira(shown.batchDirectCost)}</strong>
+                {shown.directCostPerUnit && <span className="muted"> · {naira(shown.directCostPerUnit)} per saleable {outputUnit || 'unit'}</span>}
+              </span>
+            )}
           </div>
         )}
         {problem && name.trim() && <p className="small" style={{ color: 'var(--warn)' }}>{problem}.</p>}

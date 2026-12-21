@@ -76,6 +76,14 @@ describe('SuperAdmin protection triggers', () => {
       as({ role: 'super_admin' }, (q) => q.query(`INSERT INTO staff_accounts (email, full_name, password_hash, role) VALUES ('x@x.test', 'X', 'h', 'super_admin')`)),
     ).rejects.toThrow(/cannot be created/);
   });
+  it('lets the database owner add a second active SuperAdmin (020), never the application', async () => {
+    const second = await seedSuperAdmin(db, 'second-owner@x.test', 'Second Owner', 'password-123456');
+    const active = await db.transaction((q) => q.query(`SELECT count(*)::int AS n FROM staff_accounts WHERE role = 'super_admin' AND status = 'active'`));
+    expect(active.rows[0].n).toBe(2);
+    // Still protected from the application, like the first.
+    await expect(as({ role: 'super_admin', actorId: superId }, (q) => q.query(`UPDATE staff_accounts SET status = 'deactivated' WHERE id = $1`, [second.id]))).rejects.toThrow(/cannot be changed/);
+    await expect(seedSuperAdmin(db, 'SECOND-OWNER@x.test', 'Again', 'password-123456')).rejects.toThrow(/already exists/);
+  });
   it('still allows the SuperAdmin to update their own password', async () => {
     await as({ role: 'super_admin' }, (q) => q.query(`UPDATE staff_accounts SET password_hash = 'new' WHERE id = $1`, [superId]));
   });

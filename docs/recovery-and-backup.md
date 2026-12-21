@@ -28,25 +28,31 @@ This needs direct access to the database as its owner, which Ellen Great Consult
 2. Clear the second factor for the SuperAdmin:
 
    ```sql
+   -- There can be more than one SuperAdmin (migration 020): name the account by its email.
    UPDATE staff_accounts SET totp_secret = NULL, totp_enabled = false, failed_logins = 0, locked_until = NULL
-   WHERE role = 'super_admin';
+   WHERE role = 'super_admin' AND lower(email) = lower('owner@example.com');
    UPDATE refresh_tokens SET revoked_at = now()
-   WHERE account_id = (SELECT id FROM staff_accounts WHERE role = 'super_admin') AND revoked_at IS NULL;
+   WHERE account_id = (SELECT id FROM staff_accounts WHERE role = 'super_admin' AND lower(email) = lower('owner@example.com'))
+     AND revoked_at IS NULL;
    ```
 
 3. Sign in with email and password. The application asks you to set up a new authenticator.
 4. Create new recovery codes.
 5. Record who did this and when. Because it happens outside the application, it does not appear in the audit log.
 
-### 1.4 Replacing the SuperAdmin (change of owner)
+### 1.4 Adding or removing a SuperAdmin
 
-Also an owner-level database operation. With the API stopped:
+More than one SuperAdmin may be active (migration 020): Ellen Great holds its own beside the developer's. Neither can create, promote, deactivate or delete a SuperAdmin from inside the application; each change is an owner-level database operation, recorded by whoever makes it.
+
+To remove one, for example the developer's at handover:
 
 ```sql
-UPDATE staff_accounts SET status = 'deactivated' WHERE role = 'super_admin';
+UPDATE staff_accounts SET status = 'deactivated' WHERE role = 'super_admin' AND lower(email) = lower('old.owner@example.com');
+UPDATE refresh_tokens SET revoked_at = now()
+WHERE account_id = (SELECT id FROM staff_accounts WHERE lower(email) = lower('old.owner@example.com')) AND revoked_at IS NULL;
 ```
 
-Then create the new account with the seed command, from `apps/api`:
+Keep at least one active SuperAdmin. To add one, either run the SQL that creates the account with an unusable password (the new owner then uses "Forgot password" on the staff sign-in page, which needs email working), or use the seed command, from `apps/api`:
 
 ```bash
 SUPERADMIN_EMAIL=new.owner@example.com SUPERADMIN_PASSWORD='a-long-password-1' npm run seed:superadmin

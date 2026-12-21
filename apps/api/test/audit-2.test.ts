@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { missingMigrations } from '../src/db/schema-check';
+import { footer } from '../src/lib/mailer';
 import { setup, teardown, type Harness } from './helpers';
 
 let h: Harness;
@@ -94,6 +95,30 @@ describe('costing', () => {
     expect(Number(i.usable_unit_cost)).toBe(3.75);
   });
 
+  it('previews line costs and the batch total of an unsaved recipe, and keeps nothing (spec 2.2.5)', async () => {
+    const ing = (await h.call('GET', `/v1/businesses/${A.id}/ingredients`, { token: h.superToken })).body.items.find((i: any) => i.name === 'Chicken');
+    const count = async () => (await h.call('GET', `/v1/businesses/${A.id}/recipes`, { token: h.superToken })).body.items.length;
+    const before = await count();
+    const logBefore = (await h.call('GET', `/v1/audit?business_id=${A.id}`, { token: h.superToken })).body.items.length;
+    const res = await h.call('POST', `/v1/businesses/${A.id}/recipes/preview`, {
+      token: h.superToken,
+      body: {
+        expectedOutput: '2', expectedSaleableOutput: '2',
+        lines: [{ ingredientId: ing.id, qty: '0.4', unit: 'kg' }],
+        directCosts: [{ kind: 'packaging', description: 'Container', qty: '6', purchaseQty: '100', purchasePrice: '15000' }],
+      },
+    });
+    expect(res.status).toBe(200);
+    // 400 g at ₦3.75 = ₦1,500; 6 containers at ₦150 = ₦900; over 2 saleable units.
+    expect(Number(res.body.lineCosts[0])).toBe(1500);
+    expect(Number(res.body.directCosts[0])).toBe(900);
+    expect(Number(res.body.batchDirectCost)).toBe(2400);
+    expect(Number(res.body.directCostPerUnit)).toBe(1200);
+    expect(res.body.errors).toBeNull();
+    expect(await count()).toBe(before);
+    expect((await h.call('GET', `/v1/audit?business_id=${A.id}`, { token: h.superToken })).body.items.length).toBe(logBefore);
+  });
+
   it('counts an "every month" expense in each month from its own, and "this month only" once (spec 2.4.2)', async () => {
     const B = await h.activeBusiness('Monthly Rent Kitchen', null);
     const post = (body: object) => h.call('POST', `/v1/businesses/${B.id}/expenses`, { token: h.superToken, body });
@@ -109,5 +134,12 @@ describe('costing', () => {
     // Rent in all three months (300,000) and repairs once (50,000), over 3,000,000.
     expect(rate.body.overheadRate.total_overhead).toBe('350000.0000');
     expect(rate.body.overheadRate.total_revenue).toBe('3000000.0000');
+  });
+});
+
+describe('email from a no-reply address', () => {
+  it('ends every email with where to get help', () => {
+    expect(footer('pricing@ellengreat.com')).toContain('This address does not receive replies. For help, contact pricing@ellengreat.com.');
+    expect(footer(undefined)).toContain('contact your Ellen Great Consulting consultant');
   });
 });

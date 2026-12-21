@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, RouteHandlerMethod } from 'fastify';
 import { D, ENGINE_VERSION, type ExpenseFrequency, competitorStats, convertUnit, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
@@ -369,6 +370,64 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       return { recipe, recalculated };
     });
     return reply.code(201).send(result);
+  });
+  /**
+   * Spec 2.2.5: each line's cost and the batch total while a recipe is being built, before it is
+   * saved. The draft is written and costed exactly as a save would, then rolled back, so the
+   * figures are the API's own and nothing is kept (no recipe, no audit entry, no version).
+   */
+  class PreviewDone { constructor(public result: unknown) {} }
+  const previewSchema = z.object({
+    expectedOutput: positive,
+    expectedSaleableOutput: positive,
+    lines: z.array(lineSchema).max(200),
+    directCosts: z.array(costItem).max(100).default([]),
+  });
+  scoped(app, 'POST', '/recipes/preview', { client: true }, async (req) => {
+    const body = parse(previewSchema, req.body);
+    try {
+      await req.tx(async (q) => {
+        const r = (await q.query(
+          `INSERT INTO recipes (business_id, name, expected_output, expected_saleable_output, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+          [req.businessId, `preview ${randomUUID()}`, body.expectedOutput, body.expectedSaleableOutput, req.auditActor().actorId],
+        )).rows[0];
+        await writeLines(q, r.id, body.lines, body.directCosts, req.auditActor().actorId, req.businessId!);
+        await recalculate(q, req.businessId!, { entity: 'recipe', id: r.id });
+        const rec = (await q.query(`SELECT batch_direct_cost, direct_cost_per_unit, calc_errors FROM recipes WHERE id = $1`, [r.id])).rows[0];
+        const saved = (await q.query<{ ingredient_id: string; qty: string; unit: string; line_cost: string | null }>(
+          'SELECT ingredient_id, qty::text, unit, line_cost::text FROM recipe_lines WHERE recipe_id = $1', [r.id])).rows;
+        const packIds = body.directCosts.map((c) => c.packagingItemId).filter((x): x is string => !!x);
+        const packs = packIds.length
+          ? (await q.query<{ id: string; cost_per_unit: string }>('SELECT id, cost_per_unit::text FROM packaging_items WHERE id = ANY($1::uuid[])', [packIds])).rows
+          : [];
+        // Lines come back unordered: give each input line the first unused saved line that matches it.
+        const used = new Set<number>();
+        const lineCosts = body.lines.map((l) => {
+          const i = saved.findIndex((s, k) => !used.has(k) && s.ingredient_id === l.ingredientId && new D(s.qty).eq(l.qty) && s.unit === l.unit);
+          if (i < 0) return null;
+          used.add(i);
+          return saved[i]!.line_cost;
+        });
+        throw new PreviewDone({
+          lineCosts,
+          // Quantity × the unit cost a save stores for the line (see writeLines).
+          directCosts: body.directCosts.map((c) => {
+            const pack = packs.find((p) => p.id === c.packagingItemId);
+            const each = pack ? new D(pack.cost_per_unit).toFixed(4)
+              : c.purchaseQty && c.purchasePrice ? new D(c.purchasePrice).div(c.purchaseQty).toFixed(4)
+              : c.unitCost;
+            return each === undefined ? null : new D(c.qty).times(each).toFixed(4);
+          }),
+          batchDirectCost: rec.batch_direct_cost,
+          directCostPerUnit: rec.direct_cost_per_unit,
+          errors: rec.calc_errors,
+        });
+      });
+    } catch (e) {
+      if (e instanceof PreviewDone) return e.result;
+      throw e;
+    }
+    throw new Error('preview did not finish');
   });
   const toRecipeColumns = (o: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(o).filter(([k, v]) => R_COLUMN[k] && v !== undefined).map(([k, v]) => [R_COLUMN[k]!, v]));

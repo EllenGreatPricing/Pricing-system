@@ -50,7 +50,7 @@ Two points here are narrower than the list in specification 1.5 (ingredient name
 
 Enforced by database triggers and grants on the application role, as well as by the API:
 
-- No second SuperAdmin can be created, and the SuperAdmin's role, status and email cannot be changed or the account deleted.
+- No SuperAdmin can be created or promoted through the application, and a SuperAdmin's role, status and email cannot be changed or the account deleted. More than one may exist (migration 020); each is added or removed by the database owner (docs/recovery-and-backup.md, 1.4).
 - Rows in `audit_log` and `versions` cannot be updated or deleted.
 - The application role has no DELETE on business records. The exceptions are recipe line items (replaced when a recipe is edited), an Admin's authorisation for a business, and recovery codes.
 - A client reads only released reports (a restrictive row-level policy on `reports`).

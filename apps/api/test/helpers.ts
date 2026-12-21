@@ -12,6 +12,16 @@ import { OutboxMailer } from '../src/lib/mailer';
 import { LocalStorage } from '../src/lib/storage';
 import type { Database } from '../src/db/types';
 
+/** Answers that pass the submit check for each onboarding section, with `extra` merged in. */
+export const ANSWERS: Record<string, Record<string, unknown>> = {
+  business_profile: { tradingName: 'Test Kitchen', address: '1 Test Road, Lagos', businessType: 'Restaurant' },
+  menu_products: { products: [{ name: 'Test dish', currentPrice: '1000' }] },
+  ingredients_suppliers: { ingredients: [{ name: 'Test ingredient', packSize: '1 kg', price: '500' }] },
+  operating_costs: { expenses: [{ description: 'Rent', monthlyAmount: '100000' }] },
+  sales_history: { monthlyRevenue: [{ month: '2026-10', revenue: '500000' }] },
+};
+export const answers = (section: string, extra: Record<string, unknown> = {}) => ({ ...ANSWERS[section], ...extra });
+
 export const PASSWORD = 'correct-horse-battery-9';
 export const SUPER_EMAIL = 'owner@example.test';
 
@@ -91,7 +101,7 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
     const onboardingToken = new URL(link.body.url).searchParams.get('token')!;
     const forms = await call('GET', '/v1/onboarding/forms', { headers: { 'x-onboarding-token': onboardingToken } });
     for (const f of forms.body.forms) {
-      await call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { 'x-onboarding-token': onboardingToken }, body: { payload: { note: 'ok' }, submit: true } });
+      await call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { 'x-onboarding-token': onboardingToken }, body: { payload: answers(f.section), submit: true } });
     }
     const subs = await call('GET', `/v1/businesses/${id}/submissions`, { token: superToken });
     for (const s of subs.body.submissions) await call('POST', `/v1/submissions/${s.id}/validate`, { token: superToken });

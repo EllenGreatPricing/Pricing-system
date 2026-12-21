@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config';
-import { refreshCookie, setup, teardown, PASSWORD, type Harness } from './helpers';
+import { refreshCookie, answers, setup, teardown, PASSWORD, type Harness } from './helpers';
 import { runLicenceReminders } from '../src/services/licence-reminders';
 import { openSecret, sealSecret } from '../src/lib/secretbox';
 import { withContext } from '../src/db/context';
@@ -332,7 +332,7 @@ async function onboarding(name: string, email: string, submit: string[], draft: 
   const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: `${name} Owner`, businessName: name, contactEmail: email } });
   const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
   const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
-  for (const s of submit) await h.call('PUT', `/v1/onboarding/submissions/${s}`, { headers, body: { payload: { note: 'ok' }, submit: true } });
+  for (const s of submit) await h.call('PUT', `/v1/onboarding/submissions/${s}`, { headers, body: { payload: answers(s), submit: true } });
   for (const s of draft) await h.call('PUT', `/v1/onboarding/submissions/${s}`, { headers, body: { payload: { note: 'half done' } } });
   const url = `/v1/businesses/${b.body.id}`;
   const sections = async () => (await h.call('GET', `${url}/submissions`, { token: h.superToken })).body.sections as any[];
@@ -757,7 +757,7 @@ describe('M9: notifications', () => {
     await h.call('PUT', `/v1/businesses/${b.body.id}/assignment`, { token: h.superToken, body: { consultantId: watcher.id } });
     const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
     const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
-    await h.call('PUT', '/v1/onboarding/submissions/business_profile', { headers, body: { payload: { tradingName: 'Notice' }, submit: true } });
+    await h.call('PUT', '/v1/onboarding/submissions/business_profile', { headers, body: { payload: answers('business_profile', { tradingName: 'Notice' }), submit: true } });
 
     const inbox = await h.call('GET', '/v1/notifications', { token: watcher.token });
     expect(inbox.status).toBe(200);

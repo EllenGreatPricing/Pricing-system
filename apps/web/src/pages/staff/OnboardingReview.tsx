@@ -107,7 +107,7 @@ function SectionList({ sections, businessId, editable }: { sections: SectionStat
   );
 }
 
-type ImportResult = { sections: string[]; created: { ingredients: number; products: number; expenses: number; revenueMonths: number }; skipped: { section: string; item: string; reason: string }[] };
+type ImportResult = { sections: string[]; created: { ingredients: number; products: number; expenses: number; revenueMonths: number; salesLines?: number }; skipped: { section: string; item: string; reason: string }[] };
 
 /** Spec 1.2: validated answers go into the workspace so nobody types them a second time. */
 function ImportToWorkspace({ subs, businessId }: { subs: Submission[]; businessId: string }) {
@@ -138,7 +138,7 @@ function ImportToWorkspace({ subs, businessId }: { subs: Submission[]; businessI
         <ErrorBanner error={run.error} />
         {r && (
           <Banner tone={r.skipped.length ? 'warn' : 'ok'}>
-            Added {r.created.ingredients} ingredient{r.created.ingredients === 1 ? '' : 's'}, {r.created.products} product{r.created.products === 1 ? '' : 's'}, {r.created.revenueMonths} month{r.created.revenueMonths === 1 ? '' : 's'} of revenue and {r.created.expenses} expense line{r.created.expenses === 1 ? '' : 's'}.
+            Added {r.created.ingredients} ingredient{r.created.ingredients === 1 ? '' : 's'}, {r.created.products} product{r.created.products === 1 ? '' : 's'}, {r.created.revenueMonths} month{r.created.revenueMonths === 1 ? '' : 's'} of revenue, {r.created.salesLines ?? 0} product sales line{r.created.salesLines === 1 ? '' : 's'} and {r.created.expenses} expense line{r.created.expenses === 1 ? '' : 's'}.
             Products have no cost until their ingredients are added on the Recipes tab; expenses still need classifying on the Overhead tab.
             {r.skipped.length > 0 && (
               <>

@@ -7,8 +7,8 @@ import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, NumberInput,
 
 type Col = { key: string; label: string; type?: 'text' | 'number' | 'month'; hint?: string };
 type FormField =
-  | { key: string; label: string; type: 'text' | 'textarea' | 'number'; hint?: string }
-  | { key: string; label: string; type: 'list'; columns: Col[]; hint?: string };
+  | { key: string; label: string; type: 'text' | 'textarea' | 'number'; hint?: string; required?: boolean }
+  | { key: string; label: string; type: 'list'; columns: Col[]; hint?: string; required?: boolean };
 type Form = { section: string; title: string; intro: string; fields: FormField[] };
 type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null };
 type Doc = { id: string; filename: string; mime: string; size: number; section: string | null; created_at: string };
@@ -198,6 +198,7 @@ function SectionForm({ token, form, submission, onDirty }: { token: string; form
         }}
       >
         <p className="muted">{form.intro}</p>
+        <p className="muted small">You can save a draft at any time. To submit, fill in the parts marked required.</p>
         {submission?.status === 'correction_requested' && submission.requested_changes && (
           <Banner tone="warn">
             Changes requested by your consultant: {submission.requested_changes}
@@ -210,7 +211,7 @@ function SectionForm({ token, form, submission, onDirty }: { token: string; form
             f.type === 'list' ? (
               <ListField key={f.key} field={f} rows={values[f.key] as Row[]} onChange={(rows) => set(f.key, rows)} />
             ) : (
-              <Field key={f.key} label={f.label} hint={f.hint}>
+              <Field key={f.key} label={f.required ? `${f.label} (required)` : f.label} hint={f.hint}>
                 {f.type === 'textarea' ? (
                   <Textarea value={values[f.key] as string} onChange={(e) => set(f.key, e.target.value)} />
                 ) : f.type === 'number' ? (
@@ -241,7 +242,7 @@ function ListField({ field, rows, onChange }: { field: Extract<FormField, { type
   return (
     <div className="stack-sm">
       <div className="row-between">
-        <h3 style={{ fontSize: 'var(--text-md)' }}>{field.label}</h3>
+        <h3 style={{ fontSize: 'var(--text-md)' }}>{field.label}{field.required && <span className="muted small"> (at least one row, or a file attached to this section)</span>}</h3>
         <span className="muted small">{rows.length} {rows.length === 1 ? 'row' : 'rows'}</span>
       </div>
       {field.hint && <p className="muted small">{field.hint}</p>}

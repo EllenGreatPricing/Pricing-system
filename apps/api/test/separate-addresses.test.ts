@@ -4,7 +4,7 @@
  * The other side's routes answer "not found", whatever token is presented.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setup, teardown, PASSWORD, SUPER_EMAIL, type Harness } from './helpers';
+import { answers, setup, teardown, PASSWORD, SUPER_EMAIL, type Harness } from './helpers';
 import { loadConfig } from '../src/config';
 
 let h: Harness;
@@ -60,7 +60,7 @@ describe('separate staff and client addresses', () => {
     const forms = await h.call('GET', '/v1/onboarding/forms', { headers: { ...PORTAL, ...onb } });
     expect(forms.status).toBe(200);
     for (const f of forms.body.forms) {
-      await h.call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { ...PORTAL, ...onb }, body: { payload: { note: 'ok' }, submit: true } });
+      await h.call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { ...PORTAL, ...onb }, body: { payload: answers(f.section), submit: true } });
     }
     for (const s of (await h.call('GET', `/v1/businesses/${id}/submissions`, { token: h.superToken })).body.submissions) {
       await h.call('POST', `/v1/submissions/${s.id}/validate`, { token: h.superToken });

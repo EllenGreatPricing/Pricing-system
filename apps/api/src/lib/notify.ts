@@ -24,7 +24,8 @@ export async function sendEmail(
  * Who an in-app notification goes to (spec 1.16, fix list M9).
  * team: the business's assigned consultant and the Admins authorised for it.
  * approvers: staff who may approve reports and can see the business.
- * super_admin: the SuperAdmin.
+ * super_admin: every SuperAdmin.
+ * A 'team' notification that finds nobody (no one assigned yet) goes to the SuperAdmins instead.
  */
 export type Audience = 'team' | 'approvers' | 'super_admin' | { staffIds: string[] };
 
@@ -77,5 +78,16 @@ export async function notifyStaff(
      WHERE s.status = 'active' AND (${conditions.join(' OR ')}) AND s.id IS DISTINCT FROM $${params.length}`,
     [...params, e.event, JSON.stringify({ title: STAFF_EVENTS[e.event], ...(e.payload ?? {}) })],
   );
-  return r.rowCount ?? 0;
+  const written = r.rowCount ?? 0;
+  // Audit: a business nobody is assigned to yet has no team, and its clients' submissions
+  // reached no one. The SuperAdmins hear about it instead, so no event is silently dropped.
+  if (written === 0 && e.businessId && e.audience.includes('team') && !e.audience.includes('super_admin')) {
+    const team = (await q.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM staff_accounts s WHERE s.status = 'active' AND (
+         s.id = (SELECT assigned_consultant_id FROM businesses WHERE id = $1)
+         OR (s.role = 'admin' AND EXISTS (SELECT 1 FROM business_access x WHERE x.business_id = $1 AND x.staff_id = s.id)))`,
+      [e.businessId])).rows[0]!.n;
+    if (team === 0) return notifyStaff(q, { ...e, audience: ['super_admin'] });
+  }
+  return written;
 }

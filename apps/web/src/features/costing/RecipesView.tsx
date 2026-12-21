@@ -48,7 +48,7 @@ export function RecipesView({ scope }: { scope: Scope }) {
       {recipes.data?.overheadRate?.inputsChanged && (
         // M6: the approved rate was built on figures that have since changed.
         <Banner tone="warn">
-          An expense or a month’s revenue behind the approved overhead rate ({rateAsPct(recipes.data.overheadRate.rate)}) changed on {date(recipes.data.overheadRate.inputsChangedAt)}.
+          An expense or a month’s revenue behind the approved overhead rate ({rateAsPct(recipes.data.overheadRate.rate)}) changed{recipes.data.overheadRate.inputsChangedAt ? ` on ${date(recipes.data.overheadRate.inputsChangedAt)}` : ''}.
           Prices still use the old rate. {staff ? 'Recalculate it on the Overhead tab and approve it again.' : 'Your consultant will update it.'}
         </Banner>
       )}

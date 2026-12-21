@@ -23,7 +23,7 @@ type Sale = z.infer<typeof saleSchema>;
 const onDuplicate = z.enum(['reject', 'replace', 'skip']).default('reject');
 const sameLine = `business_id = $1 AND period = $2 AND lower(product_name) = lower($3) AND voided_at IS NULL`;
 
-async function insertSale(q: Queryable, businessId: string, actor: string | null, s: Sale) {
+export async function insertSale(q: Queryable, businessId: string, actor: string | null, s: Sale) {
   // Match to a recipe by id (validated against this tenant) or by exact name.
   const match = (
     await q.query<{ id: string }>(

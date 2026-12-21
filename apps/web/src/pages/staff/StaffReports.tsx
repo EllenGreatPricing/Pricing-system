@@ -116,6 +116,13 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
 
   useDocumentTitle(r.data?.title);
   useUnsavedChanges((observations !== null && observations !== (r.data?.observations ?? '')) || (period !== null && period !== r.data?.period));
+  // Spec 3.7: a PDF of the frozen content, marked "not released" until it is. The API records the download.
+  // Declared before the early returns below: a hook after them crashed the page (React error #310).
+  const pdf = useMutation({
+    mutationFn: () => api<Blob>(`/v1/reports/${id}/pdf`, { blob: true }),
+    onSuccess: (file) => downloadBlob(`${r.data?.title ?? 'Report'} v${r.data?.version_no ?? ''}.pdf`, file),
+    onError: (e) => toast(e instanceof ApiError ? e.message : 'Couldn’t make the PDF. Try again.', 'error'),
+  });
   if (r.error) return <ErrorBanner error={r.error} />;
   if (!r.data) return <Loading />;
   const rep = r.data;
@@ -139,12 +146,6 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
   };
   // M12: downloads are recorded in the activity log before the file is made.
   const recordDownload = (format: 'print' | 'csv') => api(`/v1/reports/${rep.id}/download`, { body: { format } }).catch(() => undefined);
-  // Spec 3.7: a PDF of the frozen content, marked "not released" until it is. The API records the download.
-  const pdf = useMutation({
-    mutationFn: () => api<Blob>(`/v1/reports/${rep.id}/pdf`, { blob: true }),
-    onSuccess: (file) => downloadBlob(`${rep.title} v${rep.version_no}.pdf`, file),
-    onError: (e) => toast(e instanceof ApiError ? e.message : 'Couldn’t make the PDF. Try again.', 'error'),
-  });
 
   return (
     <div className="stack">

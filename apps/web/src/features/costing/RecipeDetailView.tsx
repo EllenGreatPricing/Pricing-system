@@ -224,7 +224,7 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
       {r.overheadRate?.inputsChanged && (
         // M6: an expense or revenue month behind the approved rate changed after it was approved.
         <Banner tone="warn">
-          An expense or a month’s revenue behind the approved overhead rate ({rateAsPct(r.overheadRate.rate)}) changed on {date(r.overheadRate.inputsChangedAt)}, after the rate was approved.
+          An expense or a month’s revenue behind the approved overhead rate ({rateAsPct(r.overheadRate.rate)}) changed{r.overheadRate.inputsChangedAt ? ` on ${date(r.overheadRate.inputsChangedAt)}` : ''}, after the rate was approved.
           These prices still use the old rate. {staff ? 'Recalculate the rate on the Overhead tab and approve it again.' : 'Your consultant will update it.'}
         </Banner>
       )}
@@ -331,7 +331,7 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
           }}
         />
       )}
-      {scaling && <ScaleModal recipe={r} onClose={() => setScaling(false)} />}
+      {scaling && <ScaleModal recipe={r} canSave={staff} onSaved={(id) => { setScaling(false); navigate(appPath(scope, `recipes/${id}`)); }} onClose={() => setScaling(false)} />}
     </div>
   );
 }
@@ -545,7 +545,7 @@ type Competitor = {
   location: string | null; notes: string | null; row_version: number;
 };
 type Comparison = { kind: 'current' | 'suggested' | 'proposed'; price: string | null; difference: string | null; differencePct: string | null; position: 'below' | 'at' | 'above' | null };
-const blankCompetitor = { product: '', competitor: '', price: '', portionSize: '', location: '', source: '', observedOn: '', notes: '', comparable: true };
+const blankCompetitor = { product: '', competitor: '', price: '', portionSize: '', location: '', source: '', observedOn: '', notes: '', comparable: true, include: true, reason: '' };
 const OUR_PRICE = { current: 'Current price', suggested: 'Suggested price', proposed: 'Proposed price' } as const;
 
 function CompetitorsPanel({ recipeId }: { recipeId: string }) {
@@ -564,7 +564,13 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
     setF(c === 'new' ? blankCompetitor : {
       product: c.product, competitor: c.competitor, price: bare(c.price), portionSize: c.portion_size ?? '', location: c.location ?? '',
       source: c.source ?? '', observedOn: c.observed_on ?? '', notes: c.notes ?? '', comparable: c.comparable,
+      include: c.include_in_average, reason: c.exclusion_reason ?? '',
     });
+  };
+  /** Excluding needs a reason, so it opens the form with the choice made instead of asking in a browser prompt. */
+  const exclude = (c: Competitor) => {
+    open(c);
+    setF((prev) => ({ ...prev, include: false }));
   };
 
   const save = useMutation({
@@ -572,10 +578,11 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
       const body = {
         product: f.product.trim(), competitor: f.competitor.trim(), price: f.price, portionSize: opt(f.portionSize), location: opt(f.location),
         source: opt(f.source), observedOn: opt(f.observedOn), notes: opt(f.notes), comparable: f.comparable,
+        includeInAverage: f.include, exclusionReason: f.include ? null : f.reason.trim(),
       };
       return editing && editing !== 'new'
         ? api(`/v1/competitors/${editing.id}`, { method: 'PATCH', body: { ...body, rowVersion: editing.row_version } })
-        : api(`/v1/recipes/${recipeId}/competitors`, { body: { ...body, includeInAverage: true } });
+        : api(`/v1/recipes/${recipeId}/competitors`, { body });
     },
     onSuccess: () => {
       toast(editing === 'new' ? 'Competitor price added' : 'Competitor price saved');
@@ -584,12 +591,8 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
     },
   });
   const toggle = useMutation({
-    mutationFn: (c: Competitor) => {
-      const include = !c.include_in_average;
-      const reason = include ? null : window.prompt('Why exclude this price from the average?');
-      if (!include && !reason) return Promise.resolve(null);
-      return api(`/v1/competitors/${c.id}`, { method: 'PATCH', body: { rowVersion: c.row_version, includeInAverage: include, exclusionReason: reason } });
-    },
+    // Only ever puts a price back into the average; excluding goes through the form, for the reason.
+    mutationFn: (c: Competitor) => api(`/v1/competitors/${c.id}`, { method: 'PATCH', body: { rowVersion: c.row_version, includeInAverage: true, exclusionReason: null } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
     onError: () => qc.invalidateQueries({ queryKey: key }),
   });
@@ -646,9 +649,15 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
                   <td className="small">{c.portion_size ?? '—'}</td>
                   <td className="small">{date(c.observed_on)}</td>
                   <td>
+                    {/* Audit: a price marked not comparable is left out of the average, so it must not read as Included. */}
                     <label className="check small">
-                      <input type="checkbox" checked={c.include_in_average} onChange={() => toggle.mutate(c)} />
-                      {c.include_in_average ? 'Included' : `Excluded: ${c.exclusion_reason}`}
+                      <input
+                        type="checkbox"
+                        checked={c.include_in_average && c.comparable}
+                        disabled={!c.comparable}
+                        onChange={() => (c.include_in_average ? exclude(c) : toggle.mutate(c))}
+                      />
+                      {!c.include_in_average ? `Excluded: ${c.exclusion_reason ?? 'no reason given'}` : !c.comparable ? 'Excluded: not comparable' : 'Included'}
                     </label>
                   </td>
                   <td className="num"><Button variant="ghost" size="small" onClick={() => open(c)}>Edit</Button></td>
@@ -665,7 +674,7 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
         footer={
           <>
             <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
-            <Button busy={save.isPending} disabled={!f.product.trim() || !f.competitor.trim() || !isPositive(f.price)} onClick={() => save.mutate()}>{editing === 'new' ? 'Add price' : 'Save price'}</Button>
+            <Button busy={save.isPending} disabled={!f.product.trim() || !f.competitor.trim() || !isPositive(f.price) || (!f.include && !f.reason.trim())} onClick={() => save.mutate()}>{editing === 'new' ? 'Add price' : 'Save price'}</Button>
           </>
         }
       >
@@ -685,36 +694,102 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
             <input type="checkbox" checked={f.comparable} onChange={(e) => setF({ ...f, comparable: e.target.checked })} />
             Comparable product and portion
           </label>
+          <label className="check">
+            <input type="checkbox" checked={f.include} onChange={(e) => setF({ ...f, include: e.target.checked })} />
+            Include in the competitor average
+          </label>
+          {!f.comparable && f.include && <p className="small muted">A price that is not comparable is left out of the average whatever this says.</p>}
+          {!f.include && (
+            <Field label="Why is it excluded?" hint="Shown next to the price and in reports">
+              <Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="For example: promotional price, different portion" />
+            </Field>
+          )}
         </div>
       </Modal>
     </Panel>
   );
 }
 
-function ScaleModal({ recipe, onClose }: { recipe: RecipeFull; onClose: () => void }) {
+type ScaleResult = {
+  factor: string; newOutput: string; saleableOutput: string; outputUnit: string | null;
+  lines: { ingredient: string; unit: string; qty: string; lineCost: string | null }[];
+  directCosts: { kind: string; description: string; qty: string }[];
+  ingredientCost: string | null; packagingCost: string | null; labourCost: string | null; otherCost: string | null;
+  batchDirectCost: string | null; directCostPerUnit: string | null; incomplete: string | null;
+};
+
+/** Spec 2.2.6: quantities and the batch total at a new size; staff can keep it as a new recipe. */
+function ScaleModal({ recipe, canSave, onSaved, onClose }: { recipe: RecipeFull; canSave: boolean; onSaved: (id: string) => void; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
   const [out, setOut] = useState('');
+  const [name, setName] = useState('');
   const run = useMutation({
-    mutationFn: () =>
-      api<{ factor: string; lines: { ingredient: string; unit: string; qty: string; lineCost: string | null }[] }>(`/v1/recipes/${recipe.id}/scale`, { body: { newOutput: out } }),
+    mutationFn: (size: string) => api<ScaleResult>(`/v1/recipes/${recipe.id}/scale`, { body: { newOutput: size } }),
   });
+  const save = useMutation({
+    mutationFn: () => api<{ recipe: RecipeFull }>(`/v1/recipes/${recipe.id}/scale/save`, { body: { newOutput: run.data!.newOutput, ...(name.trim() ? { name: name.trim() } : {}) } }),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['recipes'] });
+      toast(`Saved as ${res.recipe.name}`);
+      onSaved(res.recipe.id);
+    },
+  });
+  const d = run.data;
+  const shown = d && d.newOutput === out;
   return (
-    <Modal open wide onClose={onClose} title={`Scale ${recipe.name}`} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+    <Modal
+      open wide onClose={onClose} title={`Scale ${recipe.name}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+          {canSave && shown && <Button busy={save.isPending} onClick={() => save.mutate()}>Save as new recipe</Button>}
+        </>
+      }
+    >
       <div className="stack">
-        <p>The batch currently makes {plain(recipe.expected_output)} {recipe.output_unit}. Enter a new batch size to see the quantities. The saved recipe does not change.</p>
+        <p>The batch currently makes {plain(recipe.expected_output)} {recipe.output_unit}. Enter a new batch size to see the quantities and what the batch costs. The saved recipe does not change{canSave ? '; you can keep the new size as a separate recipe' : ''}.</p>
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <Field label={`New batch size (${recipe.output_unit})`}><NumberInput value={out} onChange={setOut} /></Field>
-          <Button busy={run.isPending} disabled={!out} onClick={() => run.mutate()}>Show quantities</Button>
+          <Button busy={run.isPending} disabled={!isPositive(out)} onClick={() => run.mutate(out)}>Show quantities</Button>
         </div>
         <ErrorBanner error={run.error} />
-        {run.data && (
-          <table className="table">
-            <thead><tr><th>Ingredient</th><th className="num">Quantity</th><th className="num">Cost</th></tr></thead>
-            <tbody>
-              {run.data.lines.map((l, i) => (
-                <tr key={i}><td>{l.ingredient}</td><td className="num">{plain(l.qty, 3)} {l.unit}</td><td className="num">{naira(l.lineCost)}</td></tr>
-              ))}
-            </tbody>
-          </table>
+        {d && (
+          <>
+            {!shown && <Banner tone="info">The batch size has changed. Select Show quantities to update the figures.</Banner>}
+            <table className="table">
+              <thead><tr><th>Ingredient</th><th className="num">Quantity</th><th className="num">Cost</th></tr></thead>
+              <tbody>
+                {d.lines.map((l, i) => (
+                  <tr key={i}><td>{l.ingredient}</td><td className="num">{plain(l.qty, 3)} {l.unit}</td><td className="num">{naira(l.lineCost)}</td></tr>
+                ))}
+                {d.directCosts.map((c, i) => (
+                  <tr key={`d${i}`}><td>{c.description} <span className="muted small">({humanize(c.kind)})</span></td><td className="num">{plain(c.qty, 3)}</td><td className="num muted">—</td></tr>
+                ))}
+              </tbody>
+            </table>
+            {d.incomplete ? (
+              <Banner tone="warn">{d.incomplete}</Banner>
+            ) : (
+              <Figures
+                items={[
+                  { label: 'Ingredients', value: naira(d.ingredientCost) },
+                  ...(d.packagingCost && Number(d.packagingCost) ? [{ label: 'Packaging', value: naira(d.packagingCost) }] : []),
+                  ...(d.labourCost && Number(d.labourCost) ? [{ label: 'Labour', value: naira(d.labourCost) }] : []),
+                  ...(d.otherCost && Number(d.otherCost) ? [{ label: 'Other direct costs', value: naira(d.otherCost) }] : []),
+                  { label: 'Batch total', value: <strong>{naira(d.batchDirectCost)}</strong> },
+                  { label: `Makes (saleable)`, value: `${plain(d.saleableOutput, 3)} ${d.outputUnit ?? ''}` },
+                  { label: 'Cost per saleable unit', value: naira(d.directCostPerUnit) },
+                ]}
+              />
+            )}
+            {canSave && shown && (
+              <Field label="Name for the new recipe" hint="Leave empty to use the batch size in the name">
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={`${recipe.name} (batch of ${plain(out)} ${recipe.output_unit ?? ''})`} />
+              </Field>
+            )}
+            <ErrorBanner error={save.error} />
+          </>
         )}
       </div>
     </Modal>

@@ -3,7 +3,7 @@
  * cross-client access is refused through URLs, API calls and file links.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setup, teardown, PASSWORD, type Harness } from './helpers';
+import { answers, setup, teardown, PASSWORD, type Harness } from './helpers';
 
 let h: Harness;
 let consultantA: { id: string; token: string };
@@ -36,7 +36,7 @@ beforeAll(async () => {
   B = await (async () => {
     await h.call('PUT', `/v1/businesses/${b.body.id}/assignment`, { token: h.superToken, body: { consultantId: consultantB.id } });
     for (const f of (await h.call('GET', '/v1/onboarding/forms', { headers: { 'x-onboarding-token': tok } })).body.forms) {
-      await h.call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { 'x-onboarding-token': tok }, body: { payload: {}, submit: true } });
+      await h.call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { 'x-onboarding-token': tok }, body: { payload: answers(f.section), submit: true } });
     }
     for (const s of (await h.call('GET', `/v1/businesses/${b.body.id}/submissions`, { token: h.superToken })).body.submissions) {
       await h.call('POST', `/v1/submissions/${s.id}/validate`, { token: consultantB.token });

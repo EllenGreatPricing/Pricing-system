@@ -3,6 +3,7 @@ import type { Queryable } from '../db/types';
 import { approvedOverheadRate } from './recalculate';
 import { breakEvenFor, contributionFor, dashboardFor, expenseAppliesSql, menuEngineeringFor, salesPerformanceFor } from './analysis';
 import { labourCheck, recipesWithLabour } from './labour';
+import { rateInputsDrifted } from './overhead';
 
 /**
  * Builds the frozen content of a report: everything a reader needs to see and
@@ -104,7 +105,7 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
       months,
       expenses,
       // The expenses no longer add up to the total the approved rate used: say so rather than show two figures silently.
-      expensesChanged: r.method === 'historical' && (!!r.inputs_changed_at || !recordedNow.eq(new D(r.total_overhead))),
+      expensesChanged: r.method === 'historical' && (!!r.inputs_changed_at || !recordedNow.eq(new D(r.total_overhead)) || (await rateInputsDrifted(q, businessId, r))),
     };
   }
   const ingredients = (

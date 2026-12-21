@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, RouteHandlerMethod } from 'fastify';
-import { D, ENGINE_VERSION, type ExpenseFrequency, competitorStats, convertUnit, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
+import { D, ENGINE_VERSION, type Dec, type ExpenseFrequency, competitorStats, convertUnit, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
 import type { AppDeps } from '../app';
 import { route, type Access } from '../guard';
 import type { Queryable } from '../db/types';
@@ -12,7 +12,7 @@ import { decimal, isoDate, nonNegative, paging, parse, period, positive, rowVers
 import { expenseAppliesSql } from '../services/analysis';
 import { recalculate } from '../services/recalculate';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../errors';
-import { flagRatesFor } from '../services/overhead';
+import { flagRatesFor, rateInputsDrifted } from '../services/overhead';
 import { labourCheck, looksLikeLabour, recipesWithLabour } from '../services/labour';
 
 // ── Shared ─────────────────────────────────────────────────────────────
@@ -311,10 +311,41 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     }
   }
 
+  /**
+   * A new draft recipe with the same lines and costs, every quantity times `factor` (1 for a
+   * plain copy). Pricing is not copied: the new recipe is priced on its own.
+   */
+  async function copyRecipe(q: Queryable, req: FastifyRequest, src: any, name: string, factor: Dec) {
+    const times = (v: unknown) => (v === null || v === undefined ? null : factor.times(String(v)).toFixed(6));
+    const actor = req.auditActor().actorId;
+    const copy = (
+      await q.query(
+        `INSERT INTO recipes (business_id, name, category, description, preparation, notes, batch_size, expected_output, expected_saleable_output, output_unit, portion_size, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+        [req.businessId, name, src.category, src.description, src.preparation, src.notes, times(src.batch_size),
+         times(src.expected_output), times(src.expected_saleable_output), src.output_unit, src.portion_size, actor],
+      )
+    ).rows[0];
+    await q.query(
+      `INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by)
+       SELECT business_id, $2, ingredient_id, qty * $4::numeric, unit, $3 FROM recipe_lines WHERE recipe_id = $1`,
+      [src.id, copy.id, actor, factor.toString()],
+    );
+    await q.query(
+      `INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, purchase_qty, purchase_price, packaging_item_id, created_by)
+       SELECT business_id, $2, kind, description, qty * $4::numeric, unit_cost, purchase_qty, purchase_price, packaging_item_id, $3 FROM direct_cost_items WHERE recipe_id = $1`,
+      [src.id, copy.id, actor, factor.toString()],
+    );
+    const recalculated = await recalculate(q, req.businessId!, { entity: 'recipe', id: copy.id });
+    return { recipe: await loadRecipe(q, copy.id), recalculated };
+  }
+
   /** The approved rate prices are built on, with the M6 flag. Null until a rate is approved. */
   async function rateInUse(q: Queryable, businessId: string) {
-    const r = (await q.query('SELECT id, rate, assessment_period, approved_at, inputs_changed_at FROM overhead_rates WHERE business_id = $1 AND approved ORDER BY approved_at DESC LIMIT 1', [businessId])).rows[0];
-    return r ? { id: r.id, rate: r.rate, assessmentPeriod: r.assessment_period, approvedAt: r.approved_at, inputsChanged: r.inputs_changed_at !== null, inputsChangedAt: r.inputs_changed_at } : null;
+    const r = (await q.query('SELECT id, rate, method, assessment_period, total_overhead, total_revenue, approved_at, inputs_changed_at FROM overhead_rates WHERE business_id = $1 AND approved ORDER BY approved_at DESC LIMIT 1', [businessId])).rows[0];
+    if (!r) return null;
+    const inputsChanged = r.inputs_changed_at !== null || (await rateInputsDrifted(q, businessId, r));
+    return { id: r.id, rate: r.rate, assessmentPeriod: r.assessment_period, approvedAt: r.approved_at, inputsChanged, inputsChangedAt: r.inputs_changed_at };
   }
 
   async function loadRecipe(q: Queryable, id: string) {
@@ -471,24 +502,62 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     });
   });
 
-  // Preview only: scaling never changes the saved recipe.
+  // Spec 2.2.6. The preview never changes the saved recipe; saving makes a new recipe at the
+  // new size (below), so an approved costing is never rewritten by scaling.
+  const scaleBody = z.object({ newOutput: decimal.refine((v) => Number(v) > 0, 'Must be above 0') });
   route(app, 'POST', '/v1/recipes/:id/scale', { ...entity('recipes'), clientGate: 'read' }, async (req) => {
     const id = (req.params as { id: string }).id;
-    const { newOutput } = parse(z.object({ newOutput: decimal.refine((v) => Number(v) > 0, 'Must be above 0') }), req.body);
+    const { newOutput } = parse(scaleBody, req.body);
     return req.tx(async (q) => {
       const r = await loadRecipe(q, id);
       const res = scaleRecipe(r.lines.map((l: any) => ({ id: l.id, qty: l.qty })), r.expected_output, newOutput);
       if (!res.ok) throw badRequest(res.errors.map((e) => e.message).join('; '));
+      const factor = res.value.factor;
+      const lines = res.value.lines.map((l) => {
+        const orig = r.lines.find((x: any) => x.id === l.id);
+        return { ingredientId: orig.ingredient_id, ingredient: orig.ingredient_name, unit: orig.unit, qty: l.qty.toFixed(6), lineCost: orig.line_cost === null ? null : factor.times(orig.line_cost).toFixed(4) };
+      });
+      const directCosts = r.directCosts.map((d: any) => ({ kind: d.kind, description: d.description, qty: factor.times(d.qty).toFixed(6) }));
+      // Totals only when the recipe is fully costed: a total that leaves a line out would read as cheaper than it is.
+      // Every quantity moves by the same factor, so each total is the saved one times the factor.
+      const complete = !r.stale && !r.calc_errors && r.batch_direct_cost !== null && lines.every((l) => l.lineCost !== null);
+      const times = (v: unknown) => (complete && v !== null ? factor.times(String(v)).toFixed(4) : null);
       return {
-        factor: res.value.factor.toString(),
+        factor: factor.toString(),
         originalOutput: r.expected_output,
         newOutput,
-        lines: res.value.lines.map((l) => {
-          const orig = r.lines.find((x: any) => x.id === l.id);
-          return { ingredientId: orig.ingredient_id, ingredient: orig.ingredient_name, unit: orig.unit, qty: l.qty.toFixed(6), lineCost: orig.line_cost === null ? null : res.value.factor.times(orig.line_cost).toFixed(4) };
-        }),
+        saleableOutput: factor.times(r.expected_saleable_output).toFixed(6),
+        outputUnit: r.output_unit,
+        lines,
+        directCosts,
+        ingredientCost: times(r.ingredient_cost),
+        packagingCost: times(r.packaging_cost),
+        labourCost: times(r.labour_cost),
+        otherCost: times(r.other_cost),
+        batchDirectCost: times(r.batch_direct_cost),
+        // Per unit it is the same as the saved recipe.
+        directCostPerUnit: complete ? r.direct_cost_per_unit : null,
+        incomplete: complete ? null : 'Some lines have no cost yet, so the batch total cannot be shown. Fix the recipe’s cost first.',
       };
     });
+  });
+
+  route(app, 'POST', '/v1/recipes/:id/scale/save', entity('recipes', false), async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const b = parse(scaleBody.extend({ name: z.string().trim().min(1).max(200).optional() }), req.body);
+    const result = await req.tx(async (q) => {
+      const src = await loadRecipe(q, id);
+      const factor = new D(b.newOutput).div(new D(src.expected_output));
+      const name = b.name ?? `${src.name} (batch of ${new D(b.newOutput).toString()} ${src.output_unit ?? ''})`.replace(/\s+\)/, ')').slice(0, 200);
+      if ((await q.query('SELECT 1 FROM recipes WHERE business_id = $1 AND lower(name) = lower($2) AND archived_at IS NULL', [req.businessId, name])).rows.length) {
+        throw conflict(`A recipe called "${name}" already exists. Choose another name.`, 'DUPLICATE_NAME');
+      }
+      const recipe = await copyRecipe(q, req, src, name, factor);
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.scale_save', entity: 'recipes', entityId: recipe.recipe.id,
+        after: { from: id, name, factor: factor.toString(), newOutput: b.newOutput } });
+      return recipe;
+    });
+    return reply.code(201).send(result);
   });
 
   route(app, 'POST', '/v1/recipes/:id/approve', entity('recipes', false), async (req) => {
@@ -541,28 +610,9 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const { name } = parse(z.object({ name: z.string().min(1).max(200).optional() }), req.body);
     const result = await req.tx(async (q) => {
       const src = await loadRecipe(q, id);
-      const copy = (
-        await q.query(
-          `INSERT INTO recipes (business_id, name, category, description, preparation, notes, batch_size, expected_output, expected_saleable_output, output_unit, portion_size, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-          [req.businessId, name ?? `${src.name} (copy)`.slice(0, 200), src.category, src.description, src.preparation, src.notes, src.batch_size,
-           src.expected_output, src.expected_saleable_output, src.output_unit, src.portion_size, req.auditActor().actorId],
-        )
-      ).rows[0];
-      await q.query(
-        `INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by)
-         SELECT business_id, $2, ingredient_id, qty, unit, $3 FROM recipe_lines WHERE recipe_id = $1`,
-        [id, copy.id, req.auditActor().actorId],
-      );
-      await q.query(
-        `INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, purchase_qty, purchase_price, packaging_item_id, created_by)
-         SELECT business_id, $2, kind, description, qty, unit_cost, purchase_qty, purchase_price, packaging_item_id, $3 FROM direct_cost_items WHERE recipe_id = $1`,
-        [id, copy.id, req.auditActor().actorId],
-      );
-      const recalculated = await recalculate(q, req.businessId!, { entity: 'recipe', id: copy.id });
-      const recipe = await loadRecipe(q, copy.id);
-      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.duplicate', entity: 'recipes', entityId: copy.id, after: { from: id, name: recipe.name } });
-      return { recipe, recalculated };
+      const out = await copyRecipe(q, req, src, name ?? `${src.name} (copy)`.slice(0, 200), new D(1));
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.duplicate', entity: 'recipes', entityId: out.recipe.id, after: { from: id, name: out.recipe.name } });
+      return out;
     });
     return reply.code(201).send(result);
   });
@@ -696,7 +746,12 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   });
 
   scoped(app, 'GET', '/overhead-rates', { client: false }, async (req) =>
-    req.tx(async (q) => ({ items: (await q.query('SELECT * FROM overhead_rates WHERE business_id = $1 ORDER BY created_at DESC', [req.businessId])).rows })),
+    req.tx(async (q) => {
+      const items = (await q.query('SELECT * FROM overhead_rates WHERE business_id = $1 ORDER BY created_at DESC', [req.businessId])).rows;
+      // Each rate says whether its months still add up to what it was calculated from.
+      for (const r of items) r.inputs_changed = r.inputs_changed_at !== null || (await rateInputsDrifted(q, req.businessId!, r));
+      return { items };
+    }),
   );
 
   const rateNotes = {
@@ -754,6 +809,12 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   scoped(app, 'POST', '/overhead-rate/approve', { client: false }, async (req) => {
     const { overheadRateId } = parse(z.object({ overheadRateId: uuid }), req.body);
     return req.tx(async (q) => {
+      const pending = (await q.query('SELECT * FROM overhead_rates WHERE id = $1 AND business_id = $2 AND NOT approved FOR UPDATE', [overheadRateId, req.businessId])).rows[0];
+      if (!pending) throw notFound('Unapproved overhead rate');
+      // A figure changed between calculating and approving: approving would put an out-of-date rate in use.
+      if (await rateInputsDrifted(q, req.businessId!, pending)) {
+        throw conflict(`An expense or a month’s revenue in ${pending.assessment_period.replace('..', ' to ')} changed after this rate was calculated. Calculate it again, then approve.`, 'RATE_INPUTS_CHANGED');
+      }
       const row = (
         await q.query(
           `UPDATE overhead_rates SET approved = true, approved_by = $3, approved_at = now()
@@ -761,7 +822,6 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
           [overheadRateId, req.businessId, req.auditActor().actorId],
         )
       ).rows[0];
-      if (!row) throw notFound('Unapproved overhead rate');
       const recalculated = await recalculate(q, req.businessId!, { entity: 'overhead_rate' });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'overhead_rate.approve', entity: 'overhead_rates', entityId: row.id, after: row });
       return { overheadRate: row, recalculated };
@@ -889,7 +949,14 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const id = (req.params as { id: string }).id;
     const b = parse(competitorSchema.partial().extend({ rowVersion }), req.body);
     return req.tx(async (q) => {
-      refuseRetired((await q.query('SELECT archived_at FROM competitors WHERE id = $1', [id])).rows[0] ?? {});
+      const cur = (await q.query('SELECT archived_at, include_in_average, exclusion_reason FROM competitors WHERE id = $1', [id])).rows[0];
+      refuseRetired(cur ?? {});
+      // An excluded price always carries its reason; one put back in the average loses it.
+      const include = b.includeInAverage ?? cur?.include_in_average;
+      if (include === false && !(b.exclusionReason !== undefined ? b.exclusionReason : cur?.exclusion_reason)?.trim()) {
+        throw badRequest('Give a reason for excluding this record', { exclusionReason: 'Required when excluded' });
+      }
+      if (include === true && b.includeInAverage === true) b.exclusionReason = null;
       const { before, after } = await patchRow(q, 'competitors', id, b.rowVersion, {
         product: b.product, competitor: b.competitor, price: b.price, portion_size: b.portionSize, comparable: b.comparable,
         source: b.source, observed_on: b.observedOn, include_in_average: b.includeInAverage, exclusion_reason: b.exclusionReason,

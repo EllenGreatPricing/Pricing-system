@@ -20,6 +20,8 @@ type Rate = {
   assumptions: string | null; effective_from: string | null; notes: string | null;
   // M6: set when an expense or revenue month inside the assessed period changed after approval.
   inputs_changed_at?: string | null;
+  /** The months no longer add up to the totals this rate was calculated from. */
+  inputs_changed?: boolean;
 };
 /** Counted in its own month only, not spread over the months after. */
 const ownMonthOnly = (f: string) => f === 'monthly' || f === 'one_off';
@@ -123,9 +125,9 @@ export function OverheadView({ scope }: { scope: Scope }) {
           ) : (
             <Banner tone="warn">No overhead rate is approved yet, so recipes cannot be priced. Enter expenses and monthly revenue, then calculate and approve a rate.</Banner>
           )}
-          {approved?.inputs_changed_at && (
+          {(approved?.inputs_changed || approved?.inputs_changed_at) && (
             <Banner tone="warn">
-              An expense or a month’s revenue in {periodText(approved)} changed on {date(approved.inputs_changed_at)}, after this rate was approved. Prices still use it.
+              An expense or a month’s revenue in {periodText(approved)} changed{approved.inputs_changed_at ? ` on ${date(approved.inputs_changed_at)}` : ''}, after this rate was approved. Prices still use it.
               Calculate the rate again for the same period below and approve the new figure.
             </Banner>
           )}

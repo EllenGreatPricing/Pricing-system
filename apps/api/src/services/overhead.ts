@@ -1,4 +1,6 @@
+import { D } from '@egf/engine';
 import type { Queryable } from '../db/types';
+import { expenseAppliesSql } from './analysis';
 
 /**
  * Spec 2.4.6, 2.9.4. An approved overhead rate was calculated from the expenses and revenue
@@ -25,4 +27,32 @@ export async function flagRatesFor(q: Queryable, businessId: string, periods: st
     )
   ).rows;
   return rows.map((r) => r.id);
+}
+
+/**
+ * Audit (21 Dec 2026): the flag above is only set by the routes that remember to call it, so a
+ * change made another way (an onboarding import, a figure edited between calculating and
+ * approving) went unnoticed. This compares a historical rate with its months as recorded now:
+ * if the overhead or the revenue of the assessment period no longer adds up to the totals the
+ * rate was calculated from, its inputs have changed.
+ */
+export async function rateInputsDrifted(
+  q: Queryable,
+  businessId: string,
+  r: { method: string; assessment_period: string; total_overhead: string | number; total_revenue: string | number },
+): Promise<boolean> {
+  if (r.method !== 'historical') return false;
+  const [from, to] = String(r.assessment_period).split('..');
+  if (!from || !to) return false;
+  const now = (
+    await q.query<{ overhead: string; revenue: string }>(
+      `SELECT COALESCE(sum(p.revenue), 0)::text AS revenue,
+              COALESCE(sum((SELECT sum(COALESCE(e.monthly_amount, e.amount)) FROM expenses e
+                             WHERE e.business_id = p.business_id AND e.classification = 'overhead' AND e.archived_at IS NULL
+                               AND ${expenseAppliesSql('e', 'p.period')})), 0)::text AS overhead
+       FROM revenue_periods p WHERE p.business_id = $1 AND p.period BETWEEN $2 AND $3`,
+      [businessId, from, to],
+    )
+  ).rows[0]!;
+  return !new D(now.overhead).eq(new D(String(r.total_overhead))) || !new D(now.revenue).eq(new D(String(r.total_revenue)));
 }

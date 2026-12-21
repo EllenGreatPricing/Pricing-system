@@ -8,7 +8,7 @@
  * Each step depends on the one before, as in real use: run the file as a whole.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setup, teardown, PASSWORD, type Harness } from './helpers';
+import { answers, setup, teardown, PASSWORD, type Harness } from './helpers';
 
 let h: Harness;
 let admin: { id: string; token: string };
@@ -63,7 +63,7 @@ describe('Phase 1: registration, onboarding and activation (spec 1.7, 1.8)', () 
     const forms = (await h.call('GET', '/v1/onboarding/forms', { headers: onb })).body.forms;
     expect(forms.length).toBeGreaterThan(0);
     for (const f of forms) {
-      const r = await h.call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: onb, body: { payload: { note: `answers for ${f.section}` }, submit: true } });
+      const r = await h.call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: onb, body: { payload: answers(f.section, { note: `answers for ${f.section}` }), submit: true } });
       expect(r.status, f.section).toBe(200);
     }
     expect((await h.call('GET', B(), { token: h.superToken })).body.engagement_status).toBe('information_submitted');
@@ -80,7 +80,7 @@ describe('Phase 1: registration, onboarding and activation (spec 1.7, 1.8)', () 
     const forms = (await h.call('GET', '/v1/onboarding/forms', { headers: onb })).body;
     expect(JSON.stringify(forms)).toContain('Please add your weekly rent.');
     expect(JSON.stringify(forms)).not.toContain('INTERNAL');
-    const again = await h.call('PUT', `/v1/onboarding/submissions/${first.section}`, { headers: onb, body: { payload: { note: 'rent added' }, submit: true } });
+    const again = await h.call('PUT', `/v1/onboarding/submissions/${first.section}`, { headers: onb, body: { payload: answers(first.section, { note: 'rent added' }), submit: true } });
     expect(again.status).toBe(200);
     for (const s of (await h.call('GET', `${B()}/submissions`, { token: consultant.token })).body.submissions) {
       expect((await h.call('POST', `/v1/submissions/${s.id}/validate`, { token: consultant.token })).status).toBe(200);

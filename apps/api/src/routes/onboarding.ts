@@ -13,6 +13,7 @@ import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
 import type { Queryable } from '../db/types';
 import { insertIngredient } from './costing';
+import { insertSale } from './analysis';
 import { checkUpload } from '../lib/filetype';
 
 /**
@@ -21,24 +22,28 @@ import { checkUpload } from '../lib/filetype';
  * supplies them. Validated sections are carried into the workspace by the import route below.
  */
 type Col = { key: string; label: string; type?: 'text' | 'number' | 'month' };
+/**
+ * `required`: a section cannot be submitted without it (audit: empty sections were accepted).
+ * For a list it means at least one row whose first column is filled.
+ */
 type FormField =
-  | { key: string; label: string; type: 'text' | 'textarea' | 'number'; hint?: string }
-  | { key: string; label: string; type: 'list'; columns: Col[]; hint?: string };
+  | { key: string; label: string; type: 'text' | 'textarea' | 'number'; hint?: string; required?: boolean }
+  | { key: string; label: string; type: 'list'; columns: Col[]; hint?: string; required?: boolean };
 
 export const ONBOARDING_FORMS: { section: string; title: string; intro: string; fields: FormField[] }[] = [
   {
     section: 'business_profile', title: 'Business profile', intro: 'Tell us how the business trades today.',
     fields: [
-      { key: 'tradingName', label: 'Trading name', type: 'text' },
-      { key: 'address', label: 'Address', type: 'textarea' },
-      { key: 'businessType', label: 'Type of business', type: 'text', hint: 'For example: restaurant, bakery, catering, food truck' },
+      { key: 'tradingName', label: 'Trading name', type: 'text', required: true },
+      { key: 'address', label: 'Address', type: 'textarea', required: true },
+      { key: 'businessType', label: 'Type of business', type: 'text', required: true, hint: 'For example: restaurant, bakery, catering, food truck' },
       { key: 'openingHours', label: 'Opening hours', type: 'text' },
       { key: 'staffCount', label: 'Number of staff', type: 'number' },
     ],
   },
   {
     section: 'menu_products', title: 'Menu and products', intro: 'List everything you sell, with today’s selling price.',
-    fields: [{ key: 'products', label: 'Products', type: 'list', columns: [
+    fields: [{ key: 'products', label: 'Products', type: 'list', required: true, columns: [
       { key: 'name', label: 'Product' }, { key: 'category', label: 'Category' },
       { key: 'portionSize', label: 'Portion size' }, { key: 'currentPrice', label: 'Selling price (₦)', type: 'number' },
     ] }],
@@ -46,7 +51,7 @@ export const ONBOARDING_FORMS: { section: string; title: string; intro: string; 
   {
     section: 'ingredients_suppliers', title: 'Ingredients and suppliers', intro: 'Use the pack size and price from your latest purchase.',
     fields: [
-      { key: 'ingredients', label: 'Ingredients', type: 'list', columns: [
+      { key: 'ingredients', label: 'Ingredients', type: 'list', required: true, columns: [
         { key: 'name', label: 'Ingredient' }, { key: 'packSize', label: 'Pack size', hint: 'e.g. 25 kg' } as Col,
         { key: 'price', label: 'Price paid (₦)', type: 'number' }, { key: 'supplier', label: 'Supplier' },
       ] },
@@ -55,19 +60,53 @@ export const ONBOARDING_FORMS: { section: string; title: string; intro: string; 
   },
   {
     section: 'operating_costs', title: 'Operating costs', intro: 'Regular costs that are not ingredients: rent, power, salaries, fuel.',
-    fields: [{ key: 'expenses', label: 'Monthly costs', type: 'list', columns: [
+    fields: [{ key: 'expenses', label: 'Monthly costs', type: 'list', required: true, columns: [
       { key: 'description', label: 'Cost' }, { key: 'category', label: 'Category' }, { key: 'monthlyAmount', label: 'Per month (₦)', type: 'number' },
     ] }],
   },
   {
     section: 'sales_history', title: 'Sales history', intro: 'The last three months are enough to start.',
     fields: [
-      { key: 'monthlyRevenue', label: 'Revenue by month', type: 'list', columns: [{ key: 'month', label: 'Month', type: 'month' }, { key: 'revenue', label: 'Revenue (₦)', type: 'number' }] },
-      { key: 'productSales', label: 'Units sold by product', type: 'list', columns: [{ key: 'product', label: 'Product' }, { key: 'month', label: 'Month', type: 'month' }, { key: 'qtySold', label: 'Units sold', type: 'number' }] },
+      { key: 'monthlyRevenue', label: 'Revenue by month', type: 'list', required: true, columns: [{ key: 'month', label: 'Month', type: 'month' }, { key: 'revenue', label: 'Revenue (₦)', type: 'number' }] },
+      { key: 'productSales', label: 'Sales by product', type: 'list', hint: 'Units sold and the money taken for each product in a month. These carry over into the sales analysis.', columns: [
+        { key: 'product', label: 'Product' }, { key: 'month', label: 'Month', type: 'month' },
+        { key: 'qtySold', label: 'Units sold', type: 'number' }, { key: 'revenue', label: 'Revenue (₦)', type: 'number' },
+      ] },
     ],
   },
 ];
 export const SECTIONS = ONBOARDING_FORMS.map((f) => f.section) as [string, ...string[]];
+
+const filled = (v: unknown) => (typeof v === 'string' ? v.trim() !== '' : typeof v === 'number');
+const NUMBER = /^\d+(\.\d+)?$/;
+
+/**
+ * What stops a section from being submitted: required answers left empty, and figures that are
+ * not numbers. A file attached to the section stands in for the required lists (a client may
+ * send a spreadsheet instead of typing), but not for the plain answers. Returns field -> message.
+ */
+export function submissionProblems(section: string, payload: Record<string, unknown>, hasDocument: boolean): Record<string, string> {
+  const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
+  const problems: Record<string, string> = {};
+  for (const f of form.fields) {
+    const v = payload[f.key];
+    if (f.type !== 'list') {
+      if (f.required && !filled(v)) problems[f.key] = `${f.label} is required`;
+      else if (f.type === 'number' && filled(v) && !NUMBER.test(String(v).replace(/,/g, '').trim())) problems[f.key] = `${f.label} must be a number`;
+      continue;
+    }
+    const rows = (Array.isArray(v) ? v : []).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object');
+    const first = f.columns[0]!.key;
+    const used = rows.filter((r) => f.columns.some((c) => filled(r[c.key])));
+    for (const [i, r] of used.entries()) {
+      if (!filled(r[first])) { problems[f.key] = `${f.label}, row ${i + 1}: ${f.columns[0]!.label} is missing`; break; }
+      const bad = f.columns.find((c) => c.type === 'number' && filled(r[c.key]) && !NUMBER.test(String(r[c.key]).replace(/,/g, '').trim()));
+      if (bad) { problems[f.key] = `${f.label}, row ${i + 1}: ${bad.label} must be a number`; break; }
+    }
+    if (f.required && !used.length && !hasDocument && !problems[f.key]) problems[f.key] = `Add at least one row to ${f.label}, or attach a file to this section`;
+  }
+  return problems;
+}
 
 /**
  * Where each section of the full list stands. A section nobody has started has no row, so
@@ -128,6 +167,14 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       const existing = (await q.query('SELECT id, status FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
       if (existing?.status === 'validated') throw conflict('This section has been validated and can no longer be changed', 'ALREADY_VALIDATED');
       if (existing?.status === 'waived') throw conflict('This section has been marked as not applicable to your business. Contact your consultant if that is wrong.', 'SECTION_WAIVED');
+      if (body.submit) {
+        const hasDocument = (await q.query('SELECT 1 FROM documents WHERE business_id = $1 AND section = $2 AND deleted_at IS NULL LIMIT 1', [req.businessId, section])).rows.length > 0;
+        const problems = submissionProblems(section, body.payload, hasDocument);
+        const list = Object.values(problems);
+        if (list.length) {
+          throw badRequest(`This section is not ready to submit: ${list.join('; ')}. Save it as a draft and come back to it.`, problems);
+        }
+      }
       const status = body.submit ? 'submitted' : existing?.status === 'correction_requested' ? 'correction_requested' : 'pending';
       const row = (
         await q.query(
@@ -330,7 +377,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
       const amount = (v: unknown) => (/^\d+(\.\d+)?$/.test(text(v).replace(/,/g, '')) ? text(v).replace(/,/g, '') : null);
       const month = (v: unknown) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(text(v)) ? text(v) : null);
-      const created = { ingredients: 0, products: 0, expenses: 0, revenueMonths: 0 };
+      const created = { ingredients: 0, products: 0, expenses: 0, revenueMonths: 0, salesLines: 0 };
       const skipped: { section: string; item: string; reason: string }[] = [];
 
       // Ingredients: "25 kg" becomes one pack of 25 kg, costed per gram.
@@ -387,8 +434,23 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         if (ins.rows.length) created.revenueMonths++;
         else skipped.push({ section: 'sales_history', item: m, reason: 'Revenue is already recorded for this month' });
       }
+      // Sales by product: carried into Sales once, matched to a product by name. A line already
+      // recorded for the same product and month is left alone (no double counting).
       for (const row of list(payload('sales_history')?.productSales)) {
-        if (text(row.product)) skipped.push({ section: 'sales_history', item: text(row.product), reason: 'Units sold were given without revenue; enter this line under Sales' });
+        const product = text(row.product);
+        if (!product) continue;
+        const m = month(row.month);
+        const qty = amount(row.qtySold);
+        const revenue = amount(row.revenue);
+        const skip = (reason: string) => skipped.push({ section: 'sales_history', item: `${product}${m ? ` (${m})` : ''}`, reason });
+        if (!m) { skip('Month is missing or not readable'); continue; }
+        if (qty === null) { skip('Units sold are missing or not a number'); continue; }
+        if (revenue === null) { skip('Units sold were given without revenue; enter this line under Sales'); continue; }
+        if ((await q.query(`SELECT 1 FROM sales_summaries WHERE business_id = $1 AND period = $2 AND lower(product_name) = lower($3) AND voided_at IS NULL`, [bid, m, product])).rows.length) {
+          skip('Sales are already recorded for this product and month'); continue;
+        }
+        await insertSale(q, bid, actor, { period: m, productName: product.slice(0, 200), qtySold: qty, revenue });
+        created.salesLines++;
       }
 
       // Operating costs: a monthly figure, recorded for each month that has revenue. Classification is the consultant's call.

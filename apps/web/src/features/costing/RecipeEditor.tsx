@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { D, convertUnit, type Dec } from '@egf/engine';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
 import { naira, plain, sym } from '../../lib/format';
 import { Banner, Button, ErrorBanner, Field, Input, Modal, NumberInput, Select, Textarea } from '../../components/ui';
 import { isDecimal, isPositive, opt, UNITS, type Ingredient, type Recalculated, type RecipeFull } from './shared';
-import { usePackagingItems } from './PackagingPanel';
+import { packagingKey, usePackagingItems } from './PackagingPanel';
 import { useUnsavedChanges } from '../../lib/unsaved';
 
 type Line = { ingredientId: string; qty: string; unit: string };
@@ -13,6 +14,26 @@ type Cost = { kind: 'packaging' | 'labour' | 'other'; description: string; qty: 
 /** Bought-in-bulk items give their own unit cost: price paid ÷ quantity bought (spec 2.3.3). */
 const bulk = (c: Cost) => !c.packagingItemId && (!!c.purchaseQty || !!c.purchasePrice);
 const bare = (v: string | null) => (v === null ? '' : plain(v, 6).replace(/,/g, ''));
+
+/**
+ * Spec 2.2.5: each line's cost and the batch total while the recipe is being built. Worked out
+ * here from the ingredient's stored usable cost, the same way the API costs a line; the saved
+ * figure (from the ingredient's full-precision cost) is the one that counts.
+ */
+function lineCost(l: Line, ing: Ingredient | undefined): Dec | null {
+  if (!ing?.usable_unit_cost || !isPositive(l.qty)) return null;
+  const custom = ing.custom_unit ? { name: ing.custom_unit, qty: ing.custom_unit_qty!, unit: ing.custom_unit_content! } : null;
+  const inStd = convertUnit(l.qty, l.unit, ing.standard_unit, ing.density_g_per_ml ?? undefined, custom);
+  return inStd.ok ? inStd.value.times(ing.usable_unit_cost) : null;
+}
+function costAmount(c: Cost, packCost: string | undefined): Dec | null {
+  const qty = c.qty || '1';
+  if (!isDecimal(qty)) return null;
+  const each = c.packagingItemId && c.kind === 'packaging' ? (packCost ?? c.unitCost)
+    : bulk(c) ? (isPositive(c.purchaseQty) && isDecimal(c.purchasePrice) ? new D(c.purchasePrice).div(c.purchaseQty) : null)
+    : isDecimal(c.unitCost) ? c.unitCost : null;
+  return each === null || each === '' ? null : new D(qty).times(each);
+}
 
 /** Create (staff) or edit (staff and permitted clients) a recipe, including its lines and direct costs. */
 export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
@@ -22,6 +43,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
   onSaved: (r: { recipe: RecipeFull; recalculated: Recalculated }) => void;
 }) {
   const base = basePath(scope);
+  const qc = useQueryClient();
   const ingredients = useQuery({ queryKey: ['ingredients', base], queryFn: () => api<{ items: Ingredient[] }>(`${base}/ingredients`) });
   const [name, setName] = useState(recipe?.name ?? '');
   const [category, setCategory] = useState(recipe?.category ?? '');
@@ -45,8 +67,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
   // U6: leaving the page with an unsaved recipe asks first.
   const snapshot = JSON.stringify({ name, category, expectedOutput, saleable, outputUnit, portionSize, lines, costs, description, preparation, notes, batchSize });
   const initial = useRef(snapshot);
-  const save_done = useRef(false);
-  useUnsavedChanges(snapshot !== initial.current && !save_done.current);
+  const release = useUnsavedChanges(snapshot !== initial.current);
   const save = useMutation({
     mutationFn: () => {
       const body = {
@@ -64,7 +85,9 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
         : api(`${base}/recipes`, { body });
     },
     onSuccess: (r) => {
-      save_done.current = true;
+      release();
+      // Audit: the packaging list counts the recipes using each item; it changes with this save.
+      if (scope.kind === 'staff') qc.invalidateQueries({ queryKey: packagingKey(scope.businessId) });
       onSaved(r);
     },
   });
@@ -82,6 +105,11 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
     : costs.some((c) => !(c.packagingItemId && c.kind === 'packaging') && (bulk(c) ? !(isPositive(c.purchaseQty) && isDecimal(c.purchasePrice)) : !isDecimal(c.unitCost))) ? 'Each direct cost needs a cost each, or both the quantity bought and the price paid'
     : null;
   const valid = !problem;
+  const lineCosts = lines.map((l) => lineCost(l, byId.get(l.ingredientId)));
+  const costAmounts = costs.map((c) => costAmount(c, packs.find((k) => k.id === c.packagingItemId)?.cost_per_unit));
+  const incomplete = lineCosts.some((x) => x === null) || costAmounts.some((x) => x === null);
+  const batchTotal = [...lineCosts, ...costAmounts].reduce<Dec>((sum, x) => (x ? sum.plus(x) : sum), new D(0));
+  const perSaleable = isPositive(saleable) ? batchTotal.div(saleable) : null;
 
   return (
     <Modal
@@ -127,7 +155,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Ingredient</th><th className="num">Quantity</th><th>Unit</th><th className="num">Usable cost</th><th /></tr></thead>
+              <thead><tr><th>Ingredient</th><th className="num">Quantity</th><th>Unit</th><th className="num">Usable cost</th><th className="num">Line cost</th><th /></tr></thead>
               <tbody>
                 {lines.map((l, i) => {
                   const ing = byId.get(l.ingredientId);
@@ -153,6 +181,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
                         </Select>
                       </td>
                       <td className="num small">{ing?.usable_unit_cost ? `${naira(ing.usable_unit_cost, 4)} / ${ing.standard_unit}` : ing ? <span className="badge warn">Not costed</span> : ''}</td>
+                      <td className="num">{lineCosts[i] ? naira(lineCosts[i]!.toFixed(2)) : ing && isPositive(l.qty) && ing.usable_unit_cost ? <span className="badge warn">Unit does not convert</span> : '—'}</td>
                       <td className="num"><Button variant="ghost" size="small" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</Button></td>
                     </tr>
                   );
@@ -170,7 +199,7 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
         {costs.length > 0 && (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Type</th><th>Description</th><th className="num">Quantity used</th><th className="num">Cost each ({sym()})</th><th className="num">Or: quantity bought</th><th className="num">Price paid ({sym()})</th><th /></tr></thead>
+              <thead><tr><th>Type</th><th>Description</th><th className="num">Quantity used</th><th className="num">Cost each ({sym()})</th><th className="num">Or: quantity bought</th><th className="num">Price paid ({sym()})</th><th className="num">Cost</th><th /></tr></thead>
               <tbody>
                 {costs.map((c, i) => {
                   const update = (patch: Partial<Cost>) => setCosts((cs) => cs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -200,7 +229,8 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
                             {packs.map((k) => <option key={k.id} value={k.id}>{k.name} ({naira(k.cost_per_unit, 2)} each)</option>)}
                           </Select>
                         )}
-                        <Input aria-label="Description" value={c.description} onChange={(e) => update({ description: e.target.value })} />
+                        {/* A line linked to a packaging item takes the item's name; only a typed-in line needs its own description. */}
+                        {!linked && <Input aria-label="Description" value={c.description} onChange={(e) => update({ description: e.target.value })} />}
                       </td>
                       <td style={{ width: 110 }}><NumberInput aria-label="Quantity" value={c.qty} onChange={(v) => update({ qty: v })} /></td>
                       <td style={{ width: 130 }}>
@@ -210,12 +240,24 @@ export function RecipeEditor({ scope, recipe, onClose, onSaved }: {
                       </td>
                       <td style={{ width: 120 }}>{!linked && <NumberInput aria-label="Quantity bought" value={c.purchaseQty} onChange={(v) => update({ purchaseQty: v })} />}</td>
                       <td style={{ width: 130 }}>{!linked && <NumberInput aria-label="Price paid" value={c.purchasePrice} onChange={(v) => update({ purchasePrice: v })} />}</td>
+                      <td className="num">{costAmounts[i] ? naira(costAmounts[i]!.toFixed(2)) : '—'}</td>
                       <td className="num"><Button variant="ghost" size="small" onClick={() => setCosts((cs) => cs.filter((_, j) => j !== i))}>Remove</Button></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {(lines.length > 0 || costs.length > 0) && (
+          <div className="row-between" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+            <span className="small muted">
+              {incomplete ? 'Some lines are not costed yet, so the total is incomplete.' : 'Worked out as you type; the saved costing is exact.'}
+            </span>
+            <span>
+              Batch total <strong>{naira(batchTotal.toFixed(2))}</strong>
+              {perSaleable && <span className="muted"> · {naira(perSaleable.toFixed(2))} per saleable {outputUnit || 'unit'}</span>}
+            </span>
           </div>
         )}
         {problem && name.trim() && <p className="small" style={{ color: 'var(--warn)' }}>{problem}.</p>}

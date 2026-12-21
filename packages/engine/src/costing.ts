@@ -90,7 +90,8 @@ export function totalDirectCost(input: DirectCostInput): Result<DirectCostBreakd
   });
 }
 
-export type ExpenseFrequency = 'daily' | 'weekly' | 'fortnightly' | 'monthly' | 'quarterly' | 'annual' | 'one_off';
+/** 'monthly' is an amount for its own month only; 'every_month' recurs from its month onwards. */
+export type ExpenseFrequency = 'daily' | 'weekly' | 'fortnightly' | 'monthly' | 'every_month' | 'quarterly' | 'annual' | 'one_off';
 
 /**
  * §2.4.2 Monthly equivalent: annual ÷ 12, quarterly ÷ 3, weekly × 52 ÷ 12,
@@ -101,6 +102,7 @@ export function monthlyEquivalent(amount: Num, frequency: ExpenseFrequency): Res
     const a = num(amount, 'amount', { min: 'zero' });
     switch (frequency) {
       case 'monthly':
+      case 'every_month':
       case 'one_off':
         return ok(a);
       case 'daily':

@@ -31,6 +31,19 @@ export function staffRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
   });
 
   // Names and roles of active staff, for assignment pickers. No permission flags or security fields.
+  // Spec 1.11: shows how the hosting platform forwards the caller's address, so TRUST_PROXY can be
+  // set to the right number of hops. Super Admin only; it shows nothing but this request's own addresses.
+  route(app, 'GET', '/v1/staff/diagnostics/address', SUPER, async (req) => ({
+    recorded: req.ip,
+    // Only the hops already trusted, closest first; the full path is socket + xForwardedFor.
+    trustedChain: req.ips ?? [req.ip],
+    socket: req.socket.remoteAddress ?? null,
+    xForwardedFor: req.headers['x-forwarded-for'] ?? null,
+    trueClientIp: req.headers['true-client-ip'] ?? null,
+    cfConnectingIp: req.headers['cf-connecting-ip'] ?? null,
+    xRealIp: req.headers['x-real-ip'] ?? null,
+    trustProxy: config.TRUST_PROXY,
+  }));
   route(app, 'GET', '/v1/staff/directory', { auth: 'staff' }, async (req) =>
     req.tx(async (q) => ({
       items: (await q.query(`SELECT id, full_name, role FROM staff_accounts WHERE status = 'active' ORDER BY full_name`)).rows,

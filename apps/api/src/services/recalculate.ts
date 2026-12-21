@@ -166,6 +166,8 @@ function ingredientCosts(ing: IngredientRow) {
     yieldPct = must(yieldMetrics(purchasedStd, ing.usable_qty), 'yield').yieldPct;
     usable = must(usableUnitCost(ing.price, ing.usable_qty), 'usable cost');
   } else if (ing.costing_method === 'yield_adjusted') {
+    // §2.1.6: a weighed usable quantity gives the yield, so it need not be typed in as well.
+    if (yieldPct === null && ing.usable_qty !== null) yieldPct = must(yieldMetrics(purchasedStd, ing.usable_qty), 'yield').yieldPct;
     if (yieldPct === null) {
       throw new CalcError([{ code: 'MISSING_YIELD', message: 'Enter the yield percentage for yield-adjusted costing', field: 'yield_pct' }]);
     }

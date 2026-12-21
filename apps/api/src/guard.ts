@@ -279,6 +279,25 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
       req.businessId = resolved;
     }
   });
+
+  /**
+   * Spec 1.11: a change that fails with a server error is logged as failed. A separate
+   * transaction, since the request's own rolled back. Called by the app's error handler.
+   */
+  async function auditFailure(req: FastifyRequest, err: Error) {
+    const a = req.actor ? req.auditActor() : { actorType: 'anonymous' as const, actorId: null, ip: req.ip };
+    await withContext(db, { role: 'system', actorId: a.actorId, businessId: null }, (q) =>
+      audit(q, {
+        ...a,
+        businessId: req.businessId && UUID_RE.test(req.businessId) ? req.businessId : null,
+        action: 'request.failed',
+        entity: 'route',
+        after: { method: req.method, url: req.routeOptions.url, error: err.message.slice(0, 200) },
+        outcome: 'failed',
+      }),
+    ).catch((e) => req.log.error({ err: e }, 'failed to audit a failed request'));
+  }
+  return { auditFailure };
 }
 
 let limits = { auth: 20, onboarding: 120 };

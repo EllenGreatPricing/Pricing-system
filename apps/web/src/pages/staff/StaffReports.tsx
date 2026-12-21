@@ -89,7 +89,11 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
   };
 
   const act = useMutation({
-    mutationFn: ({ action, body }: { action: string; body?: unknown }) => api<Report & { emailDelivered?: boolean; sentTo?: string }>(`/v1/reports/${id}/${action}`, { method: 'POST', body }),
+    mutationFn: async ({ action, body, saveFirst }: { action: string; body?: unknown; saveFirst?: Record<string, unknown> }) => {
+      // Audit: typed observations are saved as part of Submit, not lost or made to block it.
+      if (saveFirst) await api(`/v1/reports/${id}`, { method: 'PATCH', body: saveFirst });
+      return api<Report & { emailDelivered?: boolean; sentTo?: string }>(`/v1/reports/${id}/${action}`, { method: 'POST', body });
+    },
     onSuccess: (res, { action }) => {
       // U1: the client is told by email only when the email actually went out.
       const released = res.emailDelivered ? `Report released. ${res.sentTo ?? 'The client'} has been emailed.` : 'Report released. No email was sent: let the client know it is in their portal.';
@@ -104,8 +108,9 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
   const [observations, setObservations] = useState<string | null>(null);
   const [period, setPeriod] = useState<string | null>(null);
   useEffect(() => { setObservations(null); setPeriod(null); }, [r.data?.updated_at]);
+  const draftChanges = () => ({ ...(observations !== null ? { observations: observations.trim() || null } : {}), ...(period !== null ? { period } : {}) });
   const saveDraft = useMutation({
-    mutationFn: () => api(`/v1/reports/${id}`, { method: 'PATCH', body: { ...(observations !== null ? { observations: observations.trim() || null } : {}), ...(period !== null ? { period } : {}) } }),
+    mutationFn: () => api(`/v1/reports/${id}`, { method: 'PATCH', body: draftChanges() }),
     onSuccess: () => { toast('Report details saved'); refresh(); },
   });
 
@@ -147,7 +152,7 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
         title={<div className="stack-sm"><h3>{rep.title}</h3><span className="muted small">{describe(rep)}</span></div>}
         actions={
           <>
-            {editable && <Button busy={act.isPending} disabled={dirty} onClick={() => act.mutate({ action: 'submit' })}>Submit for review</Button>}
+            {editable && <Button busy={act.isPending} disabled={dirty && period !== null && !isPeriod(period)} onClick={() => act.mutate({ action: 'submit', saveFirst: dirty ? draftChanges() : undefined })}>Submit for review</Button>}
             {rep.status === 'review' && canApprove && (
               <>
                 <Button variant="secondary" onClick={() => setRejecting(true)}>Reject</Button>
@@ -184,7 +189,7 @@ function ReportDetail({ id, businessId, businessName, canApprove, onSelect }: { 
               {dirty && (
                 <div className="row">
                   <Button size="small" busy={saveDraft.isPending} disabled={period !== null && !isPeriod(period)} onClick={() => saveDraft.mutate()}>Save details</Button>
-                  <span className="small muted">Save before submitting.</span>
+                  <span className="small muted">Submit for review saves these too.</span>
                 </div>
               )}
               <ErrorBanner error={saveDraft.error} />

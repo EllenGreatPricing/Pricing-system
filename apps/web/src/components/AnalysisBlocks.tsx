@@ -41,6 +41,7 @@ export type BreakEven = {
 
 export type MenuClass = 'star' | 'plowhorse' | 'puzzle' | 'dog';
 export type MenuEngineering = {
+  available?: boolean; reason?: string | null;
   period: string; rule?: string; averageQty: string | null; averageContribution: string | null;
   counts: Record<MenuClass, number>;
   items: { id: string; name: string; class: MenuClass; qtySold: string; revenue: string | null; contributionPerUnit: string | null; totalContribution: string | null; observation: string | null }[];
@@ -101,8 +102,9 @@ export function SalesPerformanceTable({ data }: { data: SalesPerformance }) {
       <div className="panel-body">
         <Figures
           items={[
-            { label: 'Units sold', value: plain(data.totalQty) },
-            { label: 'Sales revenue', value: naira(data.totalRevenue) },
+            // Audit (3.2.4): with unmatched lines the headline figures are all sales, said so.
+            { label: data.unmatched ? 'Units sold, all sales' : 'Units sold', value: plain(data.totalQty) },
+            { label: data.unmatched ? 'Sales revenue, all sales' : 'Sales revenue', value: naira(data.totalRevenue) },
             ...(data.unmatched ? [{ label: 'Of which matched to recipes', value: naira(data.matchedRevenue) }] : []),
             { label: 'Products sold', value: data.items.length },
           ]}
@@ -297,10 +299,13 @@ export function DashboardSections({ d }: { d: Dashboard }) {
             items={[
               { label: 'Menu products', value: d.overview.products },
               { label: 'Products costed', value: d.overview.productsCosted },
-              { label: 'With approved prices', value: d.overview.productsWithApprovedPrices },
-              { label: 'Revenue for the month', value: d.overview.totalRevenue ? naira(d.overview.totalRevenue) : 'No sales yet' },
+              { label: 'With approved costing', value: d.overview.productsWithApprovedPrices },
+              { label: d.sales.unmatchedSalesLines ? 'Revenue for the month, all sales' : 'Revenue for the month', value: d.overview.totalRevenue ? naira(d.overview.totalRevenue) : 'No sales yet' },
             ]}
           />
+          {d.overview.productsWithApprovedPrices < d.overview.productsCosted && (
+            <p className="small muted">A costed recipe counts as approved once a consultant opens it and chooses Approve costing.</p>
+          )}
         </div>
       </section>
 
@@ -327,8 +332,8 @@ export function DashboardSections({ d }: { d: Dashboard }) {
           {d.sales.available ? (
             <Figures
               items={[
-                { label: 'Sales revenue', value: naira(d.sales.totalRevenue) },
-                { label: 'Units sold', value: plain(d.sales.totalQty) },
+                { label: d.sales.unmatchedSalesLines ? 'Sales revenue, all sales' : 'Sales revenue', value: naira(d.sales.totalRevenue) },
+                { label: d.sales.unmatchedSalesLines ? 'Units sold, all sales' : 'Units sold', value: plain(d.sales.totalQty) },
                 { label: 'Best seller', value: names(d.sales.bestSeller ? [d.sales.bestSeller] : []) },
                 { label: 'Highest revenue', value: names(d.sales.topRevenue ? [d.sales.topRevenue] : []) },
                 { label: 'Lowest selling', value: names(d.sales.lowestSelling) },

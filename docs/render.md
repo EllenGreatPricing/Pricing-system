@@ -46,6 +46,16 @@ Set `STAFF_BASE_URL` only after its domain is verified: staff can no longer sign
 
 The API does not migrate the hosted database by itself. Apply new migrations to Supabase as the owner first, then push to `main`.
 
+1. List what the branch adds: `git diff --name-only origin/main -- db/migrations`.
+2. Apply them as the owner, through the session pooler: `npm run migrate` with the owner's `DATABASE_URL` (see [supabase.md](supabase.md)). If you paste a file into the Supabase SQL editor instead, also run `INSERT INTO schema_migrations (name) VALUES ('<file name>');` in the same go, or the API will keep reporting it missing.
+3. Push to `main`.
+
+If a migration is missed, the new deploy fails its health check: `/health` answers 503 with the number of migrations missing, the Render log names them ("database is missing N migration(s)"), and Render keeps the previous version live. Apply the migrations and redeploy. In December 2026 migrations 014 to 016 were missed this way; before this check, the deploy went live and the onboarding, recipe, report and export screens failed with "Something went wrong".
+
+## The caller's address in the activity log
+
+`TRUST_PROXY` is the number of proxies in front of the API. If the activity log shows `127.0.0.1` (or another internal address) instead of people's own addresses, sign in as the Super Admin and open `/v1/staff/diagnostics/address`. `xForwardedFor` lists the addresses the request came through, your own first (check it against a "what is my IP" site), and `socket` is the proxy that connected to the API. Set `TRUST_PROXY` to the number of entries in `xForwardedFor` after your own address, plus one for `socket`. Redeploy and open the page again: `recorded` should now be your own address.
+
 ## Plan
 
 The free plan sleeps after 15 minutes without traffic (the first visit then takes about a minute) and loses a data export that is being prepared. Use Starter or above for client work.

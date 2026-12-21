@@ -1,0 +1,113 @@
+/**
+ * Regression tests for the second audit against the master specification (21 Dec 2026):
+ * the schema check that would have caught the missing migrations, failed actions in the
+ * activity log, yield from a usable quantity, and expenses paid every month.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { missingMigrations } from '../src/db/schema-check';
+import { setup, teardown, type Harness } from './helpers';
+
+let h: Harness;
+let A: Awaited<ReturnType<Harness['activeBusiness']>>;
+
+beforeAll(async () => {
+  h = await setup();
+  A = await h.activeBusiness('Second Audit Kitchen', null);
+});
+afterAll(() => teardown(h));
+
+describe('schema check', () => {
+  it('reports nothing missing, and /health passes, when every migration is applied', async () => {
+    expect(await missingMigrations(h.db)).toEqual([]);
+    const res = await h.call('GET', '/health');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+  });
+
+  it('fails /health while the database is behind the code, so the deploy is not switched over', async () => {
+    const name = '017_client_session_limit.sql';
+    await h.db.execAsOwner(`DELETE FROM schema_migrations WHERE name = '${name}'`);
+    try {
+      expect(await missingMigrations(h.db)).toEqual([name]);
+      const { app } = await buildApp({ config: h.config, db: h.db, mailer: h.mailer });
+      try {
+        const res = await app.inject({ method: 'GET', url: '/health' });
+        expect(res.statusCode).toBe(503);
+        // The count only: file names go to the log, not to anyone who asks.
+        expect(res.json()).toEqual({ ok: false, reason: 'database migrations pending', missing: 1 });
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await h.db.execAsOwner(`INSERT INTO schema_migrations (name) VALUES ('${name}')`);
+    }
+    expect(await missingMigrations(h.db)).toEqual([]);
+  });
+});
+
+describe('activity log (spec 1.11)', () => {
+  it('records a change that fails with a server error, as failed', async () => {
+    // Stand in for a fault the API did not expect (here, a missing column).
+    await h.db.execAsOwner('ALTER TABLE expenses RENAME COLUMN notes TO notes_moved');
+    try {
+      const res = await h.call('POST', `/v1/businesses/${A.id}/expenses`, {
+        token: h.superToken, body: { description: 'Gas', amount: '20000', period: '2026-11', classification: 'overhead', notes: 'x' },
+      });
+      expect(res.status).toBe(500);
+      expect(res.body.message).toBe('Something went wrong');
+    } finally {
+      await h.db.execAsOwner('ALTER TABLE expenses RENAME COLUMN notes_moved TO notes');
+    }
+    const log = (await h.call('GET', `/v1/audit?action=request.failed`, { token: h.superToken })).body.items;
+    const entry = log.find((e: any) => e.after?.url === '/v1/businesses/:id/expenses');
+    expect(entry).toBeTruthy();
+    expect(entry.outcome).toBe('failed');
+    expect(entry.actor_type).toBe('staff');
+    expect(entry.business_id).toBe(A.id);
+    expect(entry.after.method).toBe('POST');
+  });
+
+  it('shows the Super Admin how the caller’s address arrives, and no one else', async () => {
+    const res = await h.call('GET', '/v1/staff/diagnostics/address', { token: h.superToken, headers: { 'x-forwarded-for': '203.0.113.9' } });
+    expect(res.status).toBe(200);
+    expect(res.body.xForwardedFor).toBe('203.0.113.9');
+    expect(res.body).toHaveProperty('recorded');
+    expect(res.body).toHaveProperty('trustProxy');
+    const c = await h.createStaff('consultant', 'diag-consultant@example.test');
+    expect((await h.call('GET', '/v1/staff/diagnostics/address', { token: c.token })).status).toBe(403);
+  });
+});
+
+describe('costing', () => {
+  it('works the yield out from a weighed usable quantity under yield-adjusted costing (spec 2.1.6)', async () => {
+    const res = await h.call('POST', `/v1/businesses/${A.id}/ingredients`, {
+      token: h.superToken,
+      body: { name: 'Chicken', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '3000', usableQty: '800', costingMethod: 'yield_adjusted' },
+    });
+    expect(res.status).toBe(201);
+    const i = res.body.ingredient;
+    expect(i.costing_method).toBe('yield_adjusted');
+    expect(i.calc_errors).toBeNull();
+    expect(i.yield_pct).toBe('80.000000');
+    expect(i.loss_pct).toBe('20.000000');
+    expect(Number(i.usable_unit_cost)).toBe(3.75);
+  });
+
+  it('counts an "every month" expense in each month from its own, and "this month only" once (spec 2.4.2)', async () => {
+    const B = await h.activeBusiness('Monthly Rent Kitchen', null);
+    const post = (body: object) => h.call('POST', `/v1/businesses/${B.id}/expenses`, { token: h.superToken, body });
+    const rent = await post({ description: 'Rent', amount: '100000', period: '2026-01', frequency: 'every_month', classification: 'overhead', costBehaviour: 'fixed' });
+    expect(rent.status).toBe(201);
+    expect(rent.body.monthly_amount).toBe('100000.0000');
+    expect((await post({ description: 'Repairs', amount: '50000', period: '2026-02', frequency: 'monthly', classification: 'overhead' })).status).toBe(201);
+    for (const p of ['2026-01', '2026-02', '2026-03']) {
+      await h.call('PUT', `/v1/businesses/${B.id}/revenue/${p}`, { token: h.superToken, body: { revenue: '1000000' } });
+    }
+    const rate = await h.call('POST', `/v1/businesses/${B.id}/overhead-rate/calculate`, { token: h.superToken, body: { fromPeriod: '2026-01', toPeriod: '2026-03' } });
+    expect(rate.status).toBe(201);
+    // Rent in all three months (300,000) and repairs once (50,000), over 3,000,000.
+    expect(rate.body.overheadRate.total_overhead).toBe('350000.0000');
+    expect(rate.body.overheadRate.total_revenue).toBe('3000000.0000');
+  });
+});

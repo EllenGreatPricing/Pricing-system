@@ -1,6 +1,7 @@
 import { loadConfig } from './config';
 import { openDatabase } from './db/index';
 import { migrate } from './db/migrate';
+import { missingMigrations } from './db/schema-check';
 import { buildApp } from './app';
 import { scheduleLicenceReminders } from './services/licence-reminders';
 
@@ -11,6 +12,9 @@ const db = await openDatabase(config);
 if (config.DATABASE_URL.startsWith('pglite:')) await migrate(db, console.log);
 
 const { app, deps } = await buildApp({ config, db, logger: true });
+// Said loudly at start-up; /health also fails until the migrations are applied.
+const missing = await missingMigrations(db).catch((err) => { app.log.error({ err }, 'could not check migrations'); return []; });
+if (missing.length) app.log.error({ missing }, `database is missing ${missing.length} migration(s): run npm run migrate as the database owner`);
 // Exports requested before a restart are still queued in the database; the worker picks them up.
 deps.queue.start();
 

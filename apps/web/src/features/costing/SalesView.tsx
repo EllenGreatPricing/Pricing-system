@@ -51,7 +51,7 @@ export function SalesView({ scope }: { scope: Scope }) {
       <ReadOnlyNotice scope={scope} />
       {unmatched > 0 && (
         <Banner tone="warn">
-          {unmatched} sales line{unmatched === 1 ? '' : 's'} could not be matched to a recipe and {unmatched === 1 ? 'is' : 'are'} left out of the analysis.
+          {unmatched} sales line{unmatched === 1 ? '' : 's'} could not be matched to a recipe and {unmatched === 1 ? 'is' : 'are'} left out of the product analysis. {unmatched === 1 ? 'It still counts' : 'They still count'} in the totals for all sales.
           {staff ? ' Choose the matching recipe in the table below.' : ' Your consultant will match them.'}
         </Banner>
       )}

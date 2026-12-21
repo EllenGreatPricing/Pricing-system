@@ -301,7 +301,7 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
     notes: expense?.notes ?? '',
   }));
   const [f, setF] = useState(initial);
-  useUnsavedChanges(JSON.stringify(f) !== JSON.stringify(initial));
+  const release = useUnsavedChanges(JSON.stringify(f) !== JSON.stringify(initial));
   const save = useMutation({
     mutationFn: () => {
       const body = { ...f, category: opt(f.category), notes: opt(f.notes) };
@@ -309,7 +309,7 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
         ? api<ExpenseSaved>(`/v1/expenses/${expense.id}`, { method: 'PATCH', body: { rowVersion: expense.row_version, ...body } })
         : api<ExpenseSaved>(`${base}/expenses`, { body });
     },
-    onSuccess: onSaved,
+    onSuccess: (r) => { release(); onSaved(r); },
   });
   return (
     <Modal

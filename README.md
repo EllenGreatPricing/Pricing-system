@@ -88,6 +88,7 @@ Test suites:
 - [db-protections.test.ts](apps/api/test/db-protections.test.ts): the same rules checked directly in SQL.
 - [workflow.test.ts](apps/api/test/workflow.test.ts): the M4 and M5 worked examples through the API.
 - [audit-fixes.test.ts](apps/api/test/audit-fixes.test.ts): a regression test for each defect found in the December 2026 audit, and for the behaviour added to meet the specification.
+- [audit-2.test.ts](apps/api/test/audit-2.test.ts): the second audit (21 Dec 2026): the schema check behind `/health`, failed actions in the activity log, yield from a usable quantity, and expenses paid every month.
 - [spec-examples.test.ts](packages/engine/test/spec-examples.test.ts): every worked example in the specification, with its own numbers.
 
 ## Status against the build plan

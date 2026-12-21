@@ -113,7 +113,7 @@ function Details({ b, editable }: { b: Business; editable: boolean }) {
           <Field label="Contact email" hint="Also the client’s sign-in email"><Input type="email" value={form.contactEmail} onChange={set('contactEmail')} /></Field>
           <Field label="Phone"><Input value={form.contactPhone} onChange={set('contactPhone')} /></Field>
           <Field label="Registration number"><Input value={form.regNumber} onChange={set('regNumber')} /></Field>
-          <Field label="Engagement status" hint={(MANUAL_ENGAGEMENT[b.engagement_status] ?? []).length ? undefined : 'Moves on by itself as onboarding, costing and reports progress.'}>
+          <Field label="Engagement status" hint={`${(MANUAL_ENGAGEMENT[b.engagement_status] ?? []).length ? '' : 'Moves on by itself as onboarding, costing and reports progress. '}To suspend or archive, use the workspace actions on this page; that status shows beside this one.`}>
             <Select value={form.engagementStatus} onChange={set('engagementStatus')} disabled={!(MANUAL_ENGAGEMENT[b.engagement_status] ?? []).length}>
               {engagementChoices(b.engagement_status).map((s) => (
                 <option key={s} value={s}>{s === b.engagement_status ? humanize(s) : s === 'completed' ? 'Mark completed' : 'Reopen (client workspace activated)'}</option>

@@ -16,6 +16,8 @@ export const costingMethodLabel = (m: string | null | undefined) => COSTING_METH
 
 export const FREQUENCIES = [
   { value: 'monthly', label: 'This month only' },
+  // Audit (spec 2.4.2): rent and other monthly bills, entered once.
+  { value: 'every_month', label: 'Every month' },
   // L17: each is turned into its monthly equivalent (daily ×365÷12, fortnightly ×26÷12).
   { value: 'daily', label: 'Every day' },
   { value: 'weekly', label: 'Every week' },

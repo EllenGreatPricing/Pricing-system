@@ -60,7 +60,7 @@ export function costingSections(type: string | undefined, layout: number | undef
 const OUR_PRICE: Record<string, string> = { current: 'Current price', suggested: 'Suggested price', proposed: 'Proposed price' };
 const YIELD_BASIS: Record<string, string> = { measured: 'Measured', estimated: 'Estimated' };
 const COSTING_METHOD: Record<string, string> = { standard: 'No yield loss', yield_adjusted: 'Adjusted for yield', direct_usable: 'Priced as usable' };
-const FREQUENCY = (f: string | null | undefined) => (f === 'one_off' ? 'One-off' : humanize(f));
+const FREQUENCY = (f: string | null | undefined) => (f === 'one_off' ? 'One-off' : f === 'monthly' ? 'This month only' : humanize(f));
 
 /** Where a report stands, in words: "in review", "approved but not yet released". */
 const STATUS_PHRASE: Record<string, string> = {
@@ -236,7 +236,7 @@ function dashboard(d: any, f: Formatter): Node[] {
   out.push(h3('Business overview'), figures([
     ['Menu products', String(d.overview?.products ?? 0)],
     ['Products costed', String(d.overview?.productsCosted ?? 0)],
-    ['With approved prices', String(d.overview?.productsWithApprovedPrices ?? 0)],
+    ['With approved costing', String(d.overview?.productsWithApprovedPrices ?? 0)],
     ['Revenue for the month', d.overview?.totalRevenue ? f.money(d.overview.totalRevenue) : 'No sales yet'],
   ]));
   const cp = d.costingPricing ?? {};

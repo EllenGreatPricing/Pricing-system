@@ -64,6 +64,18 @@ export function RecipesView({ scope }: { scope: Scope }) {
         flush
       >
         <ErrorBanner error={recipes.error} />
+        {/* Audit: a calculated price is not an approved one. Say where the approval step is. */}
+        {staff && (() => {
+          const drafts = items.filter((r) => r.status !== 'approved' && r.direct_cost_per_unit !== null).length;
+          return drafts > 0 ? (
+            <div className="panel-body" style={{ paddingBottom: 0 }}>
+              <Banner tone="info">
+                {drafts === 1 ? 'One recipe has' : `${drafts} recipes have`} a calculated price but {drafts === 1 ? 'its costing is' : 'their costing is'} still a draft.
+                Open the recipe and choose <strong>Approve costing</strong>; analysis and reports count approved costings.
+              </Banner>
+            </div>
+          ) : null;
+        })()}
         {recipes.isLoading ? (
           <div className="panel-body"><Loading /></div>
         ) : items.length === 0 ? (

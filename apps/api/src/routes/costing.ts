@@ -551,7 +551,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     period,
     // Daily, weekly, fortnightly, quarterly and annual costs recur from `period` onwards at their monthly
     // equivalent (spec 2.4.2). A monthly entry or a one-off counts in its own month only.
-    frequency: z.enum(['daily', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'annual', 'one_off']).default('monthly'),
+    frequency: z.enum(['daily', 'weekly', 'fortnightly', 'monthly', 'every_month', 'quarterly', 'annual', 'one_off']).default('monthly'),
     notes: z.string().max(2000).nullable().optional(),
     classification: z.enum(['overhead', 'direct']),
     costBehaviour: z.enum(['fixed', 'variable', 'unclassified']).default('unclassified'),

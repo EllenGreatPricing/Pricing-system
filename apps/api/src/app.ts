@@ -22,6 +22,7 @@ import { costingRoutes } from './routes/costing';
 import { webAppServer } from './web';
 import { analysisRoutes } from './routes/analysis';
 import { notificationRoutes } from './routes/notifications';
+import { schemaChecker } from './db/schema-check';
 
 export type AppDeps = {
   config: Config;
@@ -74,7 +75,9 @@ export async function buildApp(opts: {
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 5 } });
   app.addContentTypeParser('text/csv', { parseAs: 'string' }, (_req, body, done) => done(null, body));
 
-  app.setErrorHandler((err: FastifyError & { code?: string }, req, reply) => {
+  // Set below, where the guard has always been registered; the error handler only runs once requests arrive.
+  let guard!: ReturnType<typeof registerGuard>;
+  app.setErrorHandler(async (err: FastifyError & { code?: string }, req, reply) => {
     if (err instanceof AppError) {
       return reply.code(err.statusCode).send({ code: err.code, message: err.message, ...(err.fields && { fields: err.fields }), ...(err.details && { details: err.details }) });
     }
@@ -95,6 +98,9 @@ export async function buildApp(opts: {
       return reply.code(err.statusCode).send({ code: err.code ?? 'BAD_REQUEST', message: err.message });
     }
     req.log.error({ err }, 'unhandled error');
+    // Spec 1.11: failed actions are logged too. A separate transaction, since the request's own
+    // rolled back. Only reads that fail are left out: nothing was attempted that needs a record.
+    if (req.method !== 'GET' && req.method !== 'HEAD') await guard.auditFailure(req, err);
     return reply.code(500).send({ code: 'INTERNAL', message: 'Something went wrong' });
   });
 
@@ -104,8 +110,18 @@ export async function buildApp(opts: {
     return reply.code(404).send({ code: 'NOT_FOUND', message: 'Not found' });
   });
 
-  registerGuard(app, deps.db, deps.tokens, opts.config);
-  route(app, 'GET', '/health', { auth: 'public' }, async () => ({ ok: true }));
+  guard = registerGuard(app, deps.db, deps.tokens, opts.config);
+  // Fails while the database is missing migrations this build needs, so Render keeps the previous
+  // deploy live instead of switching to one whose screens would fail. File names go to the log only.
+  const schemaMissing = schemaChecker(deps.db);
+  route(app, 'GET', '/health', { auth: 'public' }, async (req, reply) => {
+    const missing = await schemaMissing();
+    if (missing.length) {
+      req.log.error({ missing }, 'database is missing migrations: apply them as owner (npm run migrate)');
+      return reply.code(503).send({ ok: false, reason: 'database migrations pending', missing: missing.length });
+    }
+    return { ok: true };
+  });
   // What the screens need to know before anyone signs in. Nothing here is secret.
   route(app, 'GET', '/v1/config', { auth: 'public' }, async (req) => ({
     // 'staff' or 'client' when the two sides have their own addresses; 'both' when they share one.

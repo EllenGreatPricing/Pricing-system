@@ -71,7 +71,7 @@ export function AnalysisView({ scope }: { scope: Scope }) {
       ) : (
         <>
           {unmatched > 0 && (
-            <Banner tone="warn">{unmatched} sales line{unmatched === 1 ? ' is' : 's are'} not matched to a recipe, so {unmatched === 1 ? 'it is' : 'they are'} left out. Match {unmatched === 1 ? 'it' : 'them'} on the Sales tab.</Banner>
+            <Banner tone="warn">{unmatched} sales line{unmatched === 1 ? ' is' : 's are'} not matched to a recipe, so {unmatched === 1 ? 'it is' : 'they are'} left out of the product analysis. {unmatched === 1 ? 'It still counts' : 'They still count'} in the revenue and units for all sales. Match {unmatched === 1 ? 'it' : 'them'} on the Sales tab.</Banner>
           )}
 
           <Section q={dash}>
@@ -79,7 +79,7 @@ export function AnalysisView({ scope }: { scope: Scope }) {
               <>
                 <BandFigures
                   figures={[
-                    { label: 'Revenue for the month', value: d.overview.totalRevenue ? naira(d.overview.totalRevenue) : 'No sales yet' },
+                    { label: unmatched > 0 ? 'Revenue for the month, all sales' : 'Revenue for the month', value: d.overview.totalRevenue ? naira(d.overview.totalRevenue) : 'No sales yet' },
                     { label: 'Products costed', value: `${d.overview.productsCosted} of ${d.overview.products}` },
                     { label: 'Below the recommended price', value: d.costingPricing.belowRecommended.length, tone: d.costingPricing.belowRecommended.length ? 'loss' : undefined },
                     { label: 'At or below direct cost', value: d.costingPricing.lowOrNegativeContribution.length, tone: d.costingPricing.lowOrNegativeContribution.length ? 'loss' : undefined },
@@ -170,12 +170,13 @@ function MenuEngineeringEditor({ base, period, data }: { base: string; period: s
     onError: (e) => toast(errorMessage(e), 'error'),
   });
 
-  if (data.items.length === 0 && data.skipped.length === 0) return <div className="panel-body"><Unavailable>No sales recorded for this month.</Unavailable></div>;
+  // Audit (3.5): the API's own reason, so this panel and the overview say the same thing.
+  if (data.items.length === 0 && data.skipped.length === 0) return <div className="panel-body"><Unavailable>{data.reason ?? 'No sales recorded for this month.'}</Unavailable></div>;
   return (
     <>
       <div className="panel-body stack-sm">
         <MenuCounts counts={data.counts} />
-        {data.items.length === 0 && <Unavailable>No product has reviewed sales and a calculated cost for this month, so nothing is classified. Missing data is never guessed.</Unavailable>}
+        {data.items.length === 0 && <Unavailable>{data.reason ? `${data.reason}. ` : ''}Nothing is classified until then; missing data is never guessed.</Unavailable>}
       </div>
       {data.items.length > 0 && (
         <div className="table-wrap">

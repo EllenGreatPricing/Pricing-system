@@ -269,7 +269,7 @@ export function IngredientsView({ scope }: { scope: Scope }) {
 function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope; ingredient: Ingredient | null; onClose: () => void; onSaved: (r: { recalculated: Recalculated }) => void }) {
   const [f, setF] = useState<Form>(ingredient ? fromRow(ingredient) : blank);
   // U6: typed work is not lost to a stray click on another tab.
-  useUnsavedChanges(JSON.stringify(f) !== JSON.stringify(ingredient ? fromRow(ingredient) : blank));
+  const release = useUnsavedChanges(JSON.stringify(f) !== JSON.stringify(ingredient ? fromRow(ingredient) : blank));
   const set = (k: keyof Form) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const client = scope.kind === 'client';
   const locked = (k: keyof Form) => client && !!ingredient && !CLIENT_FIELDS.has(k);
@@ -279,7 +279,9 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
     mutationFn: () => {
       const body = {
         name: f.name.trim(), category: opt(f.category), purchaseUnit: f.purchaseUnit, packCount: f.packCount || '1',
-        qtyPerPack: f.qtyPerPack, standardUnit: f.standardUnit, price: f.price, usableQty: opt(f.usableQty), yieldPct: opt(f.yieldPct),
+        qtyPerPack: f.qtyPerPack, standardUnit: f.standardUnit, price: f.price, usableQty: opt(f.usableQty),
+        // With a usable quantity the API works the yield out from it, so a stale stored yield is not sent back.
+        yieldPct: f.costingMethod === 'yield_adjusted' && isPositive(f.usableQty) ? null : opt(f.yieldPct),
         yieldMethod: opt(f.yieldMethod), densityGPerMl: opt(f.densityGPerMl), priceDate: opt(f.priceDate), supplier: opt(f.supplier),
         costingMethod: f.costingMethod, notes: opt(f.notes),
         customUnit: opt(f.customUnit), customUnitQty: f.customUnit.trim() ? f.customUnitQty : null, customUnitContent: f.customUnit.trim() ? f.customUnitContent : null,
@@ -290,7 +292,7 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
       if (client) for (const k of ['priceDate', 'supplier']) if (changes[k] === null) delete changes[k];
       return api<{ recalculated: Recalculated }>(`/v1/ingredients/${ingredient.id}`, { method: 'PATCH', body: changes });
     },
-    onSuccess: onSaved,
+    onSuccess: (r) => { release(); onSaved(r); },
   });
   const fe = save.error instanceof ApiError ? save.error.fields : undefined;
   // What still stops this from being saved, in the order the form is filled in.
@@ -300,7 +302,7 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
     : !isPositive(f.qtyPerPack) ? 'Quantity per pack must be above 0'
     : !isDecimal(f.price) ? 'Enter the price paid'
     : f.costingMethod === 'direct_usable' && !isPositive(f.usableQty) ? 'Direct usable costing needs the usable quantity'
-    : f.costingMethod === 'yield_adjusted' && !(isPositive(f.yieldPct) && Number(f.yieldPct) <= 100) ? 'Yield-adjusted costing needs a yield between 0 and 100%'
+    : f.costingMethod === 'yield_adjusted' && !isPositive(f.usableQty) && !(isPositive(f.yieldPct) && Number(f.yieldPct) <= 100) ? 'Yield-adjusted costing needs the usable quantity or a yield between 0 and 100%'
     : f.usableQty && !isPositive(f.usableQty) ? 'Usable quantity must be above 0'
     : f.yieldPct && !(isPositive(f.yieldPct) && Number(f.yieldPct) <= 100) ? 'Yield must be above 0 and no more than 100%'
     : f.densityGPerMl && !isPositive(f.densityGPerMl) ? 'Density must be above 0'
@@ -372,10 +374,16 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
             </Select>
           </Field>
           <Field label="Usable quantity" hint={`In ${f.standardUnit}, after trimming. Yield and loss are worked out from it.`} error={fe?.usableQty}>
-            <NumberInput value={f.usableQty} onChange={(v) => setF((s) => ({ ...s, usableQty: v, costingMethod: v && s.costingMethod === 'standard' ? 'direct_usable' : s.costingMethod }))} disabled={locked('usableQty')} />
+            <NumberInput
+              value={f.usableQty}
+              // Spec 2.1.6: under yield-adjusted costing a weighed usable quantity replaces a typed yield;
+              // the yield is then worked out from it on saving.
+              onChange={(v) => setF((s) => ({ ...s, usableQty: v, yieldPct: v && s.costingMethod === 'yield_adjusted' ? '' : s.yieldPct, costingMethod: v && s.costingMethod === 'standard' ? 'direct_usable' : s.costingMethod }))}
+              disabled={locked('usableQty')}
+            />
           </Field>
-          <Field label="Yield %" hint="Use when you estimate rather than weigh" error={fe?.yieldPct}>
-            <NumberInput value={f.yieldPct} onChange={(v) => setF((s) => ({ ...s, yieldPct: v, costingMethod: v && s.costingMethod === 'standard' ? 'yield_adjusted' : s.costingMethod }))} disabled={locked('yieldPct') || (f.costingMethod === 'direct_usable' && !!f.usableQty)} />
+          <Field label="Yield %" hint={f.usableQty && f.costingMethod !== 'standard' ? 'Worked out from the usable quantity' : 'Use when you estimate rather than weigh'} error={fe?.yieldPct}>
+            <NumberInput value={f.yieldPct} onChange={(v) => setF((s) => ({ ...s, yieldPct: v, costingMethod: v && s.costingMethod === 'standard' ? 'yield_adjusted' : s.costingMethod }))} disabled={locked('yieldPct') || (f.costingMethod !== 'standard' && !!f.usableQty)} />
           </Field>
           <Field label="Yield method">
             <Select value={f.yieldMethod} onChange={(e) => set('yieldMethod')(e.target.value)} disabled={locked('yieldMethod')}>

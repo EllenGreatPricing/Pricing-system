@@ -282,7 +282,8 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     if (open.length) {
       throw new AppError(409, 'ONBOARDING_INCOMPLETE',
         `Every onboarding section must be validated or marked not applicable before activation. Still open: ${open.map((s) => s.title).join(', ')}`,
-        Object.fromEntries(open.map((s) => [s.section, s.status])));
+        // Audit: the section codes go in details, not fields, so the screen shows the titles only.
+        undefined, { sections: Object.fromEntries(open.map((s) => [s.section, s.status])) });
     }
     // Without a licence the client would land in a read-only workspace with no explanation
     // (fix list F4), so activation needs one: already set, or given here by the SuperAdmin.

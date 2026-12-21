@@ -354,7 +354,8 @@ describe('F2: the activation gate counts the full list of sections', () => {
     expect(act.status).toBe(409);
     expect(act.body.code).toBe('ONBOARDING_INCOMPLETE');
     expect(act.body.message).toContain('Operating costs, Sales history');
-    expect(act.body.fields).toEqual({ operating_costs: 'pending', sales_history: 'not_started' });
+    expect(act.body.fields).toBeUndefined();
+    expect(act.body.details).toEqual({ sections: { operating_costs: 'pending', sales_history: 'not_started' } });
   });
 
   it('after each is waived with a reason activation succeeds, and the reason is in the audit log', async () => {

@@ -100,7 +100,7 @@ const DATA_USED: Record<string, string> = {
 
 const OUR_PRICE: Record<string, string> = { current: 'Current price', suggested: 'Suggested price', proposed: 'Proposed price' };
 const YIELD_BASIS: Record<string, string> = { measured: 'Measured', estimated: 'Estimated' };
-const frequency = (f: string) => (f === 'one_off' ? 'One-off' : humanize(f));
+const frequency = (f: string) => (f === 'one_off' ? 'One-off' : f === 'monthly' ? 'This month only' : humanize(f));
 const signed = (v: string, show: (x: string) => string) => `${v.startsWith('-') ? '' : '+'}${show(v)}`;
 
 const MARGIN: Record<string, string> = { target_achieved: 'Target margin achieved', above_target: 'Margin above target', below_target: 'Margin below target' };

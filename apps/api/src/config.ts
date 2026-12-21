@@ -8,7 +8,12 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32).default('dev-only-secret-change-me-dev-only-secret'),
   // Separate secret for signed file URLs.
   URL_SIGNING_SECRET: z.string().min(32).default('dev-only-url-signing-secret-change-me-0000'),
-  APP_BASE_URL: z.string().default('http://localhost:3000'),
+  // The client portal's address: onboarding links and client set-password links point here.
+  APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+  // The staff console's address. Unset: the same as APP_BASE_URL, with staff signing in at /staff/login.
+  // Set to another host (for example https://staff.example.com) to serve staff only there and clients
+  // only on APP_BASE_URL. Point both hosts at this one service.
+  STAFF_BASE_URL: z.string().url().optional(),
   // The built web app (apps/web/dist) to serve from this origin. Unset in development, where Vite serves it.
   WEB_DIST: z.string().optional(),
   API_BASE_URL: z.string().default('http://localhost:4000'),
@@ -84,6 +89,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       throw new Error('JWT_SECRET and URL_SIGNING_SECRET must be set in production');
     }
     if (cfg.DATABASE_URL.startsWith('pglite:')) throw new Error('PGlite is not allowed in production');
+    // Separate addresses carry sign-in cookies on two hosts; both must be secure.
+    if (cfg.STAFF_BASE_URL && !(cfg.STAFF_BASE_URL.startsWith('https://') && cfg.APP_BASE_URL.startsWith('https://'))) {
+      throw new Error('STAFF_BASE_URL and APP_BASE_URL must both be https:// addresses in production');
+    }
   }
   return cfg;
 }

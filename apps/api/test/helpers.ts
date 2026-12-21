@@ -17,7 +17,7 @@ export const SUPER_EMAIL = 'owner@example.test';
 
 export type Harness = Awaited<ReturnType<typeof setup>>;
 
-export async function setup(opts: { rateLimit?: boolean; env?: Record<string, string>; /** Stand in for a working mail provider. */ mailDelivers?: boolean } = {}) {
+export async function setup(opts: { rateLimit?: boolean; env?: Record<string, string>; /** Stand in for a working mail provider. */ mailDelivers?: boolean; /** Host header sent when a call gives none. */ host?: string } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test',
     API_BASE_URL: 'http://api.test',
@@ -33,9 +33,10 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
   await app.ready();
 
   const totpSecrets = new Map<string, string>();
+  const defaultHost = opts.host;
 
   async function call(method: InjectOptions['method'], url: string, opts: { token?: string; body?: unknown; headers?: Record<string, string>; payload?: string | Buffer } = {}) {
-    const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+    const headers: Record<string, string> = { ...(defaultHost ? { host: defaultHost } : {}), ...(opts.headers ?? {}) };
     if (opts.token) headers.authorization = `Bearer ${opts.token}`;
     const res = await app.inject({ method, url, headers, ...(opts.payload !== undefined ? { payload: opts.payload } : opts.body !== undefined ? { payload: opts.body as object } : {}) });
     let json: any = null;

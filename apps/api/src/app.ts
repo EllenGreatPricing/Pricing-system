@@ -107,7 +107,9 @@ export async function buildApp(opts: {
   registerGuard(app, deps.db, deps.tokens, opts.config);
   route(app, 'GET', '/health', { auth: 'public' }, async () => ({ ok: true }));
   // What the screens need to know before anyone signs in. Nothing here is secret.
-  route(app, 'GET', '/v1/config', { auth: 'public' }, async () => ({
+  route(app, 'GET', '/v1/config', { auth: 'public' }, async (req) => ({
+    // 'staff' or 'client' when the two sides have their own addresses; 'both' when they share one.
+    area: req.area,
     emailEnabled: deps.mailer.enabled,
     timezone: opts.config.APP_TIMEZONE,
     supportContact: opts.config.SUPPORT_CONTACT ?? null,

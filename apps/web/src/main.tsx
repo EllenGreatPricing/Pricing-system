@@ -7,14 +7,14 @@ import { useMe, type ClientMe, type Scope } from './lib/scope';
 import { BandSlotProvider, Loading, PageBand, ToastProvider } from './components/ui';
 import { BrandMark } from './components/Brand';
 import { ConfirmProvider } from './components/Confirm';
-import { supportText, useAppConfig } from './lib/config';
+import { loginPath, supportText, useAppConfig } from './lib/config';
 import { setSectionTitle } from './lib/title';
 import { UnsavedGuard } from './lib/unsaved';
 import '@fontsource-variable/hanken-grotesk';
 import '@fontsource-variable/newsreader/opsz.css';
 import './styles.css';
 
-import { Login } from './pages/public/Login';
+import { ClientLogin, StaffLogin } from './pages/public/Login';
 import { BusinessWorkspace, useWorkspace } from './pages/staff/BusinessWorkspace';
 
 // Each area loads when it is first opened, so an owner on a phone never downloads the staff console.
@@ -105,7 +105,24 @@ function Root() {
 
 function Home() {
   const kind = useSessionKind();
-  return <Navigate to={kind === 'staff' ? '/staff' : kind === 'client' ? '/portal' : '/login'} replace />;
+  const config = useAppConfig();
+  if (kind) return <Navigate to={kind === 'staff' ? '/staff' : '/portal'} replace />;
+  if (!config.data && !config.error) return <div className="main"><Loading /></div>;
+  // The staff address opens on the staff sign-in; every other address on the business one.
+  return <Navigate to={loginPath(config.data?.area === 'staff' ? 'staff' : 'client')} replace />;
+}
+
+/**
+ * Keeps each side on its own address. When staff and clients have separate addresses, a page
+ * for the other side is not offered here: the visitor is sent to this address's own sign-in.
+ * The API refuses the other side's requests at this address too; this only keeps the screens tidy.
+ */
+function OnlyFor({ side, children }: { side: 'staff' | 'client'; children: React.ReactNode }) {
+  const config = useAppConfig();
+  if (!config.data && !config.error) return <div className="main"><Loading /></div>;
+  const area = config.data?.area ?? 'both';
+  if (area !== 'both' && area !== side) return <Navigate to={loginPath(area)} replace />;
+  return <>{children}</>;
 }
 
 /** Mounts a costing view inside the staff business workspace. */
@@ -134,12 +151,13 @@ function Client({ view, title, sub }: { view: (scope: Scope, params: Record<stri
 const t = (title: string) => ({ title });
 const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteError />, children: [
   { path: '/', element: <Home /> },
-  { path: '/login', element: <Login />, handle: t('Sign in') },
+  { path: '/login', element: <OnlyFor side="client"><ClientLogin /></OnlyFor>, handle: t('Sign in') },
+  { path: '/staff/login', element: <OnlyFor side="staff"><StaffLogin /></OnlyFor>, handle: t('Staff sign in') },
   { path: '/reset-password', element: <ResetPassword />, handle: t('Set your password') },
-  { path: '/onboarding', element: <PublicFrame><Onboarding /></PublicFrame>, handle: t('Onboarding') },
+  { path: '/onboarding', element: <OnlyFor side="client"><PublicFrame><Onboarding /></PublicFrame></OnlyFor>, handle: t('Onboarding') },
   {
     path: '/staff',
-    element: <StaffLayout />,
+    element: <OnlyFor side="staff"><StaffLayout /></OnlyFor>,
     children: [
       { index: true, element: <Businesses />, handle: t('Businesses') },
       { path: 'team', element: <Team />, handle: t('Team') },
@@ -164,7 +182,7 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteErr
   },
   {
     path: '/portal',
-    element: <PortalLayout />,
+    element: <OnlyFor side="client"><PortalLayout /></OnlyFor>,
     children: [
       { index: true, element: <PortalHome />, handle: t('Home') },
       { path: 'ingredients', element: <Client title="Ingredients" sub="What you buy and what each unit costs. Update prices from your latest purchases." view={(s) => <IngredientsView scope={s} />} />, handle: t('Ingredients') },

@@ -39,6 +39,10 @@ services:
         sync: false
       - key: API_BASE_URL
         sync: false
+      # Optional: the staff console's own address (e.g. https://staff.ellengreat.com). When set, staff are served
+      # only there and clients only at APP_BASE_URL. Add both as custom domains first (docs/render.md).
+      - key: STAFF_BASE_URL
+        sync: false
       - key: STORAGE_DRIVER
         value: supabase
       - key: SUPABASE_URL

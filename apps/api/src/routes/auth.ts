@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { staffBaseUrl } from '../lib/area';
 import type { AppDeps } from '../app';
 import type { FastifyInstance } from 'fastify';
 import { requireStaff, route } from '../guard';
@@ -13,7 +14,7 @@ import { audit } from '../lib/audit';
 import { randomToken, sha256 } from '../lib/crypto';
 import { parse } from '../lib/validate';
 import { notifyStaff, sendEmail } from '../lib/notify';
-import { AppError, unauthorized } from '../errors';
+import { AppError, notFound, unauthorized } from '../errors';
 
 const credentials = z.object({ email: z.string().email().max(320), password: z.string().min(1).max(200) });
 const PUBLIC = { auth: 'public' } as const;
@@ -275,6 +276,8 @@ export function authRoutes(app: FastifyInstance, deps: AppDeps) {
   // ── Password reset (both account types) ─────────────────────────────
   route(app, 'POST', '/v1/auth/password/forgot', PUBLIC, async (req, reply) => {
     const body = parse(z.object({ email: z.string().email(), accountType: z.enum(['staff', 'client']) }), req.body);
+    // Each side resets its own passwords, at its own address.
+    if (req.area !== 'both' && req.area !== body.accountType) throw notFound('Page');
     await anon(async (q) => {
       const acct =
         body.accountType === 'staff'
@@ -287,7 +290,7 @@ export function authRoutes(app: FastifyInstance, deps: AppDeps) {
         to: body.email,
         template: 'password_reset',
         subject: 'Reset your password',
-        text: `Reset your password: ${config.APP_BASE_URL}/reset-password?token=${token} (valid for 1 hour)`,
+        text: `Reset your password: ${body.accountType === 'staff' ? staffBaseUrl(config) : config.APP_BASE_URL}/reset-password?token=${token}${body.accountType === 'staff' ? '&for=staff' : ''} (valid for 1 hour)`,
       });
     });
     // Same answer whether or not the account exists. Whether this system sends email at all is not a secret.
@@ -306,9 +309,10 @@ export function authRoutes(app: FastifyInstance, deps: AppDeps) {
       await anon((q) =>
         q.query(
           `UPDATE password_reset_tokens SET used_at = now()
-           WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+           WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() AND account_type = ANY($2::text[])
            RETURNING account_type, account_id`,
-          [sha256(body.token)],
+          // A link opened at the other side's address is not used up: it still works where it belongs.
+          [sha256(body.token), req.area === 'both' ? ['staff', 'client'] : [req.area]],
         ),
       )
     ).rows[0];

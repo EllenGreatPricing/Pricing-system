@@ -3,8 +3,10 @@ import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { Banner, Button, Field, Input } from '../../components/ui';
 import { AuthFrame } from './Login';
+import { loginPath } from '../../lib/config';
 
 const KEY = 'egf.reset-token';
+const FOR_KEY = 'egf.reset-for';
 
 /** Used both for "forgot password" and for setting a first password from an invite or activation email. */
 export function ResetPassword() {
@@ -14,18 +16,23 @@ export function ResetPassword() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  // Staff links carry for=staff, so the page sends them back to the staff sign-in, not the business one.
+  const [forStaff, setForStaff] = useState(false);
 
   // Take the token out of the address bar so it doesn't linger in history or screenshots.
   useEffect(() => {
     const url = new URL(window.location.href);
     const t = url.searchParams.get('token');
     if (t) {
-      try { sessionStorage.setItem(KEY, t); } catch { /* ignore */ }
+      const staff = url.searchParams.get('for') === 'staff';
+      try { sessionStorage.setItem(KEY, t); sessionStorage.setItem(FOR_KEY, staff ? 'staff' : 'client'); } catch { /* ignore */ }
       url.searchParams.delete('token');
+      url.searchParams.delete('for');
       window.history.replaceState(null, '', url.pathname + url.search);
       setToken(t);
+      setForStaff(staff);
     } else {
-      try { setToken(sessionStorage.getItem(KEY)); } catch { setToken(null); }
+      try { setToken(sessionStorage.getItem(KEY)); setForStaff(sessionStorage.getItem(FOR_KEY) === 'staff'); } catch { setToken(null); }
     }
   }, []);
 
@@ -40,7 +47,7 @@ export function ResetPassword() {
     setError(null);
     try {
       await api('/v1/auth/password/reset', { body: { token, password }, auth: false });
-      try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
+      try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(FOR_KEY); } catch { /* ignore */ }
       setDone(true);
     } catch (err) {
       setError(err instanceof ApiError && err.code === 'INVALID_TOKEN' ? 'This link has expired or was already used. Ask for a new one from the sign-in page.' : errorMessage(err));
@@ -55,12 +62,12 @@ export function ResetPassword() {
       {done ? (
         <>
           <Banner tone="ok">Your password is set. You can sign in now.</Banner>
-          <Link className="btn" to="/login">Go to sign in</Link>
+          <Link className="btn" to={loginPath(forStaff ? 'staff' : 'client')}>Go to sign in</Link>
         </>
       ) : !token ? (
         <>
           <Banner tone="warn">This page needs the link from your email. Open the link again, or request a new one from the sign-in page.</Banner>
-          <Link to="/login">Back to sign in</Link>
+          <Link to={loginPath(forStaff ? 'staff' : 'client')}>Back to sign in</Link>
         </>
       ) : (
         <form className="stack" onSubmit={submit}>

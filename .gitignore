@@ -38,4 +38,4 @@ Thumbs.db
 .impeccable/review/
 
 # One-off SQL for the hosted database; not part of the code.
-RUN-IN-SUPABASE.sql
+RUN-IN-SUPABASE*.sql

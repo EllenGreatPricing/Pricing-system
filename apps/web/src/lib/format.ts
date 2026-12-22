@@ -210,3 +210,7 @@ export function minus(a: string | null | undefined, b: string | null | undefined
 
 /** Unit as displayed: litres as "L" so it is never misread as the digit 1. */
 export const unitLabel = (u: string | null | undefined) => (!u ? '' : /^(l|litre|liter|litres|liters)$/i.test(u) ? 'L' : u);
+
+/** The names people see for the internal roles. The Operator role is stored as 'consultant'. */
+const ROLE_LABELS: Record<string, string> = { super_admin: 'Super Admin', admin: 'Admin', consultant: 'Operator' };
+export const roleLabel = (role: string | null | undefined) => (role ? ROLE_LABELS[role] ?? humanize(role) : '—');

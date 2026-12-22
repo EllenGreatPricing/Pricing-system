@@ -255,7 +255,7 @@ function Documents({ docs, businessId, sections }: { docs: Doc[]; businessId: st
     mutationFn: (id: string) => api(`/v1/documents/${id}/delete`, { method: 'POST' }),
     onSuccess: () => { toast('Document removed'); refresh(); },
   });
-  // U7: a removed document can be brought back by the SuperAdmin.
+  // U7: a removed document can be brought back by the Super Admin.
   const restore = useMutation({
     mutationFn: (id: string) => api(`/v1/documents/${id}/restore`, { method: 'POST' }),
     onSuccess: () => { toast('Document restored'); refresh(); },
@@ -359,7 +359,7 @@ function Documents({ docs, businessId, sections }: { docs: Doc[]; businessId: st
                             onClick={async () => {
                               const ok = await confirmStep({
                                 title: `Remove ${d.filename}?`,
-                                body: 'It disappears from this list and from the client’s documents. The SuperAdmin can restore it.',
+                                body: 'It disappears from this list and from the client’s documents. The Super Admin can restore it.',
                                 confirmLabel: 'Remove',
                                 tone: 'danger',
                               });

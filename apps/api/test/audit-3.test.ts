@@ -21,7 +21,7 @@ const B = () => `/v1/businesses/${A.id}`;
 async function onboardingLink(name: string, email: string) {
   const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: name, contactEmail: email } });
   const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
-  return { id: b.body.id as string, headers: { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! } };
+  return { id: b.body.id as string, headers: { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! } };
 }
 
 describe('onboarding sections', () => {

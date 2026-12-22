@@ -26,6 +26,7 @@ export type StaffMe = {
   can_approve_reports: boolean;
   can_assign_consultants: boolean;
   can_manage_workspaces: boolean;
+  can_manage_operators: boolean;
 };
 export type ClientMe = {
   kind: 'client';
@@ -53,4 +54,6 @@ export const can = {
   manageWorkspace: (m: StaffMe) => m.role === 'super_admin' || (m.role === 'admin' && m.can_manage_workspaces),
   editBusiness: (m: StaffMe) => m.role === 'super_admin' || m.role === 'admin',
   superAdmin: (m: StaffMe) => m.role === 'super_admin',
+  /** The Team page: the Super Admin for everyone, an Admin for Operator accounts where permitted. */
+  manageTeam: (m: StaffMe) => m.role === 'super_admin' || (m.role === 'admin' && m.can_manage_operators),
 };

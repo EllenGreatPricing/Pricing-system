@@ -21,5 +21,5 @@ export function useAppConfig() {
   });
 }
 
-/** Who to contact for help, in a sentence: "Ellen Great Consulting (help@…)" or a neutral fallback. */
-export const supportText = (c: AppConfig | undefined) => c?.supportContact || 'your Ellen Great Consulting contact';
+/** Who to contact for help, in a sentence: "Ellen Great (help@…)" or a neutral fallback. */
+export const supportText = (c: AppConfig | undefined) => c?.supportContact || 'your Ellen Great contact';

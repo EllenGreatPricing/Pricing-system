@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import { can, useMe, type StaffMe } from '../../lib/scope';
 import { dateTime } from '../../lib/format';
 import { Button, Empty, ErrorBanner, Loading, PageBand, Panel } from '../../components/ui';
 
@@ -18,6 +19,11 @@ const EVENTS: Record<string, string> = {
   licence_expiring: 'Client access expiring',
   licence_expired: 'Client access expired',
   account_locked: 'Account locked after failed sign-ins',
+  staff_account_created: 'New team member added',
+  staff_role_changed: 'Role changed',
+  staff_permissions_changed: 'Permissions changed',
+  staff_deactivated: 'Account deactivated',
+  staff_reactivated: 'Account reactivated',
 };
 
 /** Where each event is dealt with. */
@@ -44,6 +50,7 @@ function detail(n: Note): string | null {
   if ((n.event === 'information_submitted' || n.event === 'correction_submitted') && p.section) return String(p.sectionTitle ?? p.section).replace(/_/g, ' ');
   if ((n.event === 'licence_expiring' || n.event === 'licence_expired') && p.expiresOn) return `Licence ends ${p.expiresOn}`;
   if (n.event === 'account_locked' && p.email) return p.email;
+  if (n.event.startsWith('staff_') && p.summary) return p.summary;
   if (p.title) return p.title;
   return null;
 }
@@ -51,6 +58,9 @@ function detail(n: Note): string | null {
 /** Fix list M9: what has happened that needs this staff member's attention. */
 export function Notifications() {
   const qc = useQueryClient();
+  const me = useMe<StaffMe>();
+  // Account changes open the Team page for those who manage it; for the person concerned they are information only.
+  const teamLink = me.data && can.manageTeam(me.data) ? '/staff/team' : null;
   const list = useQuery({ queryKey: [...notificationsKey, 'list'], queryFn: () => api<{ items: Note[]; unread: number }>('/v1/notifications?limit=100') });
   const refresh = () => qc.invalidateQueries({ queryKey: notificationsKey });
   const read = useMutation({ mutationFn: (id: string) => api(`/v1/notifications/${id}/read`, { method: 'POST' }), onSuccess: refresh });
@@ -60,7 +70,7 @@ export function Notifications() {
     <div className="stack">
       <PageBand
         title="Notifications"
-        sub="Submissions, uploads, reports waiting for review and licences about to end, for the businesses you work on."
+        sub="Submissions, uploads, reports waiting for review and licences about to end, for the businesses you work on, and changes to team accounts that concern you."
         actions={!!list.data?.unread && <Button variant="secondary" busy={readAll.isPending} onClick={() => readAll.mutate()}>Mark all as read</Button>}
       />
       <Panel flush>
@@ -69,7 +79,7 @@ export function Notifications() {
         ) : (
           <div className="list-rows">
             {list.data.items.map((n) => {
-              const to = n.business_id ? `/staff/businesses/${n.business_id}${WHERE[n.event] ? `/${WHERE[n.event]}` : ''}` : n.event === 'account_locked' ? '/staff/team' : null;
+              const to = n.business_id ? `/staff/businesses/${n.business_id}${WHERE[n.event] ? `/${WHERE[n.event]}` : ''}` : n.event === 'account_locked' || n.event.startsWith('staff_') ? teamLink : null;
               const d = detail(n);
               return (
                 <div key={n.id} className="list-row" style={{ background: n.read_at ? undefined : 'var(--ok-wash)' }}>

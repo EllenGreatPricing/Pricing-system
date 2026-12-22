@@ -63,19 +63,19 @@ export function Businesses() {
           <div className="table-wrap">
             <table className="table cards">
               <thead>
-                <tr><th>Business</th><th>Client</th><th>Consultant</th><th>Engagement</th><th>Workspace</th><th>Licence</th><th>Last change</th></tr>
+                <tr><th>Business</th><th>Client</th><th>Operator</th><th>Engagement</th><th>Workspace</th><th>Licence</th><th>Last change</th></tr>
               </thead>
               <tbody>
                 {list.data.items.map((b) => (
                   <tr key={b.id} className="clickable" onClick={() => navigate(`/staff/businesses/${b.id}`)}>
                     <td><a href={`/staff/businesses/${b.id}`} onClick={(e) => e.preventDefault()} style={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}>{b.business_name}</a></td>
                     <td data-label="Client">{b.client_name}</td>
-                    <td data-label="Consultant">
+                    <td data-label="Operator">
                       {/* F5: a deactivated consultant leaves the business without anyone working on it. */}
                       {!b.assigned_consultant_id ? (
                         <span className="muted">Not assigned</span>
                       ) : b.consultant_active === false ? (
-                        <Status value="warning" label="No active consultant" />
+                        <Status value="warning" label="No active operator" />
                       ) : (
                         b.consultant_name
                       )}

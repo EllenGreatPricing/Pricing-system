@@ -19,7 +19,7 @@ export function BrandMark({ className }: { className?: string }) {
 
 export function BrandLink({ to, product }: { to: string; product?: string }) {
   return (
-    <Link to={to} className="brand" aria-label="Ellen Great Consulting, home">
+    <Link to={to} className="brand" aria-label="Ellen Great, home">
       <BrandMark />
       <span className="brand-text">
         <span className="brand-name">Ellen Great</span>

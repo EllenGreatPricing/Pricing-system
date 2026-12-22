@@ -38,7 +38,9 @@ const typeOf = (file: File) => TYPE_BY_EXT[file.name.split('.').pop()?.toLowerCa
 function useOnboardingToken(): string | null {
   return useMemo(() => {
     const url = new URL(window.location.href);
-    const fromUrl = url.searchParams.get('token');
+    // New links carry the token in the path (/onboard/<token>); older ones as ?token=.
+    const inPath = /^\/onboard\/([\w-]{20,})\/?$/.exec(url.pathname)?.[1] ?? null;
+    const fromUrl = inPath ?? url.searchParams.get('token');
     if (fromUrl) {
       try {
         sessionStorage.setItem(TOKEN_KEY, fromUrl);
@@ -46,7 +48,7 @@ function useOnboardingToken(): string | null {
         /* storage blocked: keep using the in-memory value */
       }
       url.searchParams.delete('token');
-      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      window.history.replaceState(null, '', (inPath ? '/onboard' : url.pathname) + url.search + url.hash);
       return fromUrl;
     }
     try {
@@ -385,7 +387,7 @@ function LinkProblem({ reason }: { reason: 'missing' | 'invalid' | 'closed' }) {
     }
   }, [reason]);
   const text = {
-    missing: 'This page needs the onboarding link from your email. Open the link from the email again, or ask your consultant to send a new one.',
+    missing: 'Each business has its own onboarding link. Open the link Ellen Great sent you, or ask your consultant to send a new one.',
     invalid: 'This onboarding link has expired or been replaced by a newer one. Ask your consultant to send you a new link.',
     closed: 'Onboarding for this business is finished and your workspace is open. Sign in with the email and password you set up instead.',
   }[reason];
@@ -393,7 +395,7 @@ function LinkProblem({ reason }: { reason: 'missing' | 'invalid' | 'closed' }) {
     <div className="public-wrap">
       <div className="panel">
         <div className="panel-body stack">
-          <h1>{reason === 'closed' ? 'Onboarding is complete' : 'This link does not work'}</h1>
+          <h1>{reason === 'closed' ? 'Onboarding is complete' : reason === 'missing' ? 'Open your onboarding link' : 'This link does not work'}</h1>
           <p style={{ maxWidth: '60ch' }}>{text}</p>
           {reason === 'closed' && (
             <div><a className="btn" href="/login">Go to sign in</a></div>

@@ -22,12 +22,13 @@ export async function sendEmail(
 
 /**
  * Who an in-app notification goes to (spec 1.16, fix list M9).
- * team: the business's assigned consultant and the Admins authorised for it.
+ * team: the business's assigned Operator and the Admins who follow it (business_access).
  * approvers: staff who may approve reports and can see the business.
- * super_admin: every SuperAdmin.
+ * super_admin: every Super Admin.
+ * operator_managers: Admins the Super Admin lets create and manage Operator accounts.
  * A 'team' notification that finds nobody (no one assigned yet) goes to the SuperAdmins instead.
  */
-export type Audience = 'team' | 'approvers' | 'super_admin' | { staffIds: string[] };
+export type Audience = 'team' | 'approvers' | 'super_admin' | 'operator_managers' | { staffIds: string[] };
 
 /** The events of spec 1.16 that staff see in their notification list. */
 export const STAFF_EVENTS = {
@@ -43,6 +44,12 @@ export const STAFF_EVENTS = {
   licence_expiring: 'Client access expiring',
   licence_expired: 'Client access expired',
   account_locked: 'Account locked after failed sign-ins',
+  // Development task 01, section 6: changes to internal user accounts.
+  staff_account_created: 'New team member added',
+  staff_role_changed: 'Role changed',
+  staff_permissions_changed: 'Permissions changed',
+  staff_deactivated: 'Account deactivated',
+  staff_reactivated: 'Account reactivated',
 } as const;
 export type StaffEvent = keyof typeof STAFF_EVENTS;
 
@@ -59,6 +66,7 @@ export async function notifyStaff(
   const params: unknown[] = [e.businessId];
   for (const a of e.audience) {
     if (a === 'super_admin') conditions.push(`s.role = 'super_admin'`);
+    else if (a === 'operator_managers') conditions.push(`(s.role = 'admin' AND s.can_manage_operators)`);
     else if (a === 'team' && e.businessId) {
       conditions.push(`s.id = (SELECT assigned_consultant_id FROM businesses WHERE id = $1)`);
       conditions.push(`(s.role = 'admin' AND EXISTS (SELECT 1 FROM business_access x WHERE x.business_id = $1 AND x.staff_id = s.id))`);

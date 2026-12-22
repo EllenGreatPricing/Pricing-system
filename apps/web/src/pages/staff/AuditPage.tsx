@@ -44,7 +44,7 @@ export function AuditPage() {
 
   const scopeNote =
     me.data?.role === 'super_admin' ? 'Every recorded action across the system.'
-      : me.data?.role === 'admin' ? 'Actions on the businesses you are authorised for, plus your own.'
+      : me.data?.role === 'admin' ? 'Actions on every business, plus your own.'
         : 'Your own actions.';
 
   return (

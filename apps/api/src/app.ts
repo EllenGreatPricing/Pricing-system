@@ -20,6 +20,7 @@ import { auditRoutes } from './routes/audit';
 import { meRoutes } from './routes/me';
 import { costingRoutes } from './routes/costing';
 import { webAppServer } from './web';
+import { brandedAddressRedirect } from './lib/area';
 import { analysisRoutes } from './routes/analysis';
 import { notificationRoutes } from './routes/notifications';
 import { schemaChecker } from './db/schema-check';
@@ -105,7 +106,13 @@ export async function buildApp(opts: {
   });
 
   const web = opts.config.WEB_DIST ? webAppServer(opts.config.WEB_DIST) : null;
+  // In production, a page opened at the hosting platform's own address moves to the branded one.
+  const branded = opts.config.NODE_ENV === 'production' ? brandedAddressRedirect(opts.config) : null;
   app.setNotFoundHandler(async (req, reply) => {
+    if (web && branded && (req.method === 'GET' || req.method === 'HEAD')) {
+      const to = branded(req.host, req.url);
+      if (to) return reply.code(302).header('cache-control', 'no-store').header('location', to).send();
+    }
     if (web && (await web(req, reply))) return reply;
     return reply.code(404).send({ code: 'NOT_FOUND', message: 'Not found' });
   });

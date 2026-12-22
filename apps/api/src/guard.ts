@@ -8,13 +8,13 @@ import { sha256 } from './lib/crypto';
 import { areaResolver, type Area } from './lib/area';
 import { AppError, forbidden, notFound, unauthorized } from './errors';
 
-export type StaffPerm = 'can_approve_reports' | 'can_assign_consultants' | 'can_manage_workspaces';
+export type StaffPerm = 'can_approve_reports' | 'can_assign_consultants' | 'can_manage_workspaces' | 'can_manage_operators';
 
 /**
  * Every route declares this. A route without it is refused (fail closed).
  * - auth: who may call it at all.
  * - roles: staff roles allowed (default: all staff roles).
- * - perm: extra flag an Admin needs; the SuperAdmin always passes; consultants never do.
+ * - perm: extra flag an Admin needs; the Super Admin always passes; Operators (role 'consultant') hold only report approval.
  * - business: route param that identifies the tenant, directly (no entity) or via an entity table.
  * - clientGate: what workspace/licence state a client needs ('none' | 'read' | 'write').
  */
@@ -151,7 +151,7 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
       const s = (
         await anon((q) =>
           q.query(
-            `SELECT id, email, role, status, can_approve_reports, can_assign_consultants, can_manage_workspaces
+            `SELECT id, email, role, status, can_approve_reports, can_assign_consultants, can_manage_workspaces, can_manage_operators
              FROM staff_accounts WHERE id = $1`,
             [claims.sub],
           ),
@@ -167,6 +167,7 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
           can_approve_reports: s.can_approve_reports,
           can_assign_consultants: s.can_assign_consultants,
           can_manage_workspaces: s.can_manage_workspaces,
+          can_manage_operators: s.can_manage_operators,
         },
       };
     }

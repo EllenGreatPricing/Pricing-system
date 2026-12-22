@@ -33,10 +33,10 @@ Business tables carry `business_id`, `created_at`, `updated_at`, `created_by` an
 
 | Table | Purpose |
 |---|---|
-| `staff_accounts` | Staff with role (`super_admin`, `admin`, `consultant`) and three permission flags. One active SuperAdmin, enforced by a unique index and a trigger. |
+| `staff_accounts` | Staff with role (`super_admin`, `admin`, and `consultant`, shown to people as Operator) and four permission flags. One active SuperAdmin, enforced by a unique index and a trigger. |
 | `staff_recovery_codes` | Hashed one-time codes for signing in without the authenticator. |
 | `businesses` | The tenant. Holds the engagement status (the twelve of specification 1.8), workspace status and licence status as three separate states. |
-| `business_access` | Which Admins may work on which business. Consultants are assigned through `businesses.assigned_consultant_id`. |
+| `business_access` | Which Admins follow a business and receive its notifications (every Admin can open every business since migration 021). Consultants are assigned through `businesses.assigned_consultant_id`. |
 | `client_accounts` | One sign-in per business (unique `business_id`). |
 | `licences` | Start, end, status and a history of every change. |
 | `refresh_tokens`, `password_reset_tokens` | Hashed tokens only. |

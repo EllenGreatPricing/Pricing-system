@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Bell, Building2, History, Users } from 'lucide-react';
 import { useUnreadCount } from './Notifications';
 import { api, endSession, useSessionKind } from '../../lib/api';
-import { humanize } from '../../lib/format';
+import { roleLabel } from '../../lib/format';
 import { can, useMe, type StaffMe } from '../../lib/scope';
 import { ErrorBanner, Loading } from '../../components/ui';
 import { AppShell, type NavSection } from '../../components/AppShell';
@@ -56,7 +56,7 @@ export function StaffLayout() {
     {
       items: [
         { to: '/staff', label: 'Businesses', icon: Building2, end: true },
-        ...(can.superAdmin(me.data) ? [{ to: '/staff/team', label: 'Team', icon: Users }] : []),
+        ...(can.manageTeam(me.data) ? [{ to: '/staff/team', label: 'Team', icon: Users }] : []),
         { to: '/staff/notifications', label: unread.data ? `Notifications (${unread.data})` : 'Notifications', short: 'Alerts', icon: Bell },
         { to: '/staff/audit', label: 'Activity log', short: 'Activity', icon: History },
       ],
@@ -73,9 +73,9 @@ export function StaffLayout() {
   return (
     <AppShell
       home="/staff"
-      product="Costing console"
+      product="Staff"
       context={current}
-      account={{ name: me.data.full_name, detail: humanize(me.data.role) }}
+      account={{ name: me.data.full_name, detail: roleLabel(me.data.role) }}
       sections={sections}
       onSignOut={signOut}
     >

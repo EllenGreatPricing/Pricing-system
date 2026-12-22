@@ -29,7 +29,7 @@ const schema = z.object({
   // Server-side secret key (sb_secret_... or the legacy service_role key). Never sent to the browser.
   SUPABASE_SECRET_KEY: z.string().min(20).optional(),
   SUPABASE_STORAGE_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/).default('egf-private'),
-  TOTP_ISSUER: z.string().default('Ellen Great Food Costing'),
+  TOTP_ISSUER: z.string().default('Ellen Great'),
   // Dates such as licence start and expiry are judged in this zone (spec 1.17).
   APP_TIMEZONE: z.string().default('Africa/Lagos'),
   // Requests per minute per IP on sign-in, password and onboarding-link routes.
@@ -43,7 +43,7 @@ const schema = z.object({
   SMTP_SECURE: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASSWORD: z.string().optional(),
-  // The sender, for example: Ellen Great Consulting <no-reply@example.com>
+  // The sender, for example: Ellen Great <no-reply@example.com>
   MAIL_FROM: z.string().optional(),
   // How many proxies sit in front of the API (1 on Render), or their addresses separated by commas.
   // Unset or "false": none, so the caller's address is the connection's own and X-Forwarded-For is ignored.

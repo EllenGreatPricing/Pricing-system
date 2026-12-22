@@ -15,7 +15,7 @@ export function AuthFrame({ children }: { children: React.ReactNode }) {
       <div className="auth-side">
         <div className="auth-brand">
           <BrandMark />
-          <div><strong>Ellen Great Consulting</strong><span>Food costing and menu pricing</span></div>
+          <div><strong>Ellen Great</strong><span>Food costing and menu pricing</span></div>
         </div>
         <p className="auth-line">Know what it costs.<br /> Know what to charge.<br /> Know what makes money.</p>
       </div>
@@ -110,7 +110,7 @@ function SignIn({ kind }: { kind: Kind }) {
         {sent ? (
           emailOff ? (
             // U1: never claim an email went out when this system is not sending any.
-            <Banner tone="warn">This system is not sending email at the moment, so no reset link could be sent. Ask {kind === 'staff' ? 'the SuperAdmin' : 'your consultant'} for a new set-password link.</Banner>
+            <Banner tone="warn">This system is not sending email at the moment, so no reset link could be sent. Ask {kind === 'staff' ? 'the Super Admin' : 'your consultant'} for a new set-password link.</Banner>
           ) : (
             <Banner tone="ok">If an account uses {email}, we’ve sent it a link to set a new password. The link works for one hour.</Banner>
           )
@@ -169,7 +169,7 @@ function SignIn({ kind }: { kind: Kind }) {
   return (
     <AuthFrame>
       <h2>{kind === 'staff' ? 'Staff sign in' : 'Sign in to your business'}</h2>
-      <p className="muted">{kind === 'staff' ? 'For Ellen Great Consulting staff. You will need your authenticator app.' : 'For business owners with an Ellen Great workspace.'}</p>
+      <p className="muted">{kind === 'staff' ? 'For the Ellen Great team. You will need your authenticator app.' : 'For business owners with an Ellen Great workspace.'}</p>
       <form className="stack" onSubmit={submitPassword}>
         <Field label="Email"><Input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         <Field label="Password"><Input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>

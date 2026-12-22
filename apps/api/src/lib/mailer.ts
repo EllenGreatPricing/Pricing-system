@@ -82,7 +82,7 @@ export class SmtpMailer implements Mailer {
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 /** Every email says where to get help, since nobody reads the sending address. */
 export const footer = (support: string | undefined) =>
-  `\n\n--\nEllen Great Consulting. This address does not receive replies. ${support ? `For help, contact ${support}.` : 'For help, contact your Ellen Great Consulting consultant.'}`;
+  `\n\n--\nEllen Great. This address does not receive replies. ${support ? `For help, contact ${support}.` : 'For help, contact your Ellen Great consultant.'}`;
 
 export function createMailer(cfg: Config, log: { info(m: string): void; error(o: unknown, m: string): void }): Mailer {
   if (cfg.MAIL_DRIVER === 'smtp') {

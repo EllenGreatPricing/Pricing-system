@@ -154,7 +154,10 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteErr
   { path: '/login', element: <OnlyFor side="client"><ClientLogin /></OnlyFor>, handle: t('Sign in') },
   { path: '/staff/login', element: <OnlyFor side="staff"><StaffLogin /></OnlyFor>, handle: t('Staff sign in') },
   { path: '/reset-password', element: <ResetPassword />, handle: t('Set your password') },
-  { path: '/onboarding', element: <OnlyFor side="client"><PublicFrame><Onboarding /></PublicFrame></OnlyFor>, handle: t('Onboarding') },
+  // Each business gets its own link, <address>/onboard/<token>. The older /onboarding?token= links still open.
+  ...['/onboard', '/onboard/:token', '/onboarding'].map((path) => (
+    { path, element: <OnlyFor side="client"><PublicFrame><Onboarding /></PublicFrame></OnlyFor>, handle: t('Onboarding') }
+  )),
   {
     path: '/staff',
     element: <OnlyFor side="staff"><StaffLayout /></OnlyFor>,

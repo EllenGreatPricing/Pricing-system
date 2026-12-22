@@ -166,7 +166,7 @@ function People({ b }: { b: Business }) {
     mutationFn: () =>
       api(`/v1/businesses/${b.id}/assignment`, {
         method: 'PUT',
-        // adminIds is the complete list: an Admin left out loses access to this business.
+        // adminIds is the complete list: an Admin left out stops getting this business's notifications.
         body: { consultantId: consultant || null, ...(superAdmin && adminsChanged ? { adminIds: admins } : {}) },
       }),
     onSuccess: () => {
@@ -179,18 +179,19 @@ function People({ b }: { b: Business }) {
     <Panel title="People" actions={mayAssign && dirty && <Button size="small" busy={save.isPending} onClick={() => save.mutate()}>Save assignment</Button>}>
       <div className="stack">
         {mayAssign ? (
-          <Field label="Consultant" hint="The consultant can see and work on this business only once assigned.">
+          <Field label="Operator" hint="The operator can see and work on this business only once assigned.">
             <Select value={consultant} onChange={(e) => setConsultant(e.target.value)}>
               <option value="">Not assigned</option>
               {consultants.map((c) => <option key={c.id} value={c.id}>{c.full_name}</option>)}
             </Select>
           </Field>
         ) : (
-          <dl className="kv"><dt>Consultant</dt><dd>{name(b.assigned_consultant_id)}</dd></dl>
+          <dl className="kv"><dt>Operator</dt><dd>{name(b.assigned_consultant_id)}</dd></dl>
         )}
         {superAdmin ? (
           <fieldset style={{ border: 0, padding: 0, margin: 0 }} className="stack-sm">
-            <legend className="small" style={{ fontWeight: 600, color: 'var(--ink-2)', marginBottom: 4 }}>Admins who can work on this business</legend>
+            <legend className="small" style={{ fontWeight: 600, color: 'var(--ink-2)', marginBottom: 4 }}>Admins who follow this business</legend>
+            <span className="muted small">Every Admin can open every business. The Admins ticked here also get this business’s notifications.</span>
             {adminList.length === 0 && <span className="muted small">No Admin accounts yet.</span>}
             {adminList.map((a) => (
               <label key={a.id} className="check">
@@ -200,13 +201,13 @@ function People({ b }: { b: Business }) {
                   onChange={(e) => setAdmins(e.target.checked ? [...admins, a.id] : admins.filter((x) => x !== a.id))}
                 />
                 {a.full_name}
-                {b.adminIds.includes(a.id) && admins.includes(a.id) && <span className="muted small">authorised</span>}
+                {b.adminIds.includes(a.id) && admins.includes(a.id) && <span className="muted small">following</span>}
               </label>
             ))}
-            {removed.length > 0 && <span className="small" style={{ color: 'var(--warn)' }}>{removed.map(name).join(', ')} will lose access to this business when you save.</span>}
+            {removed.length > 0 && <span className="small" style={{ color: 'var(--warn)' }}>{removed.map(name).join(', ')} will stop getting this business’s notifications when you save.</span>}
           </fieldset>
         ) : (
-          <dl className="kv"><dt>Admins</dt><dd>{b.adminIds.length ? b.adminIds.map(name).join(', ') : 'None'}</dd></dl>
+          <dl className="kv"><dt>Admins following</dt><dd>{b.adminIds.length ? b.adminIds.map(name).join(', ') : 'None'}</dd></dl>
         )}
         {b.clientAccount && (
           <dl className="kv">
@@ -254,14 +255,14 @@ function Workspace({ b }: { b: Business }) {
     } as Record<string, Action[]>
   )[b.workspace_status] ?? [];
   if (b.workspace_status !== 'archived') {
-    actions.push({ key: 'archive', label: 'Archive', variant: 'danger', confirm: 'The client loses access. All data is kept and can be restored by the SuperAdmin.', allowed: sup });
+    actions.push({ key: 'archive', label: 'Archive', variant: 'danger', confirm: 'The client loses access. All data is kept and can be restored by the Super Admin.', allowed: sup });
   }
 
   const run = useMutation({
     mutationFn: (key: string) =>
       api<Partial<LinkResult>>(`/v1/businesses/${b.id}/${key}`, {
         method: 'POST',
-        // F4: with no licence yet, the SuperAdmin sets one as part of activating.
+        // F4: with no licence yet, the Super Admin sets one as part of activating.
         body: key === 'activate' && needsLicence && sup ? { licence } : undefined,
       }),
     onSuccess: (r, key) => {
@@ -304,7 +305,7 @@ function Workspace({ b }: { b: Business }) {
               </div>
             </>
           ) : (
-            <Banner tone="warn">This business has no licence yet, so the client could only read. Ask the SuperAdmin to set the licence, then activate.</Banner>
+            <Banner tone="warn">This business has no licence yet, so the client could only read. Ask the Super Admin to set the licence, then activate.</Banner>
           ))}
           {run.error && <Banner tone="error">{errorMessage(run.error)}</Banner>}
         </div>

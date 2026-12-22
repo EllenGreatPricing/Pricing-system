@@ -57,7 +57,7 @@ const biz = await call('POST', '/v1/businesses', { token: t, body: { clientName:
 const B = `/v1/businesses/${biz.id}`;
 await call('PUT', `${B}/assignment`, { token: t, body: { consultantId } });
 const link = await call('POST', `${B}/onboarding-link`, { token: t });
-const onb = { 'x-onboarding-token': new URL(link.url).searchParams.get('token')! };
+const onb = { 'x-onboarding-token': link.url.split('/onboard/')[1]! };
 const payloads: Record<string, unknown> = {
   business_profile: { tradingName: 'Mama Put Kitchen', address: '14 Allen Avenue, Ikeja, Lagos', businessType: 'Restaurant', openingHours: '8am to 9pm, Monday to Saturday', staffCount: '9' },
   menu_products: { products: [{ name: 'Jollof rice with chicken', category: 'Mains', portionSize: '1 plate', currentPrice: '4500' }, { name: 'Suya platter', category: 'Grill', portionSize: '300 g', currentPrice: '6000' }, { name: 'Goat meat pepper soup', category: 'Soups', portionSize: '1 bowl', currentPrice: '3500' }] },
@@ -141,9 +141,9 @@ await call('POST', `/v1/reports/${rep.id}/release`, { token: t });
 console.log(`
 Demo data ready.
 
-Staff (SuperAdmin):  ${OWNER} / ${PASSWORD}
+Staff (Super Admin):  ${OWNER} / ${PASSWORD}
   Two-step key for your authenticator app: ${secret}
-Consultant:          tunde@ellengreat.test / ${PASSWORD} (enrols two-step at first sign-in)
+Operator:            tunde@ellengreat.test / ${PASSWORD} (enrols two-step at first sign-in)
 Client:              ${CLIENT} / ${PASSWORD}
 `);
 await app.close();

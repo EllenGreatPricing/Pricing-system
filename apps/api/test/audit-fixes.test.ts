@@ -150,12 +150,13 @@ describe('security defects', () => {
     expect((await h.call('POST', '/v1/auth/client/login', { body: { email: C.email, password: PASSWORD } })).status).toBe(200);
   });
 
-  it('an Admin left out of the list loses access to the business', async () => {
+  // Since 22 Dec 2026 the list decides who follows a business (its notifications), not who can open it.
+  it('an Admin left out of the list keeps access to the business', async () => {
     const admin = await h.createStaff('admin', 'revoke@staff.test');
     await h.call('PUT', `/v1/businesses/${A.id}/assignment`, { token: h.superToken, body: { consultantId: null, adminIds: [admin.id] } });
     expect((await h.call('GET', `/v1/businesses/${A.id}`, { token: admin.token })).status).toBe(200);
     await h.call('PUT', `/v1/businesses/${A.id}/assignment`, { token: h.superToken, body: { consultantId: null, adminIds: [] } });
-    expect((await h.call('GET', `/v1/businesses/${A.id}`, { token: admin.token })).status).toBe(404);
+    expect((await h.call('GET', `/v1/businesses/${A.id}`, { token: admin.token })).status).toBe(200);
   });
 });
 
@@ -564,7 +565,7 @@ describe('onboarding import', () => {
     const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Imp', businessName: 'Import Kitchen', contactEmail: 'import@client.test' } });
     const id = b.body.id as string;
     const link = await h.call('POST', `/v1/businesses/${id}/onboarding-link`, { token: h.superToken });
-    const tok = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+    const tok = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
     const put = (section: string, payload: object) => h.call('PUT', `/v1/onboarding/submissions/${section}`, { headers: tok, body: { payload, submit: true } });
     await put('business_profile', { tradingName: 'Import Kitchen', address: '1 Marina, Lagos', businessType: 'Restaurant' });
     await put('menu_products', { products: [{ name: 'Jollof rice', category: 'Mains', portionSize: '1 plate', currentPrice: '2500' }] });

@@ -142,7 +142,7 @@ describe('costing', () => {
 describe('email from a no-reply address', () => {
   it('ends every email with where to get help', () => {
     expect(footer('pricing@ellengreat.com')).toContain('This address does not receive replies. For help, contact pricing@ellengreat.com.');
-    expect(footer(undefined)).toContain('contact your Ellen Great Consulting consultant');
+    expect(footer(undefined)).toContain('contact your Ellen Great consultant');
   });
 });
 

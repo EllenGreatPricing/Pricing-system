@@ -15,7 +15,7 @@ export function meRoutes(app: FastifyInstance, { storage, queue, config }: AppDe
       return req.tx(async (q) => {
         const s = (
           await q.query(
-            `SELECT id, email, full_name, role, can_approve_reports, can_assign_consultants, can_manage_workspaces, totp_enabled
+            `SELECT id, email, full_name, role, can_approve_reports, can_assign_consultants, can_manage_workspaces, can_manage_operators, totp_enabled
              FROM staff_accounts WHERE id = $1`,
             [a.id],
           )

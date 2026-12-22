@@ -77,7 +77,7 @@ describe('H1: email', () => {
     const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Mail Owner', businessName: 'Mail Test', contactEmail: 'mail@client.test' } });
     const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
     expect(link.body.emailDelivered).toBe(false);
-    expect(link.body.url).toContain('/onboarding?token=');
+    expect(link.body.url).toContain('/onboard/');
     const rows = (await h.db.transaction((q) => q.query(`SELECT status, sent_at FROM notifications WHERE business_id = '${b.body.id}' AND template = 'onboarding_link'`))).rows;
     expect(rows).toEqual([{ status: 'skipped', sent_at: null }]);
     const forgot = await h.call('POST', '/v1/auth/password/forgot', { body: { email: 'nobody@example.test', accountType: 'client' } });
@@ -331,7 +331,7 @@ const LICENCE = { licence: { startsOn: '2026-01-01', expiresOn: '2099-12-31' } }
 async function onboarding(name: string, email: string, submit: string[], draft: string[] = []) {
   const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: `${name} Owner`, businessName: name, contactEmail: email } });
   const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
-  const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+  const headers = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
   for (const s of submit) await h.call('PUT', `/v1/onboarding/submissions/${s}`, { headers, body: { payload: answers(s), submit: true } });
   for (const s of draft) await h.call('PUT', `/v1/onboarding/submissions/${s}`, { headers, body: { payload: { note: 'half done' } } });
   const url = `/v1/businesses/${b.body.id}`;
@@ -756,7 +756,7 @@ describe('M9: notifications', () => {
     const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Notice Kitchen', contactEmail: 'notice@client.test' } });
     await h.call('PUT', `/v1/businesses/${b.body.id}/assignment`, { token: h.superToken, body: { consultantId: watcher.id } });
     const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
-    const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+    const headers = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
     await h.call('PUT', '/v1/onboarding/submissions/business_profile', { headers, body: { payload: answers('business_profile', { tradingName: 'Notice' }), submit: true } });
 
     const inbox = await h.call('GET', '/v1/notifications', { token: watcher.token });
@@ -837,7 +837,7 @@ describe('L6: uploads are checked by content and extension', () => {
   it('refuses run.exe sent as a PDF, and a PDF name over other contents', async () => {
     const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Upload Cafe', contactEmail: 'upload@client.test' } });
     const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
-    const headers = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+    const headers = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
     expect((await upload(headers, 'run.exe', 'application/pdf', '%PDF-1.4 x')).status).toBe(400);
     const disguised = await upload(headers, 'menu.pdf', 'application/pdf', 'MZ\x90 not a pdf');
     expect(disguised.status).toBe(400);

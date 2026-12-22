@@ -54,8 +54,8 @@ describe('separate staff and client addresses', () => {
     const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Owner', businessName: 'Portal Grill', contactEmail: email } });
     const id = b.body.id as string;
     const link = await h.call('POST', `/v1/businesses/${id}/onboarding-link`, { token: h.superToken });
-    expect(link.body.url.startsWith('https://portal.test/onboarding?token=')).toBe(true);
-    const onb = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+    expect(link.body.url.startsWith('https://portal.test/onboard/')).toBe(true);
+    const onb = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
     expect((await h.call('GET', '/v1/onboarding/forms', { headers: { ...STAFF, ...onb } })).status).toBe(404);
     const forms = await h.call('GET', '/v1/onboarding/forms', { headers: { ...PORTAL, ...onb } });
     expect(forms.status).toBe(200);

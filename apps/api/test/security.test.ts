@@ -25,7 +25,7 @@ beforeAll(async () => {
   // Business B: upload a document during onboarding, before activation.
   const b = await h.call('POST', '/v1/businesses', { token: h.superToken, body: { clientName: 'Beta', businessName: 'Beta Bakery', contactEmail: 'beta@client.test' } });
   const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
-  const tok = new URL(link.body.url).searchParams.get('token')!;
+  const tok = link.body.url.split('/onboard/')[1]!;
   const boundary = '----egf';
   const payload =
     `--${boundary}\r\nContent-Disposition: form-data; name="section"\r\n\r\nbusiness_profile\r\n` +
@@ -194,8 +194,10 @@ describe('role and permission rules', () => {
     expect((await h.call('POST', `/v1/reports/${rep.body.id}/approve`, { token: adminNoPerms.token })).status).toBe(403);
     expect((await h.call('PUT', `/v1/businesses/${A.id}/assignment`, { token: adminNoPerms.token, body: { consultantId: null } })).status).toBe(403);
   });
-  it('an Admin can see only businesses they are authorised for', async () => {
-    const r = await h.call('GET', '/v1/businesses', { token: adminNoPerms.token });
-    expect(r.body.items.map((b: any) => b.id)).toEqual([A.id]);
+  // Owner's decision, 22 Dec 2026 (task 01): an Admin sees every business; only Operators are limited.
+  it('an Admin sees every business, an Operator only their own', async () => {
+    const r = await h.call('GET', '/v1/businesses?limit=200', { token: adminNoPerms.token });
+    expect(r.body.items.map((b: any) => b.id)).toEqual(expect.arrayContaining([A.id, B.id]));
+    expect((await h.call('GET', '/v1/businesses', { token: consultantA.token })).body.items.map((b: any) => b.id)).toEqual([A.id]);
   });
 });

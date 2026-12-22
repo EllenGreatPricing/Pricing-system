@@ -4,7 +4,7 @@
 # Full setup: docs/render.md
 services:
   - type: web
-    name: ellen-great-pricing
+    name: Ellen Great
     runtime: node
     region: frankfurt # closest Render region to the Supabase database in Ireland
     plan: starter # the free plan sleeps after 15 minutes idle and loses exports in progress
@@ -34,7 +34,9 @@ services:
         generateValue: true
       - key: URL_SIGNING_SECRET
         generateValue: true
-      # The service's public address, e.g. https://ellen-great-pricing.onrender.com or the custom domain.
+      # The branded address people are given: https://app.ellengreat.com once that custom domain is verified
+      # (docs/render.md, "Branded address"). Every link sent to staff and clients is built from it.
+      # Until then, the service's own https://<name>.onrender.com address.
       - key: APP_BASE_URL
         sync: false
       - key: API_BASE_URL
@@ -74,6 +76,6 @@ services:
       - key: SMTP_PASSWORD
         sync: false
       - key: MAIL_FROM
-        value: Ellen Great Pricing <no-reply@ellengreat.com>
+        value: Ellen Great <no-reply@ellengreat.com>
       - key: SUPPORT_CONTACT
         sync: false

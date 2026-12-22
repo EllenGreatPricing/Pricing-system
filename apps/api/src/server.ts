@@ -15,6 +15,10 @@ const { app, deps } = await buildApp({ config, db, logger: true });
 // Said loudly at start-up; /health also fails until the migrations are applied.
 const missing = await missingMigrations(db).catch((err) => { app.log.error({ err }, 'could not check migrations'); return []; });
 if (missing.length) app.log.error({ missing }, `database is missing ${missing.length} migration(s): run npm run migrate as the database owner`);
+// Task 01: links sent to staff and clients are built from APP_BASE_URL, so it should be the branded address.
+if (config.NODE_ENV === 'production' && /\.onrender\.com$/i.test(new URL(config.APP_BASE_URL).hostname)) {
+  app.log.warn('APP_BASE_URL is still the Render address: links sent to people will show it. Set it to the branded address once the custom domain is verified (docs/render.md).');
+}
 // Exports requested before a restart are still queued in the database; the worker picks them up.
 deps.queue.start();
 

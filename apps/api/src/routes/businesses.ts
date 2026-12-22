@@ -193,11 +193,11 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     async (req) => {
       const staff = requireStaff(req);
       const body = parse(z.object({ consultantId: uuid.nullable(), adminIds: z.array(uuid).max(20).optional() }), req.body);
-      if (body.adminIds && staff.role !== 'super_admin') throw forbidden('Only the SuperAdmin can authorise Admins for a business');
+      if (body.adminIds && staff.role !== 'super_admin') throw forbidden('Only the Super Admin can choose which Admins follow a business');
       return req.tx(async (q) => {
         if (body.consultantId) {
           const c = (await q.query(`SELECT role, status FROM staff_accounts WHERE id = $1`, [body.consultantId])).rows[0];
-          if (!c || c.role !== 'consultant' || c.status !== 'active') throw badRequest('Not an active consultant', { consultantId: 'Not an active consultant' });
+          if (!c || c.role !== 'consultant' || c.status !== 'active') throw badRequest('Not an active Operator', { consultantId: 'Not an active Operator' });
         }
         const before = (await q.query('SELECT assigned_consultant_id FROM businesses WHERE id = $1', [req.businessId])).rows[0];
         await q.query('UPDATE businesses SET assigned_consultant_id = $2 WHERE id = $1', [req.businessId, body.consultantId]);
@@ -236,7 +236,8 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
         )
       ).rows[0];
       await advanceEngagement(q, req.businessId!, 'onboarding_initiated');
-      const url = `${config.APP_BASE_URL}/onboarding?token=${token}`;
+      // Short and branded: <address>/onboard/<this business's own token>.
+      const url = `${config.APP_BASE_URL}/onboard/${token}`;
       const mail = await sendEmail(q, mailer, {
         to: b.contact_email, template: 'onboarding_link', subject: `Onboarding for ${b.business_name}`, text: `Start onboarding: ${url}`,
         businessId: req.businessId, payload: { businessName: b.business_name, expiresAt: link.expires_at },

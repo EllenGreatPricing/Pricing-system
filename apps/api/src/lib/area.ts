@@ -20,3 +20,26 @@ export function areaResolver(config: Pick<Config, 'APP_BASE_URL' | 'STAFF_BASE_U
     return (requestHost ?? '').toLowerCase().replace(/:(80|443)$/, '') === staff ? 'staff' : 'client';
   };
 }
+
+/**
+ * Development task 01, sections 8 to 10: people are given the branded address only. A page
+ * opened at any other address this service answers on (the hosting platform's own, such as
+ * *.onrender.com) is sent to the same page at the branded address. Returns where to send the
+ * visitor, or null when the request is already at a branded address or is not for a page.
+ * The API (/v1) and /health are never redirected: the platform's health check must keep working.
+ */
+export function brandedAddressRedirect(config: Pick<Config, 'APP_BASE_URL' | 'STAFF_BASE_URL'>) {
+  const app = new URL(config.APP_BASE_URL);
+  const staff = new URL(staffBaseUrl(config));
+  const known = new Set([app.host.toLowerCase(), staff.host.toLowerCase()]);
+  return (requestHost: string | undefined, url: string): string | null => {
+    const host = (requestHost ?? '').toLowerCase().replace(/:(80|443)$/, '');
+    if (!host || known.has(host)) return null;
+    const pathname = url.split('?')[0]!;
+    if (pathname === '/health' || pathname === '/v1' || pathname.startsWith('/v1/')) return null;
+    // A path that cannot be mistaken for another site (no "//host", no backslashes).
+    if (!/^\/(?![\/\\])[^\\]*$/.test(url)) return app.origin + '/';
+    const base = pathname === '/staff' || pathname.startsWith('/staff/') ? staff : app;
+    return base.origin + url;
+  };
+}

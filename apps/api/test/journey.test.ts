@@ -51,7 +51,7 @@ describe('Phase 1: registration, onboarding and activation (spec 1.7, 1.8)', () 
   it('stage 2: a secure onboarding link gives the client the submission portal only', async () => {
     const link = await h.call('POST', `${B()}/onboarding-link`, { token: admin.token });
     expect(link.status).toBe(201);
-    onb = { 'x-onboarding-token': new URL(link.body.url).searchParams.get('token')! };
+    onb = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
     expect((await h.call('GET', `${B()}`, { token: h.superToken })).body.engagement_status).toBe('onboarding_initiated');
     // The link opens the forms, never the workspace or the staff side.
     expect((await h.call('GET', '/v1/onboarding/forms', { headers: onb })).status).toBe(200);

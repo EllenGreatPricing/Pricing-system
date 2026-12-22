@@ -98,7 +98,7 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
     const id = b.body.id as string;
     if (consultantId) await call('PUT', `/v1/businesses/${id}/assignment`, { token: superToken, body: { consultantId } });
     const link = await call('POST', `/v1/businesses/${id}/onboarding-link`, { token: superToken });
-    const onboardingToken = new URL(link.body.url).searchParams.get('token')!;
+    const onboardingToken = link.body.url.split('/onboard/')[1]!;
     const forms = await call('GET', '/v1/onboarding/forms', { headers: { 'x-onboarding-token': onboardingToken } });
     for (const f of forms.body.forms) {
       await call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { 'x-onboarding-token': onboardingToken }, body: { payload: answers(f.section), submit: true } });

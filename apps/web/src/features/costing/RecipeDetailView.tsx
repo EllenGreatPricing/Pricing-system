@@ -34,7 +34,7 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
   const navigate = useNavigate();
   const confirmStep = useConfirm();
   const staff = scope.kind === 'staff';
-  const editable = canEdit(scope);
+  const editable = canEdit(scope, 'recipes');
 
   const key = ['recipe', recipeId];
   const recipe = useQuery({ queryKey: key, queryFn: () => api<RecipeFull>(`/v1/recipes/${recipeId}`) });
@@ -344,7 +344,7 @@ function PricingPanel({ scope, recipe, pricing, cls, onSaved }: {
   onSaved: (r: Recalculated) => void;
 }) {
   const staff = scope.kind === 'staff';
-  const editable = canEdit(scope);
+  const editable = canEdit(scope, 'pricing');
   const toast = useToast();
   const p = pricing;
   // Spec 2.6.2: the default target margin is 20%.

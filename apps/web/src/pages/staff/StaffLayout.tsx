@@ -1,7 +1,8 @@
 import { Navigate, Outlet, useMatch, useNavigate } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Building2, History, Users } from 'lucide-react';
+import { Bell, Building2, History, Inbox, Settings, ShieldCheck, Users } from 'lucide-react';
 import { useUnreadCount } from './Notifications';
+import { useNewRequests } from './Requests';
 import { api, endSession, useSessionKind } from '../../lib/api';
 import { roleLabel } from '../../lib/format';
 import { can, useMe, type StaffMe } from '../../lib/scope';
@@ -10,6 +11,9 @@ import { AppShell, type NavSection } from '../../components/AppShell';
 
 export type BusinessRow = {
   id: string;
+  /** The Business ID. Null for a business created before the Super Admin set the format. */
+  business_code: string | null;
+  review_status: 'pending_review' | 'reviewed';
   client_name: string;
   business_name: string;
   engagement_status: string;
@@ -41,6 +45,8 @@ export function StaffLayout() {
   const list = useBusinesses('', kind === 'staff');
   const unread = useUnreadCount(kind === 'staff');
   const businessId = useMatch('/staff/businesses/:businessId/*')?.params.businessId;
+  const seesRequests = kind === 'staff' && !!me.data && can.has(me.data, 'requests.view');
+  const waiting = useNewRequests(seesRequests);
 
   if (kind !== 'staff') return <Navigate to="/staff/login" replace />;
   if (me.error) return <div className="main"><ErrorBanner error={me.error} /></div>;
@@ -56,9 +62,14 @@ export function StaffLayout() {
     {
       items: [
         { to: '/staff', label: 'Businesses', icon: Building2, end: true },
+        // Food costing requests from the website; the number is what is waiting for someone.
+        ...(seesRequests ? [{ to: '/staff/requests', label: waiting.data ? `Requests (${waiting.data})` : 'Requests', short: 'Requests', icon: Inbox }] : []),
         ...(can.manageTeam(me.data) ? [{ to: '/staff/team', label: 'Team', icon: Users }] : []),
+        // What each role may do is the Super Admin's to decide.
+        ...(can.superAdmin(me.data) ? [{ to: '/staff/roles', label: 'Roles and rights', short: 'Roles', icon: ShieldCheck }] : []),
         { to: '/staff/notifications', label: unread.data ? `Notifications (${unread.data})` : 'Notifications', short: 'Alerts', icon: Bell },
-        { to: '/staff/audit', label: 'Activity log', short: 'Activity', icon: History },
+        ...(can.has(me.data, 'audit.view') ? [{ to: '/staff/audit', label: 'Activity log', short: 'Activity', icon: History }] : []),
+        ...(can.superAdmin(me.data) ? [{ to: '/staff/settings', label: 'Settings', icon: Settings }] : []),
       ],
     },
   ];

@@ -27,7 +27,7 @@ export const SUPER_EMAIL = 'owner@example.test';
 
 export type Harness = Awaited<ReturnType<typeof setup>>;
 
-export async function setup(opts: { rateLimit?: boolean; env?: Record<string, string>; /** Stand in for a working mail provider. */ mailDelivers?: boolean; /** Host header sent when a call gives none. */ host?: string } = {}) {
+export async function setup(opts: { rateLimit?: boolean; env?: Record<string, string>; /** Stand in for a working mail provider. */ mailDelivers?: boolean; /** Host header sent when a call gives none. */ host?: string; /** Stands in for Paystack. */ paystack?: import('../src/lib/paystack').Paystack } = {}) {
   const config = loadConfig({
     NODE_ENV: 'test',
     API_BASE_URL: 'http://api.test',
@@ -39,7 +39,7 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
   await seedSuperAdmin(db, SUPER_EMAIL, 'Owner', PASSWORD);
   const mailer = new OutboxMailer(() => {}, { delivers: opts.mailDelivers });
   const storage = new LocalStorage(config.STORAGE_DIR, config.URL_SIGNING_SECRET, config.API_BASE_URL);
-  const { app, deps } = await buildApp({ config, db, mailer, storage, rateLimit: opts.rateLimit });
+  const { app, deps } = await buildApp({ config, db, mailer, storage, rateLimit: opts.rateLimit, paystack: opts.paystack });
   await app.ready();
 
   const totpSecrets = new Map<string, string>();

@@ -22,8 +22,14 @@ const EVENTS: Record<string, string> = {
   staff_account_created: 'New team member added',
   staff_role_changed: 'Role changed',
   staff_permissions_changed: 'Permissions changed',
+  role_rights_changed: 'Role rights changed',
   staff_deactivated: 'Account deactivated',
   staff_reactivated: 'Account reactivated',
+  request_received: 'New food costing request',
+  request_paid: 'Payment confirmed for a request',
+  request_attention: 'A request needs attention',
+  payment_unmatched: 'A payment could not be matched to a request',
+  business_pending_review: 'New business created: review it',
 };
 
 /** Where each event is dealt with. */
@@ -50,7 +56,7 @@ function detail(n: Note): string | null {
   if ((n.event === 'information_submitted' || n.event === 'correction_submitted') && p.section) return String(p.sectionTitle ?? p.section).replace(/_/g, ' ');
   if ((n.event === 'licence_expiring' || n.event === 'licence_expired') && p.expiresOn) return `Licence ends ${p.expiresOn}`;
   if (n.event === 'account_locked' && p.email) return p.email;
-  if (n.event.startsWith('staff_') && p.summary) return p.summary;
+  if ((n.event.startsWith('staff_') || n.event === 'role_rights_changed' || n.event.startsWith('request_') || n.event === 'payment_unmatched' || n.event === 'business_pending_review') && p.summary) return p.summary;
   if (p.title) return p.title;
   return null;
 }
@@ -79,7 +85,10 @@ export function Notifications() {
         ) : (
           <div className="list-rows">
             {list.data.items.map((n) => {
-              const to = n.business_id ? `/staff/businesses/${n.business_id}${WHERE[n.event] ? `/${WHERE[n.event]}` : ''}` : n.event === 'account_locked' || n.event.startsWith('staff_') ? teamLink : null;
+              const requests = me.data && can.has(me.data, 'requests.view');
+              const to = n.event.startsWith('request_') ? (requests && n.payload?.requestId ? `/staff/requests/${n.payload.requestId}` : null)
+                : n.event === 'payment_unmatched' ? (requests ? '/staff/requests' : null)
+                : n.business_id ?`/staff/businesses/${n.business_id}${WHERE[n.event] ? `/${WHERE[n.event]}` : ''}` : n.event === 'role_rights_changed' ? '/staff/roles' : n.event === 'account_locked' || n.event.startsWith('staff_') ? teamLink : null;
               const d = detail(n);
               return (
                 <div key={n.id} className="list-row" style={{ background: n.read_at ? undefined : 'var(--ok-wash)' }}>

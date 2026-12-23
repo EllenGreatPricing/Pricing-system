@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation } from 'react-router';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { errorMessage } from '../lib/api';
 import { humanize } from '../lib/format';
 
@@ -35,7 +35,31 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
   );
 }
 
-export const Input = (p: React.InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={['input', p.className].filter(Boolean).join(' ')} />;
+export const Input = ({ ref, ...p }: React.InputHTMLAttributes<HTMLInputElement> & { ref?: React.Ref<HTMLInputElement> }) => <input {...p} ref={ref} className={['input', p.className].filter(Boolean).join(' ')} />;
+/**
+ * A password box with a button to show what was typed, so a slip can be seen and corrected
+ * before submitting. It starts hidden, and goes back to hidden when the form is sent.
+ */
+export function PasswordInput(p: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [shown, setShown] = useState(false);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const form = ref.current?.form;
+    if (!form) return;
+    const hide = () => setShown(false);
+    form.addEventListener('submit', hide);
+    return () => form.removeEventListener('submit', hide);
+  }, []);
+  return (
+    <span className="input-affix">
+      <Input {...p} ref={ref} type={shown ? 'text' : 'password'} spellCheck={false} autoCapitalize="none" autoCorrect="off" />
+      <button type="button" className="input-toggle" aria-pressed={shown} aria-label={shown ? 'Hide password' : 'Show password'} title={shown ? 'Hide password' : 'Show password'}
+        onClick={() => setShown((v) => !v)}>
+        {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+      </button>
+    </span>
+  );
+}
 export const Textarea = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...p} className="input" />;
 export const Select = (p: React.SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className="input" />;
 
@@ -78,6 +102,10 @@ const TONES: Record<string, 'good' | 'warn' | 'bad' | 'info' | undefined> = {
   under_internal_review: 'info', assessment_in_progress: 'info', internal_review_and_approval: 'info',
   ready_for_handover: 'good', client_workspace_activated: 'good', completed: 'good',
   target_achieved: 'good', above_target: 'good', below_target: 'warn',
+  // food costing requests, their payments, and a business's review (task B)
+  new: 'info', under_review: 'info', awaiting_client_response: 'warn', awaiting_payment: 'warn', payment_confirmed: 'good',
+  declined: 'bad', withdrawn: undefined, initialised: 'info', success: 'good', flagged: 'bad', abandoned: undefined,
+  pending_review: 'warn', reviewed: 'good',
 };
 
 export function Status({ value, label }: { value: string | null | undefined; label?: string }) {

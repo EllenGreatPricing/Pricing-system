@@ -27,8 +27,9 @@ export async function sendEmail(
  * super_admin: every Super Admin.
  * operator_managers: Admins the Super Admin lets create and manage Operator accounts.
  * A 'team' notification that finds nobody (no one assigned yet) goes to the SuperAdmins instead.
+ * { roles }: everyone active in those roles (used for requests, which belong to no business yet).
  */
-export type Audience = 'team' | 'approvers' | 'super_admin' | 'operator_managers' | { staffIds: string[] };
+export type Audience = 'team' | 'approvers' | 'super_admin' | 'operator_managers' | { staffIds: string[] } | { roles: string[] };
 
 /** The events of spec 1.16 that staff see in their notification list. */
 export const STAFF_EVENTS = {
@@ -48,8 +49,15 @@ export const STAFF_EVENTS = {
   staff_account_created: 'New team member added',
   staff_role_changed: 'Role changed',
   staff_permissions_changed: 'Permissions changed',
+  role_rights_changed: 'Role rights changed',
   staff_deactivated: 'Account deactivated',
   staff_reactivated: 'Account reactivated',
+  // Development task B: food costing requests from the website.
+  request_received: 'New food costing request',
+  request_paid: 'Payment confirmed for a request',
+  request_attention: 'A request needs attention',
+  payment_unmatched: 'A payment could not be matched to a request',
+  business_pending_review: 'New business created: review it',
 } as const;
 export type StaffEvent = keyof typeof STAFF_EVENTS;
 
@@ -72,9 +80,12 @@ export async function notifyStaff(
       conditions.push(`(s.role = 'admin' AND EXISTS (SELECT 1 FROM business_access x WHERE x.business_id = $1 AND x.staff_id = s.id))`);
     } else if (a === 'approvers' && e.businessId) {
       conditions.push(`((s.role = 'super_admin' OR s.can_approve_reports) AND app.staff_can_access($1, s.id))`);
-    } else if (typeof a === 'object' && a.staffIds.length) {
+    } else if (typeof a === 'object' && 'staffIds' in a && a.staffIds.length) {
       params.push(a.staffIds);
       conditions.push(`s.id = ANY($${params.length}::uuid[])`);
+    } else if (typeof a === 'object' && 'roles' in a && a.roles.length) {
+      params.push(a.roles);
+      conditions.push(`s.role = ANY($${params.length}::text[])`);
     }
   }
   if (!conditions.length) return 0;

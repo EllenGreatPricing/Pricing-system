@@ -34,7 +34,7 @@ export function PortalDocuments() {
       qc.invalidateQueries({ queryKey: ['me', 'documents'] });
     },
   });
-  const canUpload = me.data?.canEdit ?? false;
+  const canUpload = !!me.data?.canEdit && me.data.rights.includes('client.documents');
   const from = (t: string) => (t === 'staff' ? 'Your consultant' : t === 'onboarding' ? 'You, during onboarding' : 'You');
 
   return (

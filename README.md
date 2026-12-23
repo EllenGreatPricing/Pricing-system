@@ -110,6 +110,7 @@ Test suites:
 | In-app notifications, licence expiry reminders | Done (fix list M9): staff notifications page; licence reminders 30, 14, 7 and 1 days before expiry and on the day, in-app to the team and by email to the client |
 | End-to-end audit (21 Dec 2026) | [journey.test.ts](apps/api/test/journey.test.ts) takes one client through the whole specification in order, with its worked figures: registration, onboarding, correction, activation, costing, overhead, pricing, rounding, competitors, the client's own price change, sales, contribution, break-even, menu engineering, dashboard, report approval and release, revision, suspension, archive, export and the audit trail |
 | Fix list of 11 Dec 2026 | Phases 0 to 6 done (see the commits on `fix-list`). Phase 7 waits on the decisions below |
+| Development task B (23 Dec 2026): food costing requests from the website, Paystack payment, automatic business creation, Business ID, review status | Built and tested against a stand-in for Paystack ([requests-and-payments.md](docs/requests-and-payments.md), [task-b.test.ts](apps/api/test/task-b.test.ts)). Not yet run against the live Paystack account or the deployed website: that needs `PAYSTACK_SECRET_KEY` and `INTAKE_SECRET` set here, and `FC_SYSTEM_URL` and `FC_INTAKE_SECRET` on the website |
 
 ### Waiting on Ellen Great Consulting
 
@@ -120,6 +121,8 @@ The fix list's eight questions hold up H3, H4, M1, F1, M10, L1 and H5, plus the 
 - **Client-editable fields.** Narrower than specification 1.5 in three places (ingredient name, units and yield; expenses; target margin). See [permissions.md](docs/permissions.md).
 - **Access when suspended or expired.** A suspended or lapsed client can still read and export.
 - **Hiding work in progress.** After activation a client sees draft recipes as well as approved ones.
+- **Task B: choices made so the work could proceed.** Each is a setting or a small change if the answer is different. The fee is entered when a request is approved, with a usual fee offered from Settings. Fees can be charged in NGN, GHS, USD, ZAR or KES. A business created from a request gets NGN as its costing currency until reviewed. A business added by hand starts as Reviewed. A food costing requester is not added to the website's CRM or mailing list. Admins handle requests; Operators do not unless the Super Admin switches it on. A paid request whose email already belongs to a business is held for staff, not merged.
+- **Business ID format.** To be agreed. Nothing is hard-coded: the Super Admin enters the format in Settings, and no ID is issued until then.
 - **Devices per client account.** Spec 1.4 asks for restrictions against account sharing. A client account can be signed in on 3 devices at once (`CLIENT_MAX_SESSIONS`); a fourth sign-in ends the oldest session. Confirm the number.
 
 ## Front end notes

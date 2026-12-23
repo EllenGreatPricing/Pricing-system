@@ -58,6 +58,17 @@ export function setCurrency(code: string | null | undefined) {
   }
 }
 export const currency = () => ({ code: currencyCode, symbol: currencySymbol });
+
+/**
+ * A fee for the service, held in the smallest unit of its own currency (kobo for NGN):
+ * 25000050, "NGN" reads "NGN 250,000.50". Written with the currency code, because a fee can be
+ * in a different currency from the business's costing figures on the same screen.
+ */
+export function minorMoney(minor: number | null | undefined, code: string | null | undefined): string {
+  if (minor === null || minor === undefined || !code) return '—';
+  const v = BigInt(Math.round(minor));
+  return `${code} ${group((v / 100n).toString())}.${(v % 100n).toString().padStart(2, '0')}`;
+}
 /** The bare symbol for form labels: "Price (₦)". */
 export const sym = () => currencySymbol.trim();
 

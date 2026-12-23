@@ -15,6 +15,8 @@ import { AppError, badRequest, conflict, notFound } from '../errors';
 import type { Queryable } from '../db/types';
 
 const REPORT = { auth: 'staff', business: { param: 'id', entity: 'reports' } } as const;
+/** Writing a report: a right the Super Admin sets per role (lib/rights.ts). */
+const PREPARE = { ...REPORT, right: 'reports.prepare' } as const;
 const APPROVER = { ...REPORT, perm: 'can_approve_reports' } as const;
 
 async function lockReport(q: Queryable, id: string) {
@@ -30,7 +32,7 @@ function expectStatus(r: { status: string }, allowed: string[], action: string) 
 const needsPeriod = (type: string) => (ANALYSIS_REPORT_TYPES as readonly string[]).includes(type);
 
 export function reportRoutes(app: FastifyInstance, { mailer, config }: AppDeps) {
-  route(app, 'POST', '/v1/reports', { auth: 'staff', business: { param: 'businessId', from: 'body' } }, async (req, reply) => {
+  route(app, 'POST', '/v1/reports', { auth: 'staff', right: 'reports.prepare', business: { param: 'businessId', from: 'body' } }, async (req, reply) => {
     const body = parse(
       z.object({
         businessId: uuid,
@@ -81,7 +83,7 @@ export function reportRoutes(app: FastifyInstance, { mailer, config }: AppDeps) 
   );
 
   // Title, month and observations can change until the report is submitted for review.
-  route(app, 'PATCH', '/v1/reports/:id', REPORT, async (req) => {
+  route(app, 'PATCH', '/v1/reports/:id', PREPARE, async (req) => {
     const body = parse(
       z.object({ title: z.string().min(1).max(200).optional(), period: period.nullable().optional(), observations: z.string().max(10000).nullable().optional() }),
       req.body,
@@ -99,7 +101,7 @@ export function reportRoutes(app: FastifyInstance, { mailer, config }: AppDeps) 
   });
 
   // Freeze the figures for review. A rejected report comes back as a new version.
-  route(app, 'POST', '/v1/reports/:id/submit', REPORT, async (req) =>
+  route(app, 'POST', '/v1/reports/:id/submit', PREPARE, async (req) =>
     req.tx(async (q) => {
       const id = (req.params as { id: string }).id;
       const r = await lockReport(q, id);
@@ -197,7 +199,7 @@ export function reportRoutes(app: FastifyInstance, { mailer, config }: AppDeps) 
 
   // An approved or released report never changes. An update is a new version in the same
   // series, started as a draft; the earlier version stays as it was (spec 1.12).
-  route(app, 'POST', '/v1/reports/:id/revise', REPORT, async (req, reply) => {
+  route(app, 'POST', '/v1/reports/:id/revise', PREPARE, async (req, reply) => {
     const row = await req.tx(async (q) => {
       const id = (req.params as { id: string }).id;
       const r = await lockReport(q, id);

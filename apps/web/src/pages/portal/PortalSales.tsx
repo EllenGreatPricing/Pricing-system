@@ -8,7 +8,7 @@ export function PortalSales() {
   return (
     <div className="stack">
       <PageBand title="Sales" sub="What you sold each month, so we can see which dishes earn the most." />
-      <SalesView scope={{ kind: 'client', canEdit: me.data.canEdit }} />
+      <SalesView scope={{ kind: 'client', canEdit: me.data.canEdit, rights: me.data.rights }} />
     </div>
   );
 }

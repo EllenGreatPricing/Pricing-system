@@ -6,6 +6,8 @@ import type { Config } from './config';
 import { audit } from './lib/audit';
 import { sha256 } from './lib/crypto';
 import { areaResolver, type Area } from './lib/area';
+import { ALL_RIGHTS, roleRights, type ClientRight, type RightKey, type StaffRight } from './lib/rights';
+import { roleLabel } from './lib/roles';
 import { AppError, forbidden, notFound, unauthorized } from './errors';
 
 export type StaffPerm = 'can_approve_reports' | 'can_assign_consultants' | 'can_manage_workspaces' | 'can_manage_operators';
@@ -14,6 +16,8 @@ export type StaffPerm = 'can_approve_reports' | 'can_assign_consultants' | 'can_
  * Every route declares this. A route without it is refused (fail closed).
  * - auth: who may call it at all.
  * - roles: staff roles allowed (default: all staff roles).
+ * - right: a right the Super Admin switches on or off for a whole role (lib/rights.ts); the Super Admin always passes.
+ * - clientRight: the same for the client role, on a route a client can call.
  * - perm: extra flag an Admin needs; the Super Admin always passes; Operators (role 'consultant') hold only report approval.
  * - business: route param that identifies the tenant, directly (no entity) or via an entity table.
  * - clientGate: what workspace/licence state a client needs ('none' | 'read' | 'write').
@@ -22,6 +26,8 @@ export type Access = {
   auth: 'public' | 'staff' | 'client' | 'staff_or_client' | 'onboarding';
   roles?: readonly StaffRole[];
   perm?: StaffPerm;
+  right?: StaffRight;
+  clientRight?: ClientRight;
   business?: { param: string; entity?: string; from?: 'params' | 'body' };
   clientGate?: 'none' | 'read' | 'write';
 };
@@ -34,6 +40,7 @@ export type Actor =
       role: StaffRole;
       email: string;
       perms: Record<StaffPerm, boolean>;
+      rights: ReadonlySet<RightKey>;
     }
   | {
       kind: 'client';
@@ -41,6 +48,7 @@ export type Actor =
       businessId: string;
       workspaceStatus: string;
       licenceActive: boolean;
+      rights: ReadonlySet<RightKey>;
     }
   | { kind: 'onboarding'; linkId: string; businessId: string };
 
@@ -158,6 +166,7 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
         )
       ).rows[0];
       if (!s || s.status !== 'active') throw unauthorized('Account is not active');
+      const rights = s.role === 'super_admin' ? ALL_RIGHTS : await anon((q) => roleRights(q, s.role));
       return {
         kind: 'staff',
         id: s.id,
@@ -169,6 +178,7 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
           can_manage_workspaces: s.can_manage_workspaces,
           can_manage_operators: s.can_manage_operators,
         },
+        rights,
       };
     }
 
@@ -190,6 +200,7 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
       businessId: c.business_id,
       workspaceStatus: b?.workspace_status ?? 'pending',
       licenceActive: !!b?.licence_active,
+      rights: await anon((q) => roleRights(q, 'client')),
     };
   }
 
@@ -244,6 +255,11 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
         await deny(req, null, `missing permission ${access.perm}`);
         throw forbidden(`This needs the ${access.perm.replace(/_/g, ' ')} permission`);
       }
+      // What the Super Admin allows this role as a whole.
+      if (access.right && !actor.rights.has(access.right)) {
+        await deny(req, null, `right ${access.right} is off for ${actor.role}`);
+        throw new AppError(403, 'RIGHT_OFF', `The Super Admin has turned this off for the ${roleLabel(actor.role)} role`);
+      }
     }
 
     // 3. Client workspace and licence state.
@@ -255,6 +271,10 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
       }
       if (gate === 'write' && (actor.workspaceStatus !== 'active' || !actor.licenceActive)) {
         throw forbidden('Your workspace or licence is not active, so changes are disabled');
+      }
+      if (access.clientRight && !actor.rights.has(access.clientRight)) {
+        await deny(req, actor.businessId, `right ${access.clientRight} is off for clients`);
+        throw new AppError(403, 'RIGHT_OFF', 'This is handled by the Ellen Great team. Ask your consultant if you need it changed.');
       }
       req.businessId = actor.businessId; // always from the token, never from the URL
     }
@@ -303,12 +323,15 @@ export function registerGuard(app: FastifyInstance, db: Database, tokens: TokenS
 
 let limits = { auth: 20, onboarding: 120 };
 
+/** Routes reached with no session at all: the website's hand-off, Paystack's notifications, the client's payment page. */
+const OUTSIDE = ['/v1/intake/', '/v1/hooks/', '/v1/pay/'];
+
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** Route helper: access is a required argument, so no route can forget it. */
 export function route(app: FastifyInstance, method: Method, url: string, access: Access, handler: RouteHandlerMethod) {
   // Brute-force protection where no session exists yet. Ignored when the rate-limit plugin is not registered.
-  const max = url.startsWith('/v1/auth/') ? limits.auth : url.startsWith('/v1/onboarding/') || url === '/v1/files' ? limits.onboarding : null;
+  const max = url.startsWith('/v1/auth/') ? limits.auth : url.startsWith('/v1/onboarding/') || url === '/v1/files' || OUTSIDE.some((p) => url.startsWith(p)) ? limits.onboarding : null;
   const config = max === null ? { access } : { access, rateLimit: { max, timeWindow: '1 minute' } };
   app.route({ method, url, config, handler });
 }

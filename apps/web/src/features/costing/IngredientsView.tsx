@@ -51,7 +51,7 @@ export function IngredientsView({ scope }: { scope: Scope }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { mark, cls } = useRecalc();
-  const editable = canEdit(scope);
+  const editable = canEdit(scope, 'ingredients');
   const [editing, setEditing] = useState<Ingredient | 'new' | null>(null);
   const [importing, setImporting] = useState(false);
   const [history, setHistory] = useState<Ingredient | null>(null);

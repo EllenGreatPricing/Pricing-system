@@ -17,7 +17,7 @@ export function SalesView({ scope }: { scope: Scope }) {
   const qc = useQueryClient();
   const toast = useToast();
   const staff = scope.kind === 'staff';
-  const editable = canEdit(scope);
+  const editable = canEdit(scope, 'sales');
   const [period, setPeriod] = useState('');
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);

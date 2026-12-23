@@ -4,6 +4,7 @@ import { migrate } from './db/migrate';
 import { missingMigrations } from './db/schema-check';
 import { buildApp } from './app';
 import { scheduleLicenceReminders } from './services/licence-reminders';
+import { scheduleRequestReconcile } from './services/requests';
 
 const config = loadConfig();
 const db = await openDatabase(config);
@@ -24,8 +25,14 @@ deps.queue.start();
 
 const stopReminders = scheduleLicenceReminders(db, deps.mailer, config, (err) => app.log.error({ err }, 'licence reminders failed'));
 
+// Development task B: payments a notification missed, and paid requests still without their business.
+const stopReconcile = scheduleRequestReconcile(deps, (err) => app.log.error({ err }, 'request reconciliation failed'));
+if (!config.PAYSTACK_SECRET_KEY) app.log.warn('PAYSTACK_SECRET_KEY is not set: payment links cannot be issued and payment notifications are refused.');
+if (!config.INTAKE_SECRET) app.log.warn('INTAKE_SECRET is not set: food costing requests from the website are refused.');
+
 const shutdown = async () => {
   stopReminders();
+  stopReconcile();
   await app.close(); // stops the export worker after the job in hand
   await db.close();
   process.exit(0);

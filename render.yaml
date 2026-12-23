@@ -79,3 +79,10 @@ services:
         value: Ellen Great <no-reply@ellengreat.com>
       - key: SUPPORT_CONTACT
         sync: false
+      # Development task B (docs/requests-and-payments.md). The secret key of the Paystack account the
+      # website uses, same mode (test or live) as the website's. Unset: no payment links, notifications refused.
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      # Shared with the website (its FC_INTAKE_SECRET): signs each food costing request it sends here.
+      - key: INTAKE_SECRET
+        sync: false

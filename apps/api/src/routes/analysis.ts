@@ -80,10 +80,11 @@ async function addSales(q: Queryable, businessId: string, actor: string | null, 
 
 export function analysisRoutes(app: FastifyInstance, _deps: AppDeps) {
   const STAFF_BIZ = { auth: 'staff', business: { param: 'id' } } as const;
-  const SALE = { auth: 'staff', business: { param: 'id', entity: 'sales_summaries' } } as const;
+  const SALE = { auth: 'staff', right: 'costing.edit', business: { param: 'id', entity: 'sales_summaries' } } as const;
+  const STAFF_EDIT = { ...STAFF_BIZ, right: 'costing.edit' } as const;
   const dupMode = (req: FastifyRequest) => parse(z.object({ onDuplicate }), req.query).onDuplicate;
 
-  for (const [url, access] of [['/v1/businesses/:id/sales', STAFF_BIZ], ['/v1/me/sales', { auth: 'client' }]] as const) {
+  for (const [url, access] of [['/v1/businesses/:id/sales', STAFF_EDIT], ['/v1/me/sales', { auth: 'client', clientRight: 'client.sales' }]] as const) {
     route(app, 'POST', url, access, async (req, reply) => {
       const body = parse(saleSchema, req.body);
       const mode = dupMode(req);
@@ -201,7 +202,7 @@ export function analysisRoutes(app: FastifyInstance, _deps: AppDeps) {
   });
 
   // Consultant observation or recommendation for one product in one month (spec 3.5.5).
-  route(app, 'PUT', '/v1/businesses/:id/analysis/menu-engineering/observations/:productId', STAFF_BIZ, async (req) => {
+  route(app, 'PUT', '/v1/businesses/:id/analysis/menu-engineering/observations/:productId', STAFF_EDIT, async (req) => {
     const { productId } = parse(z.object({ productId: uuid }), { productId: (req.params as { productId: string }).productId });
     const b = parse(z.object({ period, observation: z.string().max(2000) }), req.body);
     return req.tx(async (q) => {

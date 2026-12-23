@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Outlet, useOutletContext, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import { useMe, type Scope, type StaffMe } from '../../lib/scope';
+import { can, useMe, type Scope, type StaffMe } from '../../lib/scope';
 import { setCurrency } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/title';
 import { BandSlotProvider, ErrorBanner, Loading, PageBand, Status } from '../../components/ui';
@@ -26,6 +26,16 @@ export type Business = {
   licence: { starts_on: string; expires_on: string; status: string; history: any[] } | null;
   clientAccount: { id: string; email: string; status: string; last_login_at: string | null } | null;
   adminIds: string[];
+  /** The Business ID. Null for a business created before the Super Admin set the format. */
+  business_code: string | null;
+  review_status: 'pending_review' | 'reviewed';
+  reviewed_at: string | null;
+  reviewedByName: string | null;
+  /** The website request and the payment this business was created from, when it was not added by hand. */
+  sourceRequest: {
+    id: string; reference: string; source: string; received_at: string;
+    payment_reference: string | null; paid_amount: number | null; paid_currency: string | null; paid_at: string | null;
+  } | null;
 };
 
 type Ctx = { scope: Extract<Scope, { kind: 'staff' }>; business: Business; me: StaffMe };
@@ -50,6 +60,7 @@ export function BusinessWorkspace() {
     businessId: b.id,
     role: me.data.role,
     canApproveReports: me.data.role === 'super_admin' || me.data.can_approve_reports,
+    canEdit: can.has(me.data, 'costing.edit'),
   };
   const base = `/staff/businesses/${b.id}`;
 
@@ -57,9 +68,10 @@ export function BusinessWorkspace() {
     <div className="stack">
       <PageBand
         title={b.business_name}
-        sub={b.client_name}
+        sub={b.business_code ? `${b.business_code} · ${b.client_name}` : b.client_name}
         badges={
           <>
+            {b.review_status === 'pending_review' && <Status value="pending_review" label="Pending review" />}
             <Status value={b.engagement_status} />
             <Status value={b.workspace_status} label={`Workspace ${b.workspace_status}`} />
             <Status value={b.licence_status} label={b.licence_status === 'none' ? 'No licence' : `Licence ${b.licence_status}`} />

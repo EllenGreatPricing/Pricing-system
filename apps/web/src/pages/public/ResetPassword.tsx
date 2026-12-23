@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api';
-import { Banner, Button, Field, Input } from '../../components/ui';
+import { Banner, Button, Field, PasswordInput } from '../../components/ui';
 import { AuthFrame } from './Login';
 import { loginPath } from '../../lib/config';
 
@@ -72,10 +72,10 @@ export function ResetPassword() {
       ) : (
         <form className="stack" onSubmit={submit}>
           <Field label="New password" error={tooShort ? 'Use at least 12 characters' : noDigit ? 'Include at least one number' : undefined} hint="At least 12 characters, with letters and a number">
-            <Input type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={tooShort || noDigit} />
+            <PasswordInput autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={tooShort || noDigit} />
           </Field>
           <Field label="Confirm password" error={mismatch ? 'The passwords don’t match' : undefined}>
-            <Input type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-invalid={mismatch} />
+            <PasswordInput autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-invalid={mismatch} />
           </Field>
           {error && <Banner tone="error">{error}</Banner>}
           <Button type="submit" busy={busy} disabled={!password || tooShort || noDigit || mismatch || !confirm}>Set password</Button>

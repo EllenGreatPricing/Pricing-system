@@ -3,7 +3,7 @@ import { useAppConfig } from '../../lib/config';
 import { Navigate, useNavigate } from 'react-router';
 import QRCode from 'qrcode';
 import { api, ApiError, errorMessage, startSession, useSessionKind } from '../../lib/api';
-import { Banner, Button, Field, Input } from '../../components/ui';
+import { Banner, Button, Field, Input, PasswordInput } from '../../components/ui';
 import { BrandMark } from '../../components/Brand';
 
 type Kind = 'staff' | 'client';
@@ -51,6 +51,21 @@ function SignIn({ kind }: { kind: Kind }) {
   const [useRecovery, setUseRecovery] = useState(false);
   const [recovery, setRecovery] = useState('');
   const signedIn = useSessionKind();
+  // Too many wrong attempts: sign-in is paused until this moment, and the screen counts down to it.
+  const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!lockedUntil) return;
+    const t = setInterval(() => {
+      setNow(Date.now());
+      if (Date.now() >= lockedUntil) { setLockedUntil(null); setError(null); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [lockedUntil]);
+  const wait = lockedUntil ? Math.max(0, Math.ceil((lockedUntil - now) / 1000)) : 0;
+  const clock = wait >= 3600
+    ? `${Math.floor(wait / 3600)} h ${String(Math.floor((wait % 3600) / 60)).padStart(2, '0')} min`
+    : `${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, '0')}`;
 
   useEffect(() => {
     if (challenge?.otpauthUrl) QRCode.toDataURL(challenge.otpauthUrl, { margin: 1, width: 360 }).then(setQr).catch(() => setQr(null));
@@ -62,7 +77,21 @@ function SignIn({ kind }: { kind: Kind }) {
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof ApiError && e.code === 'INVALID_CREDENTIALS' ? 'That email and password don’t match an account. Check both and try again.' : errorMessage(e));
+      const details = e instanceof ApiError ? (e.body?.details as { attemptsLeft?: number; retryAfterSeconds?: number } | undefined) : undefined;
+      if (details?.retryAfterSeconds) {
+        setNow(Date.now());
+        setLockedUntil(Date.now() + details.retryAfterSeconds * 1000);
+        setPassword('');
+        setCode('');
+      }
+      const left = details?.attemptsLeft;
+      // Say so before the last tries are used up, not after.
+      const warning = left !== undefined && left > 0 && left <= 2 ? ` ${left === 1 ? 'One more wrong attempt' : `${left} more wrong attempts`} and sign-in is paused for a while.` : '';
+      setError(
+        e instanceof ApiError && e.code === 'INVALID_CREDENTIALS' ? `That email and password don’t match an account. Check both and try again.${warning}`
+          : e instanceof ApiError && e.code === 'INVALID_CODE' ? `That code is not right. Check the app and try again.${warning}`
+            : errorMessage(e),
+      );
     } finally {
       setBusy(false);
     }
@@ -102,6 +131,14 @@ function SignIn({ kind }: { kind: Kind }) {
 
   // Already signed in (for example after opening the wrong area): go to the right one.
   if (signedIn && !busy) return <Navigate to={signedIn === 'staff' ? '/staff' : '/portal'} replace />;
+
+  // Shown in place of the error while sign-in is paused.
+  const paused = lockedUntil ? (
+    <Banner tone="warn">
+      Too many wrong attempts, so sign-in is paused. You can try again in <span className="countdown">{clock}</span>.
+      {' '}Each pause is longer than the last. If you have forgotten your password, reset it instead: that lifts the pause.
+    </Banner>
+  ) : null;
 
   if (forgot) {
     return (
@@ -153,8 +190,8 @@ function SignIn({ kind }: { kind: Kind }) {
               <Input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
             </Field>
           )}
-          {error && <Banner tone="error">{error}</Banner>}
-          <Button type="submit" busy={busy} disabled={useRecovery ? recovery.trim().length < 8 : code.length !== 6}>Verify and sign in</Button>
+          {paused ?? (error && <Banner tone="error">{error}</Banner>)}
+          <Button type="submit" busy={busy} disabled={!!lockedUntil || (useRecovery ? recovery.trim().length < 8 : code.length !== 6)}>Verify and sign in</Button>
           {challenge.twoFactor === 'verify' && (
             <Button variant="ghost" onClick={() => { setUseRecovery((v) => !v); setError(null); }}>
               {useRecovery ? 'Use the authenticator app instead' : 'Lost your authenticator? Use a recovery code'}
@@ -172,11 +209,13 @@ function SignIn({ kind }: { kind: Kind }) {
       <p className="muted">{kind === 'staff' ? 'For the Ellen Great team. You will need your authenticator app.' : 'For business owners with an Ellen Great workspace.'}</p>
       <form className="stack" onSubmit={submitPassword}>
         <Field label="Email"><Input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-        <Field label="Password"><Input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-        {error && <Banner tone="error">{error}</Banner>}
-        <Button type="submit" busy={busy}>Sign in</Button>
+        <Field label="Password"><PasswordInput required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <div className="field-aside">
+          <Button variant="ghost" size="small" onClick={() => { setForgot(true); setError(null); }}>Forgot your password?</Button>
+        </div>
+        {paused ?? (error && <Banner tone="error">{error}</Banner>)}
+        <Button type="submit" busy={busy} disabled={!!lockedUntil}>Sign in</Button>
       </form>
-      <Button variant="ghost" onClick={() => { setForgot(true); setError(null); }}>Forgot your password?</Button>
     </AuthFrame>
   );
 }

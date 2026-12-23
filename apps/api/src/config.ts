@@ -55,6 +55,12 @@ const schema = z.object({
   // Spec 1.4 (8): devices a client account may be signed in on at once. A sign-in past the limit
   // ends the oldest session. 0 turns the limit off.
   CLIENT_MAX_SESSIONS: z.coerce.number().int().min(0).max(50).default(3),
+  // Development task B. The secret key of the Paystack account the website already uses (sk_test_... or
+  // sk_live_...). Unset: payment links cannot be issued and payment notifications are refused.
+  PAYSTACK_SECRET_KEY: z.string().regex(/^sk_(test|live)_\w+$/, 'Use the Paystack secret key: it starts with sk_test_ or sk_live_').optional(),
+  // Shared with the website (its FC_INTAKE_SECRET): signs every food costing request it sends here.
+  // Unset: requests from the website are refused.
+  INTAKE_SECRET: z.string().min(32).optional(),
   // Shown on error screens and in emails: who a user should contact for help.
   SUPPORT_CONTACT: z.string().max(200).optional(),
 });

@@ -189,7 +189,11 @@ export function useRecalc() {
 }
 
 export function ReadOnlyNotice({ scope }: { scope: Scope }) {
-  if (canEdit(scope)) return null;
+  if (scope.kind === 'staff') {
+    if (scope.canEdit) return null;
+    return <Banner tone="info">You can view these figures but not change them. The Super Admin has turned off “Edit costing and pricing” for your role.</Banner>;
+  }
+  if (scope.canEdit) return null;
   return (
     <Banner tone="warn">
       Your workspace or licence is not active, so you can view figures but not change them. Contact your consultant to reactivate it.

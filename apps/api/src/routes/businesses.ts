@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import type { AppDeps } from '../app';
@@ -7,6 +6,7 @@ import { audit } from '../lib/audit';
 import { randomToken, sha256 } from '../lib/crypto';
 import { isoDate, paging, parse, rowVersion, uuid } from '../lib/validate';
 import { patchRow } from '../lib/rows';
+import { createBusiness } from '../lib/business';
 import { createPasswordToken } from './auth';
 import { notifyStaff, sendEmail } from '../lib/notify';
 import { advanceEngagement, effectiveLicenceSql } from '../lib/engagement';
@@ -55,12 +55,12 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
   route(app, 'GET', '/v1/businesses', { auth: 'staff' }, async (req) => {
     const query = parse(paging.extend({ search: z.string().max(100).optional() }), req.query);
     return req.tx(async (q) => {
-      const where = query.search ? `WHERE b.business_name ILIKE $4 OR b.client_name ILIKE $4` : '';
+      const where = query.search ? `WHERE b.business_name ILIKE $4 OR b.client_name ILIKE $4 OR b.business_code ILIKE $4` : '';
       const params: unknown[] = [query.limit, query.offset, config.APP_TIMEZONE];
       if (query.search) params.push(`%${query.search}%`);
       const items = (
         await q.query(
-          `SELECT b.id, b.client_name, b.business_name, b.engagement_status, b.workspace_status, b.currency,
+          `SELECT b.id, b.business_code, b.review_status, b.client_name, b.business_name, b.engagement_status, b.workspace_status, b.currency,
                   ${effectiveLicenceSql('$3')} AS licence_status, l.expires_on AS licence_expires_on,
                   b.assigned_consultant_id, c.full_name AS consultant_name,
                   -- false when the assigned consultant has been deactivated: the business needs reassigning
@@ -78,7 +78,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     });
   });
 
-  route(app, 'POST', '/v1/businesses', { auth: 'staff', roles: ['super_admin', 'admin'] }, async (req, reply) => {
+  route(app, 'POST', '/v1/businesses', { auth: 'staff', roles: ['super_admin', 'admin'], right: 'businesses.manage' }, async (req, reply) => {
     const staff = requireStaff(req);
     const body = parse(
       z.object({
@@ -92,26 +92,18 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       }),
       req.body,
     );
-    const newId = randomUUID();
     const row = await req.tx(async (q) => {
-      // Scope the transaction to the new tenant first: INSERT ... RETURNING must also
-      // satisfy the SELECT policy, and an Admin has no access grant yet.
-      await q.query(`SELECT set_config('app.business_id', $1, true)`, [newId]);
-      const b = (
-        await q.query(
-          `INSERT INTO businesses (id, client_name, business_name, reg_number, contact_email, contact_phone, internal_notes, created_by, currency)
-           VALUES ($8, $1, $2, $3, $4, $5, $6, $7, $9) RETURNING *`,
-          [body.clientName, body.businessName, body.regNumber ?? null, body.contactEmail, body.contactPhone ?? null,
-           body.internalNotes ?? null, staff.id, newId, body.currency ?? 'NGN'],
-        )
-      ).rows[0];
+      const fallback = (await q.query<{ c: string }>('SELECT default_costing_currency AS c FROM system_settings')).rows[0]!.c;
+      // The same creation the automatic path uses after a verified payment (lib/business.ts).
+      // Entered by a member of staff, so it needs no further review.
+      const b = await createBusiness(q, {
+        clientName: body.clientName, businessName: body.businessName, regNumber: body.regNumber, contactEmail: body.contactEmail,
+        contactPhone: body.contactPhone, internalNotes: body.internalNotes, currency: body.currency ?? fallback,
+        createdBy: staff.id, reviewStatus: 'reviewed',
+      });
       if (staff.role === 'admin') {
         await q.query('INSERT INTO business_access (business_id, staff_id, granted_by) VALUES ($1, $2, $2)', [b.id, staff.id]);
       }
-      await q.query(
-        `INSERT INTO client_accounts (business_id, email, created_by) VALUES ($1, $2, $3)`,
-        [b.id, body.contactEmail, staff.id],
-      );
       await audit(q, { ...req.auditActor(), businessId: b.id, action: 'business.create', entity: 'businesses', entityId: b.id, after: b });
       await notifyStaff(q, { event: 'client_registered', businessId: b.id, audience: ['super_admin'], exclude: staff.id, payload: { businessName: b.business_name } });
       return b;
@@ -134,11 +126,19 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       const licence = (await q.query('SELECT * FROM licences WHERE business_id = $1', [req.businessId])).rows[0] ?? null;
       const client = (await q.query('SELECT id, email, status, last_login_at FROM client_accounts WHERE business_id = $1', [req.businessId])).rows[0] ?? null;
       const admins = (await q.query('SELECT staff_id FROM business_access WHERE business_id = $1', [req.businessId])).rows.map((r) => r.staff_id);
-      return { ...b, licence, clientAccount: client, adminIds: admins };
+      // Where the business came from: the website request and the payment that created it (task B, section 11).
+      const origin = b.source_request_id
+        ? (await q.query(
+            `SELECT r.id, r.reference, r.source, r.received_at, p.reference AS payment_reference, p.paid_amount::float8 AS paid_amount, p.paid_currency, p.paid_at
+             FROM service_requests r LEFT JOIN request_payments p ON p.request_id = r.id AND p.status = 'success' WHERE r.id = $1 LIMIT 1`,
+            [b.source_request_id])).rows[0] ?? null
+        : null;
+      const reviewer = b.reviewed_by ? (await q.query('SELECT full_name FROM staff_accounts WHERE id = $1', [b.reviewed_by])).rows[0]?.full_name ?? null : null;
+      return { ...b, licence, clientAccount: client, adminIds: admins, sourceRequest: origin, reviewedByName: reviewer };
     }),
   );
 
-  route(app, 'PATCH', '/v1/businesses/:id', { auth: 'staff', roles: ['super_admin', 'admin'], business: BIZ }, async (req) => {
+  route(app, 'PATCH', '/v1/businesses/:id', { auth: 'staff', roles: ['super_admin', 'admin'], right: 'businesses.manage', business: BIZ }, async (req) => {
     const body = parse(
       z.object({
         rowVersion,
@@ -188,6 +188,23 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     });
   });
 
+  // Task B, section 9: a business created from a paid request waits for someone to check what
+  // the client sent, confirm the costing currency and mark it reviewed.
+  route(app, 'POST', '/v1/businesses/:id/review', { auth: 'staff', roles: ['super_admin', 'admin'], right: 'businesses.manage', business: BIZ }, async (req) => {
+    const body = parse(z.object({ rowVersion, currency: currency.unwrap() }), req.body);
+    return req.tx(async (q) => {
+      const { before, after } = await patchRow(q, 'businesses', req.businessId!, body.rowVersion,
+        { review_status: 'reviewed', reviewed_at: new Date().toISOString(), reviewed_by: req.auditActor().actorId, currency: body.currency },
+        ['review_status', 'reviewed_at', 'reviewed_by', 'currency']);
+      if (before.review_status === 'reviewed') throw conflict('This business has already been reviewed', 'INVALID_TRANSITION');
+      await audit(q, {
+        ...req.auditActor(), businessId: req.businessId, action: 'business.reviewed', entity: 'businesses', entityId: req.businessId,
+        before: { review_status: before.review_status, currency: before.currency }, after: { review_status: 'reviewed', currency: after.currency },
+      });
+      return after;
+    });
+  });
+
   route(app, 'PUT', '/v1/businesses/:id/assignment',
     { auth: 'staff', roles: ['super_admin', 'admin'], perm: 'can_assign_consultants', business: BIZ },
     async (req) => {
@@ -221,7 +238,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
     });
 
   // ── Onboarding link ──────────────────────────────────────────────────
-  route(app, 'POST', '/v1/businesses/:id/onboarding-link', { auth: 'staff', business: BIZ }, async (req, reply) => {
+  route(app, 'POST', '/v1/businesses/:id/onboarding-link', { auth: 'staff', right: 'onboarding.manage', business: BIZ }, async (req, reply) => {
     const token = randomToken();
     const result = await req.tx(async (q) => {
       const b = (await q.query('SELECT business_name, contact_email, workspace_status FROM businesses WHERE id = $1', [req.businessId])).rows[0];

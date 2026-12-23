@@ -85,6 +85,15 @@ The API does not migrate the hosted database by itself. Apply new migrations to 
 
 If a migration is missed, the new deploy fails its health check: `/health` answers 503 with the number of migrations missing, the Render log names them ("database is missing N migration(s)"), and Render keeps the previous version live. Apply the migrations and redeploy. In December 2026 migrations 014 to 016 were missed this way; before this check, the deploy went live and the onboarding, recipe, report and export screens failed with "Something went wrong".
 
+## Website requests and Paystack
+
+Food costing requests from ellengreat.com and their payments (development task B) need two secrets here, set in the Render dashboard:
+
+- `PAYSTACK_SECRET_KEY`: the secret key of the Paystack account the website uses, in the same mode (test or live) as the website's own key. If the two differ, payment notifications passed on by the website are refused.
+- `INTAKE_SECRET`: 32 characters or more, the same value as `FC_INTAKE_SECRET` on the website.
+
+Without them the service runs as before: requests from the website and payment notifications are refused, and no payment link can be issued. The Settings page shows whether each is connected. The full setup, including the website's side, is in [requests-and-payments.md](requests-and-payments.md).
+
 ## Email (Resend)
 
 The app sends through Resend's SMTP service, from `no-reply@ellengreat.com`. Replies to that address are not read, so every email names where to get help: set `SUPPORT_CONTACT` (for example `pricing@ellengreat.com`) and it is shown on the sign-in pages.

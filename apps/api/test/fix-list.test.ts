@@ -694,10 +694,13 @@ describe('M2: the caller address is not taken from X-Forwarded-For', () => {
       for (let i = 0; i < 25; i++) {
         codes.push((await r.call('POST', '/v1/auth/client/login', { headers: { 'x-forwarded-for': `203.0.113.${i}` }, body: { email: 'nobody@client.test', password: 'x' } })).status);
       }
-      expect(codes.slice(0, 20).every((c) => c === 401)).toBe(true);
+      // Five wrong attempts lock this address out (migration 022: an email with no account is
+      // counted like any other), and the forged header does not get round that either.
+      expect(codes.slice(0, 5).every((c) => c === 401)).toBe(true);
+      expect(codes.slice(5, 20).every((c) => c === 423)).toBe(true);
       expect(codes.slice(20).every((c) => c === 429)).toBe(true);
       const denied = (await r.call('GET', '/v1/audit', { token: r.superToken })).body.items.filter((e: any) => e.action === 'client.login');
-      expect(denied.length).toBe(20);
+      expect(denied.length).toBe(5);
       expect(denied.every((e: any) => !String(e.ip).startsWith('203.0.113.'))).toBe(true);
     } finally {
       await teardown(r);

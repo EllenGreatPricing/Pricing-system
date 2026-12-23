@@ -13,6 +13,7 @@ import { createMailer, type Mailer } from './lib/mailer';
 import { JobQueue } from './services/jobs';
 import { authRoutes } from './routes/auth';
 import { staffRoutes } from './routes/staff';
+import { rightsRoutes } from './routes/rights';
 import { businessRoutes } from './routes/businesses';
 import { onboardingRoutes, MAX_UPLOAD_BYTES } from './routes/onboarding';
 import { reportRoutes } from './routes/reports';
@@ -23,6 +24,8 @@ import { webAppServer } from './web';
 import { brandedAddressRedirect } from './lib/area';
 import { analysisRoutes } from './routes/analysis';
 import { notificationRoutes } from './routes/notifications';
+import { requestRoutes } from './routes/requests';
+import { PaystackClient, type Paystack } from './lib/paystack';
 import { schemaChecker } from './db/schema-check';
 
 export type AppDeps = {
@@ -32,6 +35,7 @@ export type AppDeps = {
   mailer: Mailer;
   storage: Storage;
   queue: JobQueue;
+  paystack: Paystack;
 };
 
 export async function buildApp(opts: {
@@ -39,6 +43,8 @@ export async function buildApp(opts: {
   db: Database;
   mailer?: Mailer;
   storage?: Storage;
+  /** Tests stand in for Paystack; otherwise the account behind PAYSTACK_SECRET_KEY is used. */
+  paystack?: Paystack;
   logger?: boolean;
   /** Off in the test suite unless a test asks for it. */
   rateLimit?: boolean;
@@ -60,6 +66,7 @@ export async function buildApp(opts: {
     mailer: opts.mailer ?? createMailer(opts.config, { info: (m) => app.log.info(m), error: (o, m) => app.log.error(o, m) }),
     storage,
     queue: new JobQueue(opts.db, storage, (err) => app.log.error({ err }, 'background job failed')),
+    paystack: opts.paystack ?? new PaystackClient(opts.config.PAYSTACK_SECRET_KEY),
   };
   // Finish the job in hand before the database closes; queued jobs wait for the next start.
   app.addHook('onClose', async () => { await deps.queue.stop(); await closePdfWorker(); });
@@ -139,6 +146,7 @@ export async function buildApp(opts: {
   }));
   authRoutes(app, deps);
   staffRoutes(app, deps);
+  rightsRoutes(app);
   businessRoutes(app, deps);
   onboardingRoutes(app, deps);
   reportRoutes(app, deps);
@@ -147,6 +155,7 @@ export async function buildApp(opts: {
   costingRoutes(app, deps);
   analysisRoutes(app, deps);
   notificationRoutes(app);
+  await requestRoutes(app, deps);
 
   return { app, deps };
 }

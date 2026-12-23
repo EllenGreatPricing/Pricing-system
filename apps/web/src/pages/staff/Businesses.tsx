@@ -38,13 +38,16 @@ export function Businesses() {
                 { label: 'Workspaces active', value: all.data.items.filter((b) => b.workspace_status === 'active').length },
                 { label: 'Licences active', value: all.data.items.filter((b) => b.licence_status === 'active').length },
                 { label: 'Licences expired', value: all.data.items.filter((b) => b.licence_status === 'expired').length },
+                ...(all.data.items.some((b) => b.review_status === 'pending_review')
+                  ? [{ label: 'Pending review', value: all.data.items.filter((b) => b.review_status === 'pending_review').length }]
+                  : []),
               ]
             : undefined
         }
       />
 
       <Panel
-        title={<Input type="search" placeholder="Search by business or client name" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 360 }} aria-label="Search businesses" />}
+        title={<Input type="search" placeholder="Search by business, client or Business ID" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 360 }} aria-label="Search businesses" />}
         actions={list.data && <span className="muted small">{list.data.total} {list.data.total === 1 ? 'business' : 'businesses'}</span>}
         flush
       >
@@ -68,7 +71,16 @@ export function Businesses() {
               <tbody>
                 {list.data.items.map((b) => (
                   <tr key={b.id} className="clickable" onClick={() => navigate(`/staff/businesses/${b.id}`)}>
-                    <td><a href={`/staff/businesses/${b.id}`} onClick={(e) => e.preventDefault()} style={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}>{b.business_name}</a></td>
+                    <td>
+                      <a href={`/staff/businesses/${b.id}`} onClick={(e) => e.preventDefault()} style={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}>{b.business_name}</a>
+                      {/* Task B: the Business ID, and a flag on a business created from a paid request that nobody has checked yet. */}
+                      {(b.business_code || b.review_status === 'pending_review') && (
+                        <div className="row small muted" style={{ gap: 8, marginTop: 2 }}>
+                          {b.business_code && <span>{b.business_code}</span>}
+                          {b.review_status === 'pending_review' && <Status value="pending_review" label="Pending review" />}
+                        </div>
+                      )}
+                    </td>
                     <td data-label="Client">{b.client_name}</td>
                     <td data-label="Operator">
                       {/* F5: a deactivated consultant leaves the business without anyone working on it. */}
@@ -100,6 +112,7 @@ export function Businesses() {
 function CreateBusiness({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (id: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
+  // Left empty, the currency is the system's default costing currency (Settings).
   const [form, setForm] = useState({ businessName: '', clientName: '', contactEmail: '', contactPhone: '', regNumber: '', internalNotes: '', currency: 'NGN' });
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm({ ...form, [k]: e.target.value });
 

@@ -8,7 +8,7 @@ import { paging, parse, uuid } from '../lib/validate';
  * Consultant: their own actions. Visibility is enforced by the audit_log RLS policy.
  */
 export function auditRoutes(app: FastifyInstance) {
-  route(app, 'GET', '/v1/audit', { auth: 'staff' }, async (req) => {
+  route(app, 'GET', '/v1/audit', { auth: 'staff', right: 'audit.view' }, async (req) => {
     const f = parse(
       paging.extend({
         business_id: uuid.optional(),

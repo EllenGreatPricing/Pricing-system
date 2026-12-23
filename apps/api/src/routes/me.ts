@@ -20,7 +20,7 @@ export function meRoutes(app: FastifyInstance, { storage, queue, config }: AppDe
             [a.id],
           )
         ).rows[0];
-        return { kind: 'staff', ...s };
+        return { kind: 'staff', ...s, rights: [...a.rights] };
       });
     }
     return req.tx(async (q) => {
@@ -33,7 +33,7 @@ export function meRoutes(app: FastifyInstance, { storage, queue, config }: AppDe
           [req.businessId, config.APP_TIMEZONE],
         )
       ).rows[0];
-      return { kind: 'client', business: b, canEdit: a.kind === 'client' && a.workspaceStatus === 'active' && a.licenceActive };
+      return { kind: 'client', business: b, canEdit: a.kind === 'client' && a.workspaceStatus === 'active' && a.licenceActive, rights: a.kind === 'client' ? [...a.rights] : [] };
     });
   });
 
@@ -56,7 +56,7 @@ export function meRoutes(app: FastifyInstance, { storage, queue, config }: AppDe
     return job;
   }
 
-  route(app, 'POST', '/v1/businesses/:id/export', { auth: 'staff', business: { param: 'id' } }, async (req, reply) =>
+  route(app, 'POST', '/v1/businesses/:id/export', { auth: 'staff', right: 'data.export', business: { param: 'id' } }, async (req, reply) =>
     reply.code(202).send(await queueExport(req, 'staff')),
   );
 

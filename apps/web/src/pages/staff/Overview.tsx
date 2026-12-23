@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
-import { date, dateTime, humanize } from '../../lib/format';
+import { date, dateTime, humanize, minorMoney } from '../../lib/format';
 import { can } from '../../lib/scope';
 import { CopyField, LinkNotice } from '../../components/LinkNotice';
 import { useUnsavedChanges } from '../../lib/unsaved';
@@ -57,6 +57,7 @@ export function Overview() {
       {b.workspace_status === 'archived' && (
         <Banner tone="warn">This workspace is archived. The client cannot sign in to make changes. Restore it to continue work.</Banner>
       )}
+      <Review b={b} editable={can.editBusiness(me)} seesRequests={can.has(me, 'requests.view')} />
       <div className="grid-2">
         <Details b={b} editable={can.editBusiness(me)} />
         <div className="stack">
@@ -71,6 +72,60 @@ export function Overview() {
       <ExportData b={b} />
       {can.superAdmin(me) && b.workspace_status === 'archived' && <DeleteBusiness b={b} />}
     </div>
+  );
+}
+
+/**
+ * Task B, sections 9 and 11. A business created from a paid website request arrives here
+ * unchecked: this says where it came from (request and payment) and, until someone has gone
+ * through the details below and confirmed the costing currency, asks for it to be reviewed.
+ */
+function Review({ b, editable, seesRequests }: { b: Business; editable: boolean; seesRequests: boolean }) {
+  const toast = useToast();
+  const refresh = useRefresh(b.id);
+  const [currency, setCurrencyCode] = useState(b.currency);
+  useEffect(() => setCurrencyCode(b.currency), [b.currency]);
+  const pending = b.review_status === 'pending_review';
+  const o = b.sourceRequest;
+  const review = useMutation({
+    mutationFn: () => api(`/v1/businesses/${b.id}/review`, { body: { rowVersion: b.row_version, currency: currency.trim().toUpperCase() } }),
+    onSuccess: () => {
+      toast(`${b.business_name} marked as reviewed`);
+      refresh();
+    },
+  });
+  if (!pending && !o) return null;
+
+  return (
+    <Panel title={pending ? 'Review this business' : 'Where this business came from'}>
+      <div className="stack">
+        {pending && (
+          <Banner tone="warn">
+            This business was created automatically{o ? ' when the client’s payment was verified' : ''}. Check the details below against what the client sent, correct anything that is wrong, add notes if needed, confirm the costing currency, then mark it as reviewed.
+          </Banner>
+        )}
+        {o && (
+          <dl className="kv">
+            <dt>Website request</dt>
+            <dd>{seesRequests ? <Link to={`/staff/requests/${o.id}`}>{o.reference}</Link> : o.reference} <span className="muted">· received {dateTime(o.received_at)}</span></dd>
+            <dt>Payment</dt>
+            <dd>{o.payment_reference ? <>{o.payment_reference} · {minorMoney(o.paid_amount, o.paid_currency)} <span className="muted">· verified with Paystack{o.paid_at ? `, paid ${dateTime(o.paid_at)}` : ''}</span></> : '—'}</dd>
+            {b.business_code && <><dt>Business ID</dt><dd>{b.business_code}</dd></>}
+            {!pending && <><dt>Reviewed</dt><dd>{b.reviewed_at ? dateTime(b.reviewed_at) : '—'}{b.reviewedByName ? ` by ${b.reviewedByName}` : ''}</dd></>}
+          </dl>
+        )}
+        {pending && editable && (
+          <div className="row" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <Field label="Costing currency" hint="The currency this business’s costs and prices are worked in. Not the currency the fee was paid in.">
+              <Input maxLength={3} value={currency} onChange={(e) => setCurrencyCode(e.target.value)} style={{ textTransform: 'uppercase', maxWidth: 120 }} />
+            </Field>
+            <Button busy={review.isPending} disabled={currency.trim().length !== 3} onClick={() => review.mutate()}>Mark as reviewed</Button>
+          </div>
+        )}
+        {pending && !editable && <p className="muted" style={{ margin: 0 }}>An Admin reviews the business and marks it as reviewed.</p>}
+        {review.error && <ErrorBanner error={review.error} />}
+      </div>
+    </Panel>
   );
 }
 

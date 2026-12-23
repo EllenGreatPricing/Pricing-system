@@ -13,6 +13,8 @@ For engineers and for Ellen Great Consulting's records (specification 1.21). It 
 
 In production the web build and the API are served from one origin, with `/v1` routed to the API.
 
+Three routes are reached with no session at all, each protected in its own way: `/v1/intake/food-costing-requests` (the website, by a signature made with a shared secret), `/v1/hooks/paystack` (Paystack, by its own signature) and `/v1/pay/:token` (the client, by an unguessable link). They, and the timer that re-checks payments, work on tables that belong to no tenant yet (`service_requests`, `request_payments`, `paystack_events`), which only staff roles can read. See [requests-and-payments.md](requests-and-payments.md).
+
 ## How a request is kept inside one tenant
 
 1. The guard (`apps/api/src/guard.ts`) reads the token, loads the account, and checks the route's access rule: account type, staff role, permission flag, and for clients the workspace and licence state.

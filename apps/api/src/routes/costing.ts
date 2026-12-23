@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, RouteHandlerMethod } from 'fastify';
 import { D, ENGINE_VERSION, type Dec, type ExpenseFrequency, competitorStats, convertUnit, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
 import type { AppDeps } from '../app';
-import { route, type Access } from '../guard';
+import { route as guardRoute, type Access } from '../guard';
+import type { ClientRight } from '../lib/rights';
 import type { Queryable } from '../db/types';
 import { audit } from '../lib/audit';
 import { parseCsv } from '../lib/csv';
@@ -31,16 +32,30 @@ const refuseRetired = (row: { archived_at?: unknown }) => {
   if (row.archived_at) throw conflict('This record is retired. Restore it before changing it.', 'RETIRED');
 };
 
-/** Registers the staff route under /v1/businesses/:id and (optionally) the client twin under /v1/me. */
-function scoped(app: FastifyInstance, method: 'GET' | 'POST' | 'PUT', path: string, opts: { client: boolean; roles?: Access['roles'] }, handler: RouteHandlerMethod) {
-  route(app, method, `/v1/businesses/:id${path}`, { auth: 'staff', roles: opts.roles, business: { param: 'id' } }, handler);
-  if (opts.client) route(app, method, `/v1/me${path}`, { auth: 'client' }, handler);
+/**
+ * Every route in this file that changes something needs the "Edit costing and pricing" right,
+ * which the Super Admin sets per role (lib/rights.ts). A route that names its own right, or
+ * says `right: undefined` because it only works something out (a preview), is left as declared.
+ */
+const route: typeof guardRoute = (app, method, url, access, handler) =>
+  guardRoute(app, method, url, method === 'GET' || 'right' in access ? access : { ...access, right: 'costing.edit' }, handler);
+/** Marks a POST that saves nothing, so it needs no editing right. */
+const READ_ONLY = { right: undefined } as const;
+
+/**
+ * Registers the staff route under /v1/businesses/:id and (optionally) the client twin under /v1/me.
+ * `client` may name the right a client needs for it; `read` marks a POST that saves nothing.
+ */
+function scoped(app: FastifyInstance, method: 'GET' | 'POST' | 'PUT', path: string, opts: { client: boolean | ClientRight; roles?: Access['roles']; read?: boolean }, handler: RouteHandlerMethod) {
+  route(app, method, `/v1/businesses/:id${path}`, { auth: 'staff', roles: opts.roles, business: { param: 'id' }, ...(opts.read ? READ_ONLY : {}) }, handler);
+  if (opts.client) route(app, method, `/v1/me${path}`, { auth: 'client', ...(typeof opts.client === 'string' ? { clientRight: opts.client } : {}) }, handler);
 }
 
 /** Entity route open to staff (assignment-checked) and clients (RLS-scoped to their own tenant). */
-const entity = (table: string, client = true): Access => ({
+const entity = (table: string, client: boolean | ClientRight = true): Access => ({
   auth: client ? 'staff_or_client' : 'staff',
   business: { param: 'id', entity: table },
+  ...(typeof client === 'string' ? { clientRight: client } : {}),
 });
 
 // ── Ingredients ────────────────────────────────────────────────────────
@@ -127,7 +142,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     });
   });
 
-  scoped(app, 'POST', '/ingredients', { client: true }, async (req, reply) => {
+  scoped(app, 'POST', '/ingredients', { client: 'client.ingredients' }, async (req, reply) => {
     const body = parse(ingredientCreate, req.body);
     const result = await req.tx(async (q) => {
       const row = await insertIngredient(q, req.businessId!, req.auditActor().actorId, body);
@@ -138,7 +153,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     return reply.code(201).send(result);
   });
 
-  route(app, 'PATCH', '/v1/ingredients/:id', entity('ingredients'), async (req) => {
+  route(app, 'PATCH', '/v1/ingredients/:id', entity('ingredients', 'client.ingredients'), async (req) => {
     const id = (req.params as { id: string }).id;
     const body = parse(ingredientCreate.partial().extend({ rowVersion }), req.body);
     const changes = toColumns(body);
@@ -178,7 +193,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   );
 
   // CSV import: all rows valid, or nothing is written. (Excel: export the sheet as CSV.)
-  scoped(app, 'POST', '/ingredients/import', { client: true }, async (req, reply) => {
+  scoped(app, 'POST', '/ingredients/import', { client: 'client.ingredients' }, async (req, reply) => {
     if (typeof req.body !== 'string') throw badRequest('Send the file as text/csv');
     const { rows } = parseCsv(req.body);
     if (rows.length === 0) throw badRequest('The file has no rows');
@@ -414,7 +429,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     lines: z.array(lineSchema).max(200),
     directCosts: z.array(costItem).max(100).default([]),
   });
-  scoped(app, 'POST', '/recipes/preview', { client: true }, async (req) => {
+  scoped(app, 'POST', '/recipes/preview', { client: true, read: true }, async (req) => {
     const body = parse(previewSchema, req.body);
     try {
       await req.tx(async (q) => {
@@ -473,7 +488,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       return { ...r, labourCheck: check };
     }));
 
-  route(app, 'PATCH', '/v1/recipes/:id', entity('recipes'), async (req) => {
+  route(app, 'PATCH', '/v1/recipes/:id', entity('recipes', 'client.recipes'), async (req) => {
     const id = (req.params as { id: string }).id;
     const body = parse(z.object(recipeFields).partial().extend({ rowVersion }), req.body);
     return req.tx(async (q) => {
@@ -505,7 +520,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   // Spec 2.2.6. The preview never changes the saved recipe; saving makes a new recipe at the
   // new size (below), so an approved costing is never rewritten by scaling.
   const scaleBody = z.object({ newOutput: decimal.refine((v) => Number(v) > 0, 'Must be above 0') });
-  route(app, 'POST', '/v1/recipes/:id/scale', { ...entity('recipes'), clientGate: 'read' }, async (req) => {
+  route(app, 'POST', '/v1/recipes/:id/scale', { ...entity('recipes'), clientGate: 'read', ...READ_ONLY }, async (req) => {
     const id = (req.params as { id: string }).id;
     const { newOutput } = parse(scaleBody, req.body);
     return req.tx(async (q) => {
@@ -560,7 +575,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     return reply.code(201).send(result);
   });
 
-  route(app, 'POST', '/v1/recipes/:id/approve', entity('recipes', false), async (req) => {
+  route(app, 'POST', '/v1/recipes/:id/approve', { ...entity('recipes', false), right: 'recipes.approve' }, async (req) => {
     const id = (req.params as { id: string }).id;
     // Spec 2.3.4: when direct labour may also be in overhead, approval needs the consultant's word that it is not.
     const body = parse(z.object({
@@ -837,7 +852,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     }),
   );
 
-  route(app, 'PUT', '/v1/recipes/:id/pricing', entity('recipes'), async (req) => {
+  route(app, 'PUT', '/v1/recipes/:id/pricing', entity('recipes', 'client.pricing'), async (req) => {
     const recipeId = (req.params as { id: string }).id;
     const b = parse(
       z.object({

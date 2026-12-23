@@ -255,11 +255,11 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
 
   route(app, 'POST', '/v1/onboarding/documents', ONB, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'onboarding')));
   // Staff add a document for the business, such as an invoice handed over in person (U9).
-  route(app, 'POST', '/v1/businesses/:id/documents', { auth: 'staff', business: { param: 'id' } }, async (req, reply) =>
+  route(app, 'POST', '/v1/businesses/:id/documents', { auth: 'staff', right: 'documents.manage', business: { param: 'id' } }, async (req, reply) =>
     reply.code(201).send(await receiveDocument(req, 'staff')));
   // After activation the client keeps a document list and can add to it (L16). Staff uploads
   // appear only once shared; the database enforces this too (migration 014).
-  route(app, 'POST', '/v1/me/documents', { auth: 'client' }, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'client')));
+  route(app, 'POST', '/v1/me/documents', { auth: 'client', clientRight: 'client.documents' }, async (req, reply) => reply.code(201).send(await receiveDocument(req, 'client')));
   route(app, 'GET', '/v1/me/documents', { auth: 'client' }, async (req) =>
     req.tx(async (q) => ({
       items: (await q.query(
@@ -277,7 +277,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     })),
   );
 
-  const SUBMISSION = { auth: 'staff', business: { param: 'id', entity: 'submissions' } } as const;
+  const SUBMISSION = { auth: 'staff', right: 'onboarding.manage', business: { param: 'id', entity: 'submissions' } } as const;
 
   route(app, 'POST', '/v1/submissions/:id/request-correction', SUBMISSION, async (req) => {
     const { id } = req.params as { id: string };
@@ -317,7 +317,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   // ── Not applicable (fix list F2) ─────────────────────────────────────
   // A section that does not apply (a start-up has no sales history) is waived with a reason,
   // whether or not the client started it. A waived section counts as done for activation.
-  const SECTION = { auth: 'staff', business: { param: 'id' } } as const;
+  const SECTION = { auth: 'staff', right: 'onboarding.manage', business: { param: 'id' } } as const;
   const sectionParam = (req: { params: unknown }) => parse(z.object({ section: z.enum(SECTIONS) }), { section: (req.params as { section: string }).section }).section;
 
   route(app, 'POST', '/v1/businesses/:id/submissions/:section/waive', SECTION, async (req) => {
@@ -366,7 +366,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   // ── Carry validated onboarding answers into the workspace (spec 1.2, 1.7, 1.21) ──
   // So nobody retypes what the client already submitted. Each section is imported once;
   // rows that cannot be read safely are listed in `skipped` and left for staff, never guessed.
-  route(app, 'POST', '/v1/businesses/:id/onboarding-import', { auth: 'staff', business: { param: 'id' } }, async (req) =>
+  route(app, 'POST', '/v1/businesses/:id/onboarding-import', { auth: 'staff', right: 'onboarding.manage', business: { param: 'id' } }, async (req) =>
     req.tx(async (q) => {
       const bid = req.businessId!;
       const actor = req.auditActor().actorId;
@@ -495,7 +495,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
 
   // Share a document with the client, or take it back. Only staff uploads can be hidden:
   // what the client sent is already theirs.
-  route(app, 'POST', '/v1/documents/:id/visibility', { auth: 'staff', business: { param: 'id', entity: 'documents' } }, async (req) => {
+  route(app, 'POST', '/v1/documents/:id/visibility', { auth: 'staff', right: 'documents.manage', business: { param: 'id', entity: 'documents' } }, async (req) => {
     const { id } = req.params as { id: string };
     const body = parse(z.object({ clientVisible: z.boolean() }), req.body);
     return req.tx(async (q) => {
@@ -513,7 +513,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     });
   });
 
-  route(app, 'POST', '/v1/documents/:id/delete', { auth: 'staff', business: { param: 'id', entity: 'documents' } }, async (req) => {
+  route(app, 'POST', '/v1/documents/:id/delete', { auth: 'staff', right: 'documents.manage', business: { param: 'id', entity: 'documents' } }, async (req) => {
     const { id } = req.params as { id: string };
     return req.tx(async (q) => {
       const d = (await q.query('UPDATE documents SET deleted_at = now(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id, filename, deleted_at', [id, req.auditActor().actorId])).rows[0];

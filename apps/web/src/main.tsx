@@ -25,8 +25,13 @@ const Businesses = lazy(() => import('./pages/staff/Businesses').then((m) => ({ 
 const Overview = lazy(() => import('./pages/staff/Overview').then((m) => ({ default: m.Overview })));
 const OnboardingReview = lazy(() => import('./pages/staff/OnboardingReview').then((m) => ({ default: m.OnboardingReview })));
 const StaffReports = lazy(() => import('./pages/staff/StaffReports').then((m) => ({ default: m.StaffReports })));
+const RolesPage = lazy(() => import('./pages/staff/RolesPage').then((m) => ({ default: m.RolesPage })));
 const Team = lazy(() => import('./pages/staff/Team').then((m) => ({ default: m.Team })));
 const AuditPage = lazy(() => import('./pages/staff/AuditPage').then((m) => ({ default: m.AuditPage })));
+const Requests = lazy(() => import('./pages/staff/Requests').then((m) => ({ default: m.Requests })));
+const RequestDetail = lazy(() => import('./pages/staff/Requests').then((m) => ({ default: m.RequestDetail })));
+const SettingsPage = lazy(() => import('./pages/staff/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const Pay = lazy(() => import('./pages/public/Pay').then((m) => ({ default: m.Pay })));
 const Notifications = lazy(() => import('./pages/staff/Notifications').then((m) => ({ default: m.Notifications })));
 const PortalLayout = lazy(() => import('./pages/portal/PortalLayout').then((m) => ({ default: m.PortalLayout })));
 const PortalHome = lazy(() => import('./pages/portal/PortalHome').then((m) => ({ default: m.PortalHome })));
@@ -138,7 +143,7 @@ function Client({ view, title, sub }: { view: (scope: Scope, params: Record<stri
   const params = useParams();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   if (!me.data) return <Loading />;
-  const page = view({ kind: 'client', canEdit: me.data.canEdit }, params);
+  const page = view({ kind: 'client', canEdit: me.data.canEdit, rights: me.data.rights }, params);
   if (!title) return <>{page}</>;
   return (
     <div className="stack">
@@ -158,12 +163,18 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteErr
   ...['/onboard', '/onboard/:token', '/onboarding'].map((path) => (
     { path, element: <OnlyFor side="client"><PublicFrame><Onboarding /></PublicFrame></OnlyFor>, handle: t('Onboarding') }
   )),
+  // Task B: the private link a client pays an approved food costing request through.
+  { path: '/pay/:token', element: <OnlyFor side="client"><Pay /></OnlyFor>, handle: t('Payment') },
   {
     path: '/staff',
     element: <OnlyFor side="staff"><StaffLayout /></OnlyFor>,
     children: [
       { index: true, element: <Businesses />, handle: t('Businesses') },
+      { path: 'requests', element: <Requests />, handle: t('Requests') },
+      { path: 'requests/:requestId', element: <RequestDetail />, handle: t('Request') },
+      { path: 'settings', element: <SettingsPage />, handle: t('Settings') },
       { path: 'team', element: <Team />, handle: t('Team') },
+      { path: 'roles', element: <RolesPage />, handle: t('Roles and rights') },
       { path: 'audit', element: <AuditPage />, handle: t('Activity log') },
       { path: 'notifications', element: <Notifications />, handle: t('Notifications') },
       {

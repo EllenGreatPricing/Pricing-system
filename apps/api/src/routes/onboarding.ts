@@ -8,7 +8,11 @@ import { parse } from '../lib/validate';
 import { notifyStaff, sendEmail } from '../lib/notify';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
-import { unitDimension } from '@egf/engine';
+import { costPerStandardUnit } from '@egf/engine';
+import {
+  ONBOARDING_FORMS, REGIONS, SECTIONS, amount, countryName, planIngredient, planPackaging, planProfile, planYield, profileCurrency, profilePrefill,
+  reviewNotes, submissionProblems,
+} from '../lib/onboarding-forms';
 import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
 import type { Queryable } from '../db/types';
@@ -16,97 +20,7 @@ import { insertIngredient } from './costing';
 import { insertSale } from './analysis';
 import { checkUpload } from '../lib/filetype';
 
-/**
- * Working set of onboarding sections. The specification leaves the exact fields to be
- * "specified separately" (3.10), so these stay provisional until Ellen Great Consulting
- * supplies them. Validated sections are carried into the workspace by the import route below.
- */
-type Col = { key: string; label: string; type?: 'text' | 'number' | 'month' };
-/**
- * `required`: a section cannot be submitted without it (audit: empty sections were accepted).
- * For a list it means at least one row whose first column is filled.
- */
-type FormField =
-  | { key: string; label: string; type: 'text' | 'textarea' | 'number'; hint?: string; required?: boolean }
-  | { key: string; label: string; type: 'list'; columns: Col[]; hint?: string; required?: boolean };
-
-export const ONBOARDING_FORMS: { section: string; title: string; intro: string; fields: FormField[] }[] = [
-  {
-    section: 'business_profile', title: 'Business profile', intro: 'Tell us how the business trades today.',
-    fields: [
-      { key: 'tradingName', label: 'Trading name', type: 'text', required: true },
-      { key: 'address', label: 'Address', type: 'textarea', required: true },
-      { key: 'businessType', label: 'Type of business', type: 'text', required: true, hint: 'For example: restaurant, bakery, catering, food truck' },
-      { key: 'openingHours', label: 'Opening hours', type: 'text' },
-      { key: 'staffCount', label: 'Number of staff', type: 'number' },
-    ],
-  },
-  {
-    section: 'menu_products', title: 'Menu and products', intro: 'List everything you sell, with today’s selling price.',
-    fields: [{ key: 'products', label: 'Products', type: 'list', required: true, columns: [
-      { key: 'name', label: 'Product' }, { key: 'category', label: 'Category' },
-      { key: 'portionSize', label: 'Portion size' }, { key: 'currentPrice', label: 'Selling price (₦)', type: 'number' },
-    ] }],
-  },
-  {
-    section: 'ingredients_suppliers', title: 'Ingredients and suppliers', intro: 'Use the pack size and price from your latest purchase.',
-    fields: [
-      { key: 'ingredients', label: 'Ingredients', type: 'list', required: true, columns: [
-        { key: 'name', label: 'Ingredient' }, { key: 'packSize', label: 'Pack size', hint: 'e.g. 25 kg' } as Col,
-        { key: 'price', label: 'Price paid (₦)', type: 'number' }, { key: 'supplier', label: 'Supplier' },
-      ] },
-      { key: 'suppliers', label: 'Suppliers', type: 'list', columns: [{ key: 'name', label: 'Supplier' }, { key: 'phone', label: 'Phone' }] },
-    ],
-  },
-  {
-    section: 'operating_costs', title: 'Operating costs', intro: 'Regular costs that are not ingredients: rent, power, salaries, fuel.',
-    fields: [{ key: 'expenses', label: 'Monthly costs', type: 'list', required: true, columns: [
-      { key: 'description', label: 'Cost' }, { key: 'category', label: 'Category' }, { key: 'monthlyAmount', label: 'Per month (₦)', type: 'number' },
-    ] }],
-  },
-  {
-    section: 'sales_history', title: 'Sales history', intro: 'The last three months are enough to start.',
-    fields: [
-      { key: 'monthlyRevenue', label: 'Revenue by month', type: 'list', required: true, columns: [{ key: 'month', label: 'Month', type: 'month' }, { key: 'revenue', label: 'Revenue (₦)', type: 'number' }] },
-      { key: 'productSales', label: 'Sales by product', type: 'list', hint: 'Units sold and the money taken for each product in a month. These carry over into the sales analysis.', columns: [
-        { key: 'product', label: 'Product' }, { key: 'month', label: 'Month', type: 'month' },
-        { key: 'qtySold', label: 'Units sold', type: 'number' }, { key: 'revenue', label: 'Revenue (₦)', type: 'number' },
-      ] },
-    ],
-  },
-];
-export const SECTIONS = ONBOARDING_FORMS.map((f) => f.section) as [string, ...string[]];
-
-const filled = (v: unknown) => (typeof v === 'string' ? v.trim() !== '' : typeof v === 'number');
-const NUMBER = /^\d+(\.\d+)?$/;
-
-/**
- * What stops a section from being submitted: required answers left empty, and figures that are
- * not numbers. A file attached to the section stands in for the required lists (a client may
- * send a spreadsheet instead of typing), but not for the plain answers. Returns field -> message.
- */
-export function submissionProblems(section: string, payload: Record<string, unknown>, hasDocument: boolean): Record<string, string> {
-  const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
-  const problems: Record<string, string> = {};
-  for (const f of form.fields) {
-    const v = payload[f.key];
-    if (f.type !== 'list') {
-      if (f.required && !filled(v)) problems[f.key] = `${f.label} is required`;
-      else if (f.type === 'number' && filled(v) && !NUMBER.test(String(v).replace(/,/g, '').trim())) problems[f.key] = `${f.label} must be a number`;
-      continue;
-    }
-    const rows = (Array.isArray(v) ? v : []).filter((r): r is Record<string, unknown> => !!r && typeof r === 'object');
-    const first = f.columns[0]!.key;
-    const used = rows.filter((r) => f.columns.some((c) => filled(r[c.key])));
-    for (const [i, r] of used.entries()) {
-      if (!filled(r[first])) { problems[f.key] = `${f.label}, row ${i + 1}: ${f.columns[0]!.label} is missing`; break; }
-      const bad = f.columns.find((c) => c.type === 'number' && filled(r[c.key]) && !NUMBER.test(String(r[c.key]).replace(/,/g, '').trim()));
-      if (bad) { problems[f.key] = `${f.label}, row ${i + 1}: ${bad.label} must be a number`; break; }
-    }
-    if (f.required && !used.length && !hasDocument && !problems[f.key]) problems[f.key] = `Add at least one row to ${f.label}, or attach a file to this section`;
-  }
-  return problems;
-}
+export { ONBOARDING_FORMS, SECTIONS, submissionProblems };
 
 /**
  * Where each section of the full list stands. A section nobody has started has no row, so
@@ -148,14 +62,26 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   // ── Client side (onboarding link token in X-Onboarding-Token) ────────
   route(app, 'GET', '/v1/onboarding/forms', ONB, async (req) =>
     req.tx(async (q) => {
-      const b = (await q.query('SELECT business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      // What the business record already holds: shown to the client, and the starting answers for the profile.
+      const b = (await q.query(
+        `SELECT business_name, client_name, contact_email, contact_phone, business_code, currency, business_type, operating_models, country, region, city, address
+           FROM businesses WHERE id = $1`, [req.businessId])).rows[0];
       const submissions = (
         await q.query('SELECT id, section, payload, status, requested_changes, submitted_at, updated_at FROM submissions WHERE business_id = $1', [req.businessId])
       ).rows;
       const documents = (
         await q.query('SELECT id, filename, mime, size, section, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL AND client_visible', [req.businessId])
       ).rows;
-      return { businessName: b?.business_name, forms: ONBOARDING_FORMS, submissions, documents };
+      const profile = submissions.find((s) => s.section === 'business_profile')?.payload as Record<string, unknown> | undefined;
+      return {
+        businessName: b?.business_name,
+        business: { businessName: b?.business_name, clientName: b?.client_name, contactEmail: b?.contact_email, contactPhone: b?.contact_phone, businessCode: b?.business_code },
+        // Prices in the form are labelled with the costing currency the client has chosen, or the one on record.
+        currency: (profile && profileCurrency(profile)) || b?.currency || 'NGN',
+        prefill: { business_profile: profilePrefill(b ?? {}) },
+        regions: REGIONS,
+        forms: ONBOARDING_FORMS, submissions, documents,
+      };
     }),
   );
 
@@ -188,8 +114,8 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       ).rows[0];
       const counts = (
         await q.query<{ submitted: number }>(
-          `SELECT count(*) FILTER (WHERE status IN ('submitted','validated','waived'))::int AS submitted FROM submissions WHERE business_id = $1`,
-          [req.businessId],
+          `SELECT count(*) FILTER (WHERE status IN ('submitted','validated','waived'))::int AS submitted FROM submissions WHERE business_id = $1 AND section = ANY($2::text[])`,
+          [req.businessId, SECTIONS],
         )
       ).rows[0]!;
       const next = counts.submitted >= SECTIONS.length ? 'information_submitted' : 'information_pending';
@@ -269,12 +195,20 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
 
   // ── Staff review ─────────────────────────────────────────────────────
   route(app, 'GET', '/v1/businesses/:id/submissions', { auth: 'staff', business: { param: 'id' } }, async (req) =>
-    req.tx(async (q) => ({
-      submissions: (await q.query('SELECT * FROM submissions WHERE business_id = $1 ORDER BY section', [req.businessId])).rows,
+    req.tx(async (q) => {
+      const submissions = (await q.query('SELECT * FROM submissions WHERE business_id = $1 ORDER BY section', [req.businessId])).rows;
+      const answers = Object.fromEntries(submissions.map((s) => [s.section, s.payload as Record<string, unknown>]));
+      return {
+      submissions,
+      // The form itself, so answers are shown under the labels the client saw.
+      forms: ONBOARDING_FORMS,
+      // Per section: yields flagged for internal review, and rows that cannot be carried over as they stand.
+      reviewNotes: Object.fromEntries(submissions.map((s) => [s.section, reviewNotes(s.section, s.payload ?? {}, answers)])),
       // Every section of the form, started or not, in form order.
       sections: await sectionStates(q, req.businessId!),
       documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, client_visible, shared_by, shared_at, created_at, deleted_at, deleted_by FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
-    })),
+      };
+    }),
   );
 
   const SUBMISSION = { auth: 'staff', right: 'onboarding.manage', business: { param: 'id', entity: 'submissions' } } as const;
@@ -291,7 +225,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
       // Client-facing text only: the requested changes, never internal notes.
       const mail = await sendEmail(q, mailer, { to: b.contact_email, template: 'correction_requested', subject: `Changes requested for ${b.business_name}`,
-        text: `Please update the "${s.section}" section of your onboarding: ${body.requestedChanges}`, businessId: req.businessId, payload: { section: s.section } });
+        text: `Please update the "${ONBOARDING_FORMS.find((f) => f.section === s.section)?.title ?? s.section}" section of your onboarding: ${body.requestedChanges}`, businessId: req.businessId, payload: { section: s.section } });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.request_correction', entity: 'submissions', entityId: id, before: { status: s.status }, after: { status: after.status } });
       return { ...after, emailDelivered: mail.delivered, sentTo: b.contact_email };
     });
@@ -370,34 +304,93 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     req.tx(async (q) => {
       const bid = req.businessId!;
       const actor = req.auditActor().actorId;
-      const subs = (await q.query(`SELECT id, section, payload FROM submissions WHERE business_id = $1 AND status = 'validated' AND imported_at IS NULL FOR UPDATE`, [bid])).rows;
+      let subs = (await q.query(`SELECT id, section, payload FROM submissions WHERE business_id = $1 AND status = 'validated' AND imported_at IS NULL FOR UPDATE`, [bid])).rows;
+      // Yield information attaches to ingredients, so it waits until the ingredient list is in the workspace.
+      if (subs.some((s) => s.section === 'ingredient_yield') && !subs.some((s) => s.section === 'ingredients')) {
+        const list = (await q.query(`SELECT status, imported_at FROM submissions WHERE business_id = $1 AND section = 'ingredients'`, [bid])).rows[0];
+        if (!list?.imported_at && list?.status !== 'waived') {
+          subs = subs.filter((s) => s.section !== 'ingredient_yield');
+          if (subs.length === 0) throw conflict('Yield information is carried over with the ingredient list, or after it. Validate the ingredient section first.', 'NOTHING_TO_IMPORT');
+        }
+      }
       if (subs.length === 0) throw conflict('There is nothing new to import: sections must be validated, and each is imported once', 'NOTHING_TO_IMPORT');
       const payload = (section: string) => subs.find((s) => s.section === section)?.payload as Record<string, unknown> | undefined;
       const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
       const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
-      const amount = (v: unknown) => (/^\d+(\.\d+)?$/.test(text(v).replace(/,/g, '')) ? text(v).replace(/,/g, '') : null);
       const month = (v: unknown) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(text(v)) ? text(v) : null);
-      const created = { ingredients: 0, products: 0, expenses: 0, revenueMonths: 0, salesLines: 0 };
+      const created = { profile: 0, ingredients: 0, yields: 0, yieldFlags: 0, packaging: 0, products: 0, expenses: 0, revenueMonths: 0, salesLines: 0 };
       const skipped: { section: string; item: string; reason: string }[] = [];
 
-      // Ingredients: "25 kg" becomes one pack of 25 kg, costed per gram.
-      const BASE = { weight: 'g', volume: 'ml', count: 'pc' } as const;
-      for (const row of list(payload('ingredients_suppliers')?.ingredients)) {
-        const name = text(row.name);
-        if (!name) continue;
-        const pack = /^(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$/.exec(text(row.packSize));
-        const dim = pack ? unitDimension(pack[2]!) : null;
-        const price = amount(row.price);
-        const skip = (reason: string) => skipped.push({ section: 'ingredients_suppliers', item: name, reason });
-        if (!pack || !dim || Number(pack[1]) <= 0) { skip(`Pack size "${text(row.packSize)}" is not a quantity and unit such as 25 kg`); continue; }
-        if (price === null) { skip('Price is missing or not a number'); continue; }
-        if ((await q.query('SELECT 1 FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2)', [bid, name])).rows.length) { skip('An ingredient with this name already exists'); continue; }
-        const ing = await insertIngredient(q, bid, actor, {
-          name: name.slice(0, 200), purchaseUnit: pack[2]!, packCount: '1', qtyPerPack: pack[1]!, standardUnit: BASE[dim], price,
-          supplier: text(row.supplier).slice(0, 200) || null, notes: 'From onboarding',
-        });
+      // Business profile: onto the business record itself, never a second record. An answer the
+      // client left out leaves what is already there.
+      const profile = payload('business_profile');
+      if (profile) {
+        const p = planProfile(profile);
+        const before = (await q.query('SELECT business_type, operating_models, country, region, city, address, currency FROM businesses WHERE id = $1 FOR UPDATE', [bid])).rows[0];
+        const after = (await q.query(
+          `UPDATE businesses SET business_type = COALESCE($2, business_type),
+                  operating_models = CASE WHEN cardinality($3::text[]) > 0 THEN $3::text[] ELSE operating_models END,
+                  country = COALESCE($4, country), region = COALESCE($5, region), city = COALESCE($6, city), address = COALESCE($7, address),
+                  currency = COALESCE($8, currency)
+            WHERE id = $1 RETURNING business_type, operating_models, country, region, city, address, currency`,
+          [bid, p.business_type, p.operating_models, p.country, p.region, p.city, p.address, p.currency])).rows[0];
+        await audit(q, { ...req.auditActor(), businessId: bid, action: 'business.profile_from_onboarding', entity: 'businesses', entityId: bid, before, after });
+        created.profile = 1;
+        if (text(profile.currency) && !p.currency) skipped.push({ section: 'business_profile', item: 'Costing currency', reason: 'Not a recognised currency, so the costing currency was left as it is' });
+      }
+
+      // Ingredients: into Ingredient Management, one record per name. 2 bags of 25 kg become
+      // two packs of 25 kg, costed per gram.
+      for (const row of list(payload('ingredients')?.ingredients)) {
+        const plan = planIngredient(row);
+        if (!plan.name) continue;
+        const skip = (reason: string) => skipped.push({ section: 'ingredients', item: plan.name, reason });
+        if (!plan.input) { skip(plan.problem!); continue; }
+        if ((await q.query('SELECT 1 FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2)', [bid, plan.name])).rows.length) { skip('An ingredient with this name already exists'); continue; }
+        const ing = await insertIngredient(q, bid, actor, plan.input);
         await recalculate(q, bid, { entity: 'ingredient', id: ing.id });
         created.ingredients++;
+      }
+
+      // Yield: onto the ingredient it names. A measured yield is worked out here from the two
+      // quantities; where the client has no figures the ingredient is flagged for the team.
+      for (const row of list(payload('ingredient_yield')?.yields)) {
+        const y = planYield(row);
+        if (!y.ingredient || !y.response || y.response === 'not_applicable') continue;
+        const skip = (reason: string) => skipped.push({ section: 'ingredient_yield', item: y.ingredient, reason });
+        const ing = (await q.query(
+          'SELECT id, yield_pct, usable_qty FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2) AND archived_at IS NULL ORDER BY created_at LIMIT 1 FOR UPDATE', [bid, y.ingredient])).rows[0];
+        if (!ing) { skip(`There is no ingredient with this name in the workspace${y.yieldPct ? '' : '. Once it is added, its yield still needs deciding: the client had no figures'}`); continue; }
+        if (ing.yield_pct !== null || ing.usable_qty !== null) { skip('This ingredient already has a yield recorded, which was left as it is'); continue; }
+        const note = y.notes ? `Client note on yield: ${y.notes}` : null;
+        if (y.yieldPct) {
+          await q.query(
+            `UPDATE ingredients SET yield_pct = $2, yield_method = 'measured', costing_method = 'yield_adjusted', yield_review = NULL, notes = left(concat_ws(E'\n', notes, $3::text), 2000) WHERE id = $1`,
+            [ing.id, y.yieldPct, note]);
+          await recalculate(q, bid, { entity: 'ingredient', id: ing.id });
+          created.yields++;
+        } else {
+          await q.query(`UPDATE ingredients SET yield_review = 'needed', notes = left(concat_ws(E'\n', notes, $2::text), 2000) WHERE id = $1`, [ing.id, note]);
+          created.yieldFlags++;
+          if (y.problem) skip(`${y.problem}. The ingredient is flagged for a yield decision`);
+        }
+      }
+
+      // Packaging: into the business's packaging records, kept apart from ingredients.
+      for (const row of list(payload('packaging')?.items)) {
+        const plan = planPackaging(row);
+        if (!plan.name) continue;
+        const skip = (reason: string) => skipped.push({ section: 'packaging', item: plan.name, reason });
+        if (!plan.input) { skip(plan.problem!); continue; }
+        if ((await q.query('SELECT 1 FROM packaging_items WHERE business_id = $1 AND lower(name) = lower($2) AND archived_at IS NULL', [bid, plan.name])).rows.length) { skip('A packaging item with this name already exists'); continue; }
+        const k = plan.input;
+        const each = costPerStandardUnit(k.price, k.packCount, k.unitsPerPack);
+        if (!each.ok) { skip(each.errors.map((e) => e.message).join('; ')); continue; }
+        await q.query(
+          `INSERT INTO packaging_items (business_id, name, category, purchase_unit, pack_count, units_per_pack, price, cost_per_unit, usual_qty, usual_per, notes, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [bid, k.name, k.category, k.purchaseUnit, k.packCount, k.unitsPerPack, k.price, each.value.toFixed(6), k.usualQty, k.usualPer, k.notes, actor]);
+        created.packaging++;
       }
 
       // Products: a recipe shell with today's selling price. It has no cost until ingredients are added.

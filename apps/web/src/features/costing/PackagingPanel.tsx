@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { naira, plain, sym } from '../../lib/format';
-import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel } from '../../components/ui';
+import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select } from '../../components/ui';
 import { useConfirm } from '../../components/Confirm';
 import { isDecimal, isPositive, opt, useRecalc, useRetire } from './shared';
 
@@ -14,6 +14,9 @@ import { isDecimal, isPositive, opt, useRecalc, useRetire } from './shared';
 export type PackagingItem = {
   id: string; name: string; purchase_unit: string; pack_count: string; units_per_pack: string; price: string; cost_per_unit: string;
   supplier: string | null; notes: string | null; used_in_recipes: number; row_version: number; archived_at?: string | null;
+  category?: string | null;
+  /** How many one product, or one batch, normally takes: what the client said at onboarding. */
+  usual_qty?: string | null; usual_per?: 'product' | 'batch' | null;
 };
 
 export const packagingKey = (businessId: string) => ['packaging-items', businessId];
@@ -74,7 +77,11 @@ export function PackagingPanel({ businessId }: { businessId: string }) {
             <tbody>
               {list.data.items.map((k) => (
                 <tr key={k.id}>
-                  <td><strong>{k.name}</strong>{k.supplier && <div className="small muted">{k.supplier}</div>}</td>
+                  <td>
+                    <strong>{k.name}</strong>
+                    {(k.category || k.supplier) && <div className="small muted">{[k.category, k.supplier].filter(Boolean).join(' · ')}</div>}
+                    {k.usual_qty && <div className="small muted">Usually {plain(k.usual_qty, 3)} per {k.usual_per ?? 'product'}</div>}
+                  </td>
                   <td className="small">{plain(k.pack_count, 3)} {k.purchase_unit} × {plain(k.units_per_pack, 3)}</td>
                   <td className="num">{naira(k.price)}</td>
                   <td className="num">{naira(k.cost_per_unit, 4)}</td>
@@ -139,11 +146,13 @@ function PackagingModal({ businessId, item, onClose, onSaved }: {
   const [f, setF] = useState({
     name: item?.name ?? '', purchaseUnit: item?.purchase_unit ?? 'pack', packCount: item ? bare(item.pack_count) : '1',
     unitsPerPack: item ? bare(item.units_per_pack) : '', price: item ? bare(item.price) : '', supplier: item?.supplier ?? '', notes: item?.notes ?? '',
+    category: item?.category ?? '', usualQty: item?.usual_qty ? bare(item.usual_qty) : '', usualPer: item?.usual_per ?? 'product',
   });
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const save = useMutation({
     mutationFn: async () => {
-      const body = { name: f.name.trim(), purchaseUnit: f.purchaseUnit.trim(), packCount: f.packCount, unitsPerPack: f.unitsPerPack, price: f.price, supplier: opt(f.supplier), notes: opt(f.notes) };
+      const body = { name: f.name.trim(), purchaseUnit: f.purchaseUnit.trim(), packCount: f.packCount, unitsPerPack: f.unitsPerPack, price: f.price, supplier: opt(f.supplier), notes: opt(f.notes),
+        category: opt(f.category), usualQty: isPositive(f.usualQty) ? f.usualQty : null, usualPer: isPositive(f.usualQty) ? f.usualPer : null };
       if (!item) {
         const k = await api<PackagingItem>(`/v1/businesses/${businessId}/packaging-items`, { body });
         return { name: k.name, recipes: [] };
@@ -167,11 +176,16 @@ function PackagingModal({ businessId, item, onClose, onSaved }: {
         {item && item.used_in_recipes > 0 && <Banner tone="info">Used in {item.used_in_recipes} {item.used_in_recipes === 1 ? 'recipe' : 'recipes'}. A new price recalculates each of them.</Banner>}
         <div className="grid-form">
           <Field label="Name" error={fe?.name}><Input value={f.name} onChange={(e) => set('name')(e.target.value)} placeholder="e.g. 750 ml takeaway bowl" autoFocus /></Field>
+          <Field label="Category"><Input value={f.category} onChange={(e) => set('category')(e.target.value)} placeholder="e.g. Food Containers" /></Field>
           <Field label="Supplier"><Input value={f.supplier} onChange={(e) => set('supplier')(e.target.value)} /></Field>
           <Field label="Number bought" error={fe?.packCount}><NumberInput value={f.packCount} onChange={set('packCount')} /></Field>
           <Field label="Bought as" hint="carton, pack, roll…" error={fe?.purchaseUnit}><Input value={f.purchaseUnit} onChange={(e) => set('purchaseUnit')(e.target.value)} /></Field>
           <Field label="Pieces in each" error={fe?.unitsPerPack}><NumberInput value={f.unitsPerPack} onChange={set('unitsPerPack')} /></Field>
           <Field label={`Price paid (${sym()})`} hint="Total for everything bought" error={fe?.price}><NumberInput value={f.price} onChange={set('price')} /></Field>
+        </div>
+        <div className="grid-form">
+          <Field label="Usual quantity used" hint="How many one product or batch normally takes. Optional."><NumberInput value={f.usualQty} onChange={set('usualQty')} /></Field>
+          <Field label="Per"><Select value={f.usualPer} onChange={(e) => set('usualPer')(e.target.value)}><option value="product">Product</option><option value="batch">Batch</option></Select></Field>
         </div>
         <Field label="Notes"><Input value={f.notes} onChange={(e) => set('notes')(e.target.value)} /></Field>
         {each !== null && Number.isFinite(each) && <p className="small">Works out at <strong>{naira(each, 4)}</strong> each.</p>}

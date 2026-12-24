@@ -339,15 +339,15 @@ async function onboarding(name: string, email: string, submit: string[], draft: 
   for (const s of await sections()) if (s.status === 'submitted') await h.call('POST', `/v1/submissions/${s.submissionId}/validate`, { token: h.superToken });
   return { id: b.body.id as string, url, headers, sections };
 }
-const FOUR = ['business_profile', 'menu_products', 'ingredients_suppliers', 'operating_costs'];
+const FOUR = ['business_profile', 'ingredients', 'ingredient_yield', 'packaging', 'menu_products', 'operating_costs'];
 
 describe('F2: the activation gate counts the full list of sections', () => {
   let biz: Awaited<ReturnType<typeof onboarding>>;
 
-  it('an unstarted section and a draft both block activation, and the review lists all five', async () => {
-    biz = await onboarding('Start-up Grill', 'startup@client.test', FOUR.slice(0, 3), ['operating_costs']);
+  it('an unstarted section and a draft both block activation, and the review lists every section', async () => {
+    biz = await onboarding('Start-up Grill', 'startup@client.test', FOUR.slice(0, 5), ['operating_costs']);
     expect((await biz.sections()).map((s) => [s.section, s.status])).toEqual([
-      ['business_profile', 'validated'], ['menu_products', 'validated'], ['ingredients_suppliers', 'validated'],
+      ['business_profile', 'validated'], ['ingredients', 'validated'], ['ingredient_yield', 'validated'], ['packaging', 'validated'], ['menu_products', 'validated'],
       ['operating_costs', 'pending'], ['sales_history', 'not_started'],
     ]);
     const act = await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE });
@@ -760,7 +760,7 @@ describe('M9: notifications', () => {
     await h.call('PUT', `/v1/businesses/${b.body.id}/assignment`, { token: h.superToken, body: { consultantId: watcher.id } });
     const link = await h.call('POST', `/v1/businesses/${b.body.id}/onboarding-link`, { token: h.superToken });
     const headers = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
-    await h.call('PUT', '/v1/onboarding/submissions/business_profile', { headers, body: { payload: answers('business_profile', { tradingName: 'Notice' }), submit: true } });
+    await h.call('PUT', '/v1/onboarding/submissions/business_profile', { headers, body: { payload: answers('business_profile', { city: 'Notice' }), submit: true } });
 
     const inbox = await h.call('GET', '/v1/notifications', { token: watcher.token });
     expect(inbox.status).toBe(200);

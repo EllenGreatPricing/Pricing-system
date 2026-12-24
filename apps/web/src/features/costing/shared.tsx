@@ -36,6 +36,8 @@ export const MARGIN_STATUS: Record<string, string> = {
 export type Recalculated = { entity: 'ingredients' | 'recipes' | 'pricing'; id: string; ok: boolean; errors?: { code: string; message: string }[] }[];
 
 export type Ingredient = {
+  /** Onboarding: the client could not give a yield, so the team still has to decide one. */
+  yield_review?: 'needed' | null;
   // H6: the ingredient's own pack unit (tin, bag, carton): one holds custom_unit_qty of custom_unit_content.
   custom_unit?: string | null;
   custom_unit_qty?: string | null;

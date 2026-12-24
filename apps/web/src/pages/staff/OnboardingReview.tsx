@@ -6,6 +6,7 @@ import { can } from '../../lib/scope';
 import { useConfirm } from '../../components/Confirm';
 import { Banner, Button, Empty, ErrorBanner, Field, Loading, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { businessKey, useWorkspace } from './BusinessWorkspace';
+import { Answers, ReviewNotes, type OnboardingForm, type ReviewNote } from './OnboardingAnswers';
 
 type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null; validated_at: string | null; imported_at: string | null };
 type Doc = { id: string; filename: string; mime: string; size: string; section: string | null; uploaded_by_type: string; client_visible: boolean; created_at: string; deleted_at: string | null; deleted_by: string | null };
@@ -17,7 +18,7 @@ type SectionState = {
 export function OnboardingReview() {
   const { business: b } = useWorkspace();
   const key = ['submissions', b.id];
-  const q = useQuery({ queryKey: key, queryFn: () => api<{ submissions: Submission[]; sections: SectionState[]; documents: Doc[] }>(`/v1/businesses/${b.id}/submissions`) });
+  const q = useQuery({ queryKey: key, queryFn: () => api<{ submissions: Submission[]; sections: SectionState[]; documents: Doc[]; forms: OnboardingForm[]; reviewNotes: Record<string, ReviewNote[]> }>(`/v1/businesses/${b.id}/submissions`) });
 
   if (q.error) return <ErrorBanner error={q.error} />;
   if (!q.data) return <Loading />;
@@ -37,14 +38,17 @@ export function OnboardingReview() {
           : b.workspace_status === 'pending' && ` Before activation: ${open.map((s) => s.title).join(', ')}.`}
       </Banner>
       <SectionList sections={sections} businessId={b.id} editable={b.workspace_status === 'pending'} />
-      <ImportToWorkspace subs={subs} businessId={b.id} />
-      {subs.map((s) => <SectionReview key={s.id} s={s} title={sections.find((x) => x.section === s.section)?.title ?? humanize(s.section)} businessId={b.id} />)}
+      <ImportToWorkspace subs={subs} businessId={b.id} titles={Object.fromEntries(sections.map((x) => [x.section, x.title]))} />
+      {subs.map((s) => (
+        <SectionReview key={s.id} s={s} title={sections.find((x) => x.section === s.section)?.title ?? humanize(s.section)} businessId={b.id}
+          form={q.data.forms.find((f) => f.section === s.section)} notes={q.data.reviewNotes[s.section]} />
+      ))}
       <Documents docs={q.data.documents} businessId={b.id} sections={sections} />
     </div>
   );
 }
 
-/** All five sections at a glance, with "not applicable" for a section this business has nothing for (F2). */
+/** Every section at a glance, with "not applicable" for a section this business has nothing for (F2). */
 function SectionList({ sections, businessId, editable }: { sections: SectionState[]; businessId: string; editable: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -107,10 +111,12 @@ function SectionList({ sections, businessId, editable }: { sections: SectionStat
   );
 }
 
-type ImportResult = { sections: string[]; created: { ingredients: number; products: number; expenses: number; revenueMonths: number; salesLines?: number }; skipped: { section: string; item: string; reason: string }[] };
+type ImportResult = { sections: string[]; created: { profile?: number; ingredients: number; yields?: number; yieldFlags?: number; packaging?: number; products: number; expenses: number; revenueMonths: number; salesLines?: number }; skipped: { section: string; item: string; reason: string }[] };
 
 /** Spec 1.2: validated answers go into the workspace so nobody types them a second time. */
-function ImportToWorkspace({ subs, businessId }: { subs: Submission[]; businessId: string }) {
+function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; businessId: string; titles: Record<string, string> }) {
+  const title = (section: string) => titles[section] ?? humanize(section);
+  const n = (count: number | undefined, one: string, many = `${one}s`) => `${count ?? 0} ${count === 1 ? one : many}`;
   const qc = useQueryClient();
   const ready = subs.filter((s) => s.status === 'validated' && !s.imported_at);
   const imported = subs.filter((s) => s.imported_at);
@@ -124,26 +130,29 @@ function ImportToWorkspace({ subs, businessId }: { subs: Submission[]; businessI
     <Panel title="Carry answers into the workspace">
       <div className="stack">
         <p className="muted" style={{ maxWidth: '68ch' }}>
-          Creates ingredients, products with today’s selling price, monthly revenue and operating costs from the validated sections. Each section is carried over once.
+          Writes the validated sections onto this business’s own records: the business profile and costing currency, the ingredient list with any yield information, the packaging list,
+          products with today’s selling price, monthly revenue and operating costs. Each section is carried over once, and a name that already exists is never added a second time.
           Anything that cannot be read safely is listed for you to enter by hand; nothing is guessed.
         </p>
         {ready.length > 0 ? (
           <div className="row">
             <Button busy={run.isPending} onClick={() => run.mutate()}>Carry over {ready.length} validated section{ready.length === 1 ? '' : 's'}</Button>
-            <span className="small muted">{ready.map((s) => humanize(s.section)).join(', ')}</span>
+            <span className="small muted">{ready.map((s) => title(s.section)).join(', ')}</span>
           </div>
         ) : (
-          !r && <p className="small muted">Carried over: {imported.map((s) => humanize(s.section)).join(', ')}.</p>
+          !r && <p className="small muted">Carried over: {imported.map((s) => title(s.section)).join(', ')}.</p>
         )}
         <ErrorBanner error={run.error} />
         {r && (
           <Banner tone={r.skipped.length ? 'warn' : 'ok'}>
-            Added {r.created.ingredients} ingredient{r.created.ingredients === 1 ? '' : 's'}, {r.created.products} product{r.created.products === 1 ? '' : 's'}, {r.created.revenueMonths} month{r.created.revenueMonths === 1 ? '' : 's'} of revenue, {r.created.salesLines ?? 0} product sales line{r.created.salesLines === 1 ? '' : 's'} and {r.created.expenses} expense line{r.created.expenses === 1 ? '' : 's'}.
-            Products have no cost until their ingredients are added on the Recipes tab; expenses still need classifying on the Overhead tab.
+            {r.created.profile ? 'Updated the business profile. ' : ''}Added {n(r.created.ingredients, 'ingredient')}, {n(r.created.packaging, 'packaging item')}, {n(r.created.products, 'product')}, {n(r.created.revenueMonths, 'month', 'months')} of revenue, {n(r.created.salesLines, 'product sales line')} and {n(r.created.expenses, 'expense line')}.
+            {(r.created.yields ?? 0) > 0 && ` Recorded a measured yield on ${n(r.created.yields, 'ingredient')}.`}
+            {(r.created.yieldFlags ?? 0) > 0 && ` ${n(r.created.yieldFlags, 'ingredient')} flagged “Yield to decide” on the Ingredients tab: decide whether to measure or estimate.`}
+            {r.created.products > 0 && ' Products have no cost until their ingredients are added on the Recipes tab.'}{r.created.expenses > 0 && ' Expenses still need classifying on the Overhead tab.'}
             {r.skipped.length > 0 && (
               <>
                 <div style={{ marginTop: 8 }}>Not carried over:</div>
-                <ul>{r.skipped.map((s, i) => <li key={i}>{s.item}: {s.reason}</li>)}</ul>
+                <ul>{r.skipped.map((s, i) => <li key={i}>{title(s.section)}, {s.item}: {s.reason}</li>)}</ul>
               </>
             )}
           </Banner>
@@ -153,7 +162,7 @@ function ImportToWorkspace({ subs, businessId }: { subs: Submission[]; businessI
   );
 }
 
-function SectionReview({ s, title, businessId }: { s: Submission; title: string; businessId: string }) {
+function SectionReview({ s, title, businessId, form, notes }: { s: Submission; title: string; businessId: string; form?: OnboardingForm; notes?: ReviewNote[] }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [asking, setAsking] = useState(false);
@@ -188,7 +197,8 @@ function SectionReview({ s, title, businessId }: { s: Submission; title: string;
           {s.validated_at && `. Validated ${dateTime(s.validated_at)}`}
         </p>
         {s.status === 'correction_requested' && s.requested_changes && <Banner tone="warn">You asked for: {s.requested_changes}</Banner>}
-        <Payload payload={s.payload} />
+        {s.status !== 'validated' && s.status !== 'waived' && <ReviewNotes notes={notes} />}
+        <Answers form={form} payload={s.payload} />
         {validate.error && <ErrorBanner error={validate.error} />}
       </div>
       <Modal open={asking} onClose={() => setAsking(false)} title={`Request changes to ${title.toLowerCase()}`}
@@ -201,37 +211,6 @@ function SectionReview({ s, title, businessId }: { s: Submission; title: string;
         </div>
       </Modal>
     </Panel>
-  );
-}
-
-function Payload({ payload }: { payload: Record<string, unknown> }) {
-  const entries = Object.entries(payload ?? {});
-  if (entries.length === 0) return <p className="muted">No answers in this section.</p>;
-  return (
-    <div className="stack">
-      {entries.map(([k, v]) =>
-        Array.isArray(v) ? (
-          <div key={k} className="stack-sm">
-            <strong className="small">{humanize(k.replace(/([A-Z])/g, '_$1').toLowerCase())}</strong>
-            {v.length === 0 ? <span className="muted small">None listed</span> : <ListTable rows={v as Record<string, unknown>[]} />}
-          </div>
-        ) : (
-          <dl key={k} className="kv"><dt>{humanize(k.replace(/([A-Z])/g, '_$1').toLowerCase())}</dt><dd>{String(v ?? '') || '—'}</dd></dl>
-        ),
-      )}
-    </div>
-  );
-}
-
-function ListTable({ rows }: { rows: Record<string, unknown>[] }) {
-  const cols = [...new Set(rows.flatMap((r) => (r && typeof r === 'object' ? Object.keys(r) : [])))];
-  return (
-    <div className="table-wrap panel">
-      <table className="table">
-        <thead><tr>{cols.map((c) => <th key={c}>{humanize(c.replace(/([A-Z])/g, '_$1').toLowerCase())}</th>)}</tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i}>{cols.map((c) => <td key={c}>{String(r?.[c] ?? '')}</td>)}</tr>)}</tbody>
-      </table>
-    </div>
   );
 }
 

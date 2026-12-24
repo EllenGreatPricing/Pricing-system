@@ -31,8 +31,8 @@ describe('onboarding sections', () => {
 
     const empty = await put('business_profile', {});
     expect(empty.status).toBe(400);
-    expect(empty.body.message).toContain('Trading name is required');
-    expect(empty.body.fields).toMatchObject({ tradingName: expect.any(String), address: expect.any(String), businessType: expect.any(String) });
+    expect(empty.body.message).toContain('Business type / category is required');
+    expect(empty.body.fields).toMatchObject({ country: expect.any(String), address: expect.any(String), businessType: expect.any(String) });
     expect((await put('business_profile', {}, false)).status).toBe(200); // a draft is fine
 
     // Blank rows count as nothing; a row without its first column, or with a price that is not a number, is refused.

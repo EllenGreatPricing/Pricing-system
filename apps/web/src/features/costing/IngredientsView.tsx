@@ -117,6 +117,7 @@ export function IngredientsView({ scope }: { scope: Scope }) {
             { label: 'Ingredients', value: all.length },
             { label: 'Yield measured', value: all.filter((i) => i.yield_method === 'measured').length },
             { label: 'Yield estimated', value: all.filter((i) => i.yield_method === 'estimated').length },
+            ...(all.some((i) => i.yield_review === 'needed') ? [{ label: 'Yield to decide', value: all.filter((i) => i.yield_review === 'needed').length }] : []),
           ]}
         />
       )}
@@ -178,6 +179,8 @@ export function IngredientsView({ scope }: { scope: Scope }) {
                         {i.usable_qty && <div className="muted">{plain(i.usable_qty)} {unitLabel(i.standard_unit)} usable</div>}
                         {/* Spec 2.1.7: an estimate is always labelled as one. */}
                         {i.yield_method && <div><span className={i.yield_method === 'estimated' ? 'badge warn' : 'badge'}>{i.yield_method === 'estimated' ? 'Estimated' : 'Measured'}</span></div>}
+                        {/* Onboarding: the client has no yield figures for this one. */}
+                        {staff && i.yield_review === 'needed' && <div><span className="badge warn" title="The client could not give a yield. Decide whether to measure it or use an estimate.">Yield to decide</span></div>}
                       </td>
                       <td className="small" data-label="Costing method">{costingMethodLabel(i.costing_method)}</td>
                       <td className="small" data-label="Supplier">{i.supplier ?? <span className="muted">—</span>}</td>
@@ -294,6 +297,11 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
     },
     onSuccess: (r) => { release(); onSaved(r); },
   });
+  // Onboarding left the yield open; the team can settle it as "no adjustment needed" without entering one.
+  const noYield = useMutation({
+    mutationFn: () => api<{ recalculated: Recalculated }>(`/v1/ingredients/${ingredient!.id}`, { method: 'PATCH', body: { rowVersion: ingredient!.row_version, yieldReview: null } }),
+    onSuccess: (r) => { release(); onSaved(r); },
+  });
   const fe = save.error instanceof ApiError ? save.error.fields : undefined;
   // What still stops this from being saved, in the order the form is filled in.
   const problem =
@@ -329,6 +337,13 @@ function IngredientModal({ scope, ingredient, onClose, onSaved }: { scope: Scope
         {save.error && !(save.error instanceof ApiError && save.error.code === 'STALE_VERSION') && <ErrorBanner error={save.error} />}
         {save.error instanceof ApiError && save.error.code === 'STALE_VERSION' && (
           <Banner tone="error">Someone else changed this ingredient while you were editing. Close this window and open it again to see their changes.</Banner>
+        )}
+        {!client && ingredient?.yield_review === 'needed' && (
+          <Banner tone="warn">
+            The client had no yield figures for this ingredient at onboarding. Decide whether to measure it or use an estimate, then enter the usable quantity or yield below; saving clears this flag.{' '}
+            <button type="button" className="link" disabled={noYield.isPending} onClick={() => noYield.mutate()}>No yield adjustment is needed</button>
+            {noYield.error && <div>{noYield.error instanceof Error ? noYield.error.message : 'Could not save'}</div>}
+          </Banner>
         )}
         {client && ingredient && <Banner tone="info">You can update the price, pack size, supplier and price date. Ask your consultant to change anything else.</Banner>}
         <div className="grid-form">

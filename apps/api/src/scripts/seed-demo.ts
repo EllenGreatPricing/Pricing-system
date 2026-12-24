@@ -59,9 +59,11 @@ await call('PUT', `${B}/assignment`, { token: t, body: { consultantId } });
 const link = await call('POST', `${B}/onboarding-link`, { token: t });
 const onb = { 'x-onboarding-token': link.url.split('/onboard/')[1]! };
 const payloads: Record<string, unknown> = {
-  business_profile: { tradingName: 'Mama Put Kitchen', address: '14 Allen Avenue, Ikeja, Lagos', businessType: 'Restaurant', openingHours: '8am to 9pm, Monday to Saturday', staffCount: '9' },
+  business_profile: { businessType: 'Restaurant', operatingModels: ['Dine-in', 'Takeaway', 'Delivery'], country: 'NG', region: 'Lagos', city: 'Ikeja', address: '14 Allen Avenue', currency: 'NGN' },
+  ingredients: { ingredients: [{ name: 'Long grain rice', category: 'Grains and Cereals', purchaseQty: '1', purchaseUnit: 'Bag', packSizeQty: '50', packSizeUnit: 'Kilogram (kg)', price: '92000' }] },
+  ingredient_yield: { yields: [] },
+  packaging: { items: [{ name: 'Takeaway pack', category: 'Takeaway Packs', purchaseQty: '1', purchaseUnit: 'Carton', packSize: '200', price: '30000', unitsInPurchase: '200', usedQty: '1', usedPer: 'Product' }] },
   menu_products: { products: [{ name: 'Jollof rice with chicken', category: 'Mains', portionSize: '1 plate', currentPrice: '4500' }, { name: 'Suya platter', category: 'Grill', portionSize: '300 g', currentPrice: '6000' }, { name: 'Goat meat pepper soup', category: 'Soups', portionSize: '1 bowl', currentPrice: '3500' }] },
-  ingredients_suppliers: { ingredients: [{ name: 'Long grain rice', packSize: '50 kg', price: '92000', supplier: 'Mile 12 market' }], suppliers: [{ name: 'Mile 12 market', phone: '0802 111 2222' }] },
   operating_costs: { expenses: [{ description: 'Rent', category: 'Premises', monthlyAmount: '450000' }, { description: 'Diesel', category: 'Power', monthlyAmount: '380000' }] },
   sales_history: { monthlyRevenue: [{ month: '2026-09', revenue: '6100000' }, { month: '2026-10', revenue: '6400000' }, { month: '2026-11', revenue: '6500000' }] },
 };
@@ -132,11 +134,22 @@ for (const s of (await call('GET', `${B}/sales?period=2026-11`, { token: t })).i
   await call('PATCH', `/v1/sales/${s.id}`, { token: t, body: { rowVersion: s.row_version, reviewed: true } });
 }
 
+// The salaries in overhead are front of house; the cooks' time is on the recipes. Each costing is
+// approved with that said, as spec 2.3.4 asks, so the report below has no open labour question.
+for (const id of [jollof, suya, soup]) {
+  await call('POST', `/v1/recipes/${id}/approve`, { token: t, body: { confirmLabourNotInOverhead: true, labourNote: 'Overhead salaries are front-of-house staff; kitchen time is costed on the recipe.' } });
+}
+
 // A released report.
 const rep = await call('POST', '/v1/reports', { token: t, body: { businessId: biz.id, type: 'costing', title: 'Menu costing, December 2026' } });
 await call('POST', `/v1/reports/${rep.id}/submit`, { token: t });
 await call('POST', `/v1/reports/${rep.id}/approve`, { token: t });
 await call('POST', `/v1/reports/${rep.id}/release`, { token: t });
+
+// A second business that has not started onboarding, to show the client's side of it.
+const bakery = await call('POST', '/v1/businesses', { token: t, body: { clientName: 'Chidi Nwosu', businessName: 'Sweet Crumbs Bakery', contactEmail: 'chidi@sweetcrumbs.test', contactPhone: '0805 222 3333' } });
+await call('PUT', `/v1/businesses/${bakery.id}/assignment`, { token: t, body: { consultantId } });
+const bakeryLink = await call('POST', `/v1/businesses/${bakery.id}/onboarding-link`, { token: t });
 
 console.log(`
 Demo data ready.
@@ -145,6 +158,9 @@ Staff (Super Admin):  ${OWNER} / ${PASSWORD}
   Two-step key for your authenticator app: ${secret}
 Operator:            tunde@ellengreat.test / ${PASSWORD} (enrols two-step at first sign-in)
 Client:              ${CLIENT} / ${PASSWORD}
+
+Onboarding link for Sweet Crumbs Bakery (nothing filled in yet):
+  ${bakeryLink.url}
 `);
 await app.close();
 await db.close();

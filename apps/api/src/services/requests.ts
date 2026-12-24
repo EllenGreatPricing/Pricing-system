@@ -364,6 +364,7 @@ export async function provisionBusiness(deps: RequestDeps, requestId: string, ac
       const b = await createBusiness(q, {
         clientName: r.contact_name, businessName: r.business_name, contactEmail: r.contact_email, contactPhone: r.contact_phone,
         internalNotes: carried, currency: costing, createdBy: actor.actorId, reviewStatus: 'pending_review', sourceRequestId: r.id,
+        businessType: r.business_type,
       });
       await q.query('UPDATE service_requests SET business_id = $2, provisioning_error = NULL, attention = NULL WHERE id = $1', [r.id, b.id]);
       await audit(q, { ...who, businessId: b.id, action: 'business.create', entity: 'businesses', entityId: b.id, after: { ...b, fromRequest: r.reference, payment: pay?.reference ?? null } });

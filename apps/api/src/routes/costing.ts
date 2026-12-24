@@ -83,6 +83,8 @@ const ingredientFields = {
   priceDate: isoDate.nullable().optional(),
   supplier: z.string().max(200).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  // Onboarding: the client could not give a yield, so the team still has to decide one. Only ever cleared here.
+  yieldReview: z.null().optional(),
 };
 const inferMethod = (r: { usable_qty?: unknown; yield_pct?: unknown }) =>
   r.usable_qty !== null && r.usable_qty !== undefined ? 'direct_usable' : r.yield_pct !== null && r.yield_pct !== undefined ? 'yield_adjusted' : 'standard';
@@ -91,7 +93,7 @@ const COLUMN: Record<string, string> = {
   name: 'name', category: 'category', purchaseQty: 'purchase_qty', purchaseUnit: 'purchase_unit', packCount: 'pack_count',
   qtyPerPack: 'qty_per_pack', standardUnit: 'standard_unit', price: 'price', usableQty: 'usable_qty', yieldPct: 'yield_pct',
   yieldMethod: 'yield_method', densityGPerMl: 'density_g_per_ml', costingMethod: 'costing_method', priceDate: 'price_date',
-  supplier: 'supplier', notes: 'notes',
+  supplier: 'supplier', notes: 'notes', yieldReview: 'yield_review',
   customUnit: 'custom_unit', customUnitQty: 'custom_unit_qty', customUnitContent: 'custom_unit_content',
 };
 
@@ -157,6 +159,8 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const id = (req.params as { id: string }).id;
     const body = parse(ingredientCreate.partial().extend({ rowVersion }), req.body);
     const changes = toColumns(body);
+    // Recording a yield settles the question onboarding left open.
+    if (changes.yield_pct != null || changes.usable_qty != null) changes.yield_review = null;
     if (isClient(req)) {
       const blocked = Object.keys(changes).filter((c) => !CLIENT_INGREDIENT_FIELDS.includes(c));
       if (blocked.length) throw forbidden(`You can't change these fields: ${blocked.join(', ')}`);
@@ -997,6 +1001,10 @@ function packagingRoutes(app: FastifyInstance) {
     price: nonNegative,
     supplier: z.string().max(200).nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
+    category: z.string().trim().max(100).nullable().optional(),
+    // How many of the item one product, or one batch, normally takes (from onboarding).
+    usualQty: positive.nullable().optional(),
+    usualPer: z.enum(['product', 'batch']).nullable().optional(),
   };
   const cost = (price: unknown, packs: unknown, units: unknown) => {
     const r = costPerStandardUnit(price as string, packs as string, units as string);
@@ -1027,9 +1035,10 @@ function packagingRoutes(app: FastifyInstance) {
     const row = await req.tx((q) => unique(async () => {
       const k = (
         await q.query(
-          `INSERT INTO packaging_items (business_id, name, purchase_unit, pack_count, units_per_pack, price, cost_per_unit, supplier, notes, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-          [req.businessId, b.name, b.purchaseUnit, b.packCount, b.unitsPerPack, b.price, cost(b.price, b.packCount, b.unitsPerPack), b.supplier ?? null, b.notes ?? null, req.auditActor().actorId])
+          `INSERT INTO packaging_items (business_id, name, purchase_unit, pack_count, units_per_pack, price, cost_per_unit, supplier, notes, created_by, category, usual_qty, usual_per)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+          [req.businessId, b.name, b.purchaseUnit, b.packCount, b.unitsPerPack, b.price, cost(b.price, b.packCount, b.unitsPerPack), b.supplier ?? null, b.notes ?? null, req.auditActor().actorId,
+           b.category || null, b.usualQty ?? null, b.usualPer ?? null])
       ).rows[0];
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'packaging_item.create', entity: 'packaging_items', entityId: k.id, after: k });
       return k;
@@ -1040,7 +1049,8 @@ function packagingRoutes(app: FastifyInstance) {
   route(app, 'PATCH', '/v1/packaging-items/:id', entity('packaging_items', false), async (req) => {
     const id = (req.params as { id: string }).id;
     const b = parse(z.object({ rowVersion, name: fields.name.optional(), purchaseUnit: z.string().trim().min(1).max(30).optional(), packCount: positive.optional(),
-      unitsPerPack: positive.optional(), price: nonNegative.optional(), supplier: fields.supplier, notes: fields.notes }), req.body);
+      unitsPerPack: positive.optional(), price: nonNegative.optional(), supplier: fields.supplier, notes: fields.notes,
+      category: fields.category, usualQty: fields.usualQty, usualPer: fields.usualPer }), req.body);
     return req.tx((q) => unique(async () => {
       const cur = (await q.query('SELECT * FROM packaging_items WHERE id = $1 FOR UPDATE', [id])).rows[0];
       if (!cur) throw notFound('Packaging item');
@@ -1048,8 +1058,8 @@ function packagingRoutes(app: FastifyInstance) {
       const costPerUnit = cost(b.price ?? cur.price, b.packCount ?? cur.pack_count, b.unitsPerPack ?? cur.units_per_pack);
       const { before, after } = await patchRow(q, 'packaging_items', id, b.rowVersion, {
         name: b.name, purchase_unit: b.purchaseUnit, pack_count: b.packCount, units_per_pack: b.unitsPerPack, price: b.price,
-        cost_per_unit: costPerUnit, supplier: b.supplier, notes: b.notes,
-      }, ['name', 'purchase_unit', 'pack_count', 'units_per_pack', 'price', 'cost_per_unit', 'supplier', 'notes']);
+        cost_per_unit: costPerUnit, supplier: b.supplier, notes: b.notes, category: b.category === '' ? null : b.category, usual_qty: b.usualQty, usual_per: b.usualPer,
+      }, ['name', 'purchase_unit', 'pack_count', 'units_per_pack', 'price', 'cost_per_unit', 'supplier', 'notes', 'category', 'usual_qty', 'usual_per']);
       const recalculated = [];
       let recipes: { id: string; name: string }[] = [];
       if (String(before.cost_per_unit) !== String(after.cost_per_unit)) {

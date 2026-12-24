@@ -181,8 +181,34 @@ function Details({ b, editable }: { b: Business; editable: boolean }) {
           <Textarea value={form.internalNotes} onChange={set('internalNotes')} />
         </Field>
       </fieldset>
+      <BusinessProfile b={b} />
       {save.error && <ErrorBanner error={save.error} />}
     </Panel>
+  );
+}
+
+/** What the client told us about the business at onboarding. It arrives when the validated section is carried over. */
+function BusinessProfile({ b }: { b: Business }) {
+  let country = b.country;
+  try {
+    if (b.country) country = new Intl.DisplayNames(['en'], { type: 'region' }).of(b.country) ?? b.country;
+  } catch { /* keep the code */ }
+  const place = [b.city, b.region, country].filter(Boolean).join(', ');
+  const any = b.business_type || b.operating_models?.length || place || b.address;
+  return (
+    <div className="stack-sm" style={{ marginTop: 20 }}>
+      <h3 style={{ fontSize: 'var(--text-md)' }}>Business profile</h3>
+      {any ? (
+        <dl className="kv">
+          <dt>Type</dt><dd>{b.business_type ?? '—'}</dd>
+          <dt>Operating model</dt><dd>{b.operating_models?.length ? b.operating_models.join(', ') : '—'}</dd>
+          <dt>Location</dt><dd>{place || '—'}</dd>
+          <dt>Address</dt><dd>{b.address ?? '—'}</dd>
+        </dl>
+      ) : (
+        <p className="muted small">Filled in from the client’s onboarding: business type, operating model, location and costing currency arrive here when the validated Business profile section is carried over on the Onboarding tab.</p>
+      )}
+    </div>
   );
 }
 

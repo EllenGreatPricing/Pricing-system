@@ -15,6 +15,13 @@ export type Business = {
   contact_email: string;
   contact_phone: string | null;
   currency: string;
+  /** The business profile, from the client's onboarding. `country` is a two-letter code. */
+  business_type: string | null;
+  operating_models: string[];
+  country: string | null;
+  region: string | null;
+  city: string | null;
+  address: string | null;
   consultant_name?: string | null;
   consultant_active?: boolean | null;
   engagement_status: string;

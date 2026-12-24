@@ -14,9 +14,11 @@ import type { Database } from '../src/db/types';
 
 /** Answers that pass the submit check for each onboarding section, with `extra` merged in. */
 export const ANSWERS: Record<string, Record<string, unknown>> = {
-  business_profile: { tradingName: 'Test Kitchen', address: '1 Test Road, Lagos', businessType: 'Restaurant' },
+  business_profile: { businessType: 'Restaurant', operatingModels: ['Dine-in', 'Takeaway'], country: 'NG', region: 'Lagos', city: 'Ikeja', address: '1 Test Road', currency: 'NGN' },
   menu_products: { products: [{ name: 'Test dish', currentPrice: '1000' }] },
-  ingredients_suppliers: { ingredients: [{ name: 'Test ingredient', packSize: '1 kg', price: '500' }] },
+  ingredients: { ingredients: [{ name: 'Test ingredient', category: 'Vegetables', purchaseQty: '1', purchaseUnit: 'Kilogram (kg)', price: '500' }] },
+  ingredient_yield: { yields: [] },
+  packaging: { items: [] },
   operating_costs: { expenses: [{ description: 'Rent', monthlyAmount: '100000' }] },
   sales_history: { monthlyRevenue: [{ month: '2026-10', revenue: '500000' }] },
 };

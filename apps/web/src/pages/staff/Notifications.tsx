@@ -22,7 +22,7 @@ const EVENTS: Record<string, string> = {
   staff_account_created: 'New team member added',
   staff_role_changed: 'Role changed',
   staff_permissions_changed: 'Permissions changed',
-  role_rights_changed: 'Role rights changed',
+  role_rights_changed: 'User permissions changed',
   staff_deactivated: 'Account deactivated',
   staff_reactivated: 'Account reactivated',
   request_received: 'New food costing request',

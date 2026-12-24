@@ -429,7 +429,7 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.5; }
 /* The link under a password box on the sign-in page. */
 .field-aside { display: flex; justify-content: flex-end; margin-top: -8px; }
 .countdown { font-variant-numeric: tabular-nums; font-weight: 600; }
-/* Roles and rights: one row per right, one tick per role. */
+/* User access and permissions: one row per right, one tick per role. */
 .rights-table td:first-child { min-width: 240px; }
 .rights-table th.tick, .rights-table td.tick { text-align: center; width: 120px; }
 .rights-table input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--sage-700); cursor: pointer; }

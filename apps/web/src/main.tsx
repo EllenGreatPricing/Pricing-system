@@ -174,7 +174,7 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteErr
       { path: 'requests/:requestId', element: <RequestDetail />, handle: t('Request') },
       { path: 'settings', element: <SettingsPage />, handle: t('Settings') },
       { path: 'team', element: <Team />, handle: t('Team') },
-      { path: 'roles', element: <RolesPage />, handle: t('Roles and rights') },
+      { path: 'roles', element: <RolesPage />, handle: t('User access and permissions') },
       { path: 'audit', element: <AuditPage />, handle: t('Activity log') },
       { path: 'notifications', element: <Notifications />, handle: t('Notifications') },
       {

@@ -66,7 +66,7 @@ export function StaffLayout() {
         ...(seesRequests ? [{ to: '/staff/requests', label: waiting.data ? `Requests (${waiting.data})` : 'Requests', short: 'Requests', icon: Inbox }] : []),
         ...(can.manageTeam(me.data) ? [{ to: '/staff/team', label: 'Team', icon: Users }] : []),
         // What each role may do is the Super Admin's to decide.
-        ...(can.superAdmin(me.data) ? [{ to: '/staff/roles', label: 'Roles and rights', short: 'Roles', icon: ShieldCheck }] : []),
+        ...(can.superAdmin(me.data) ? [{ to: '/staff/roles', label: 'User access and permissions', short: 'Access', icon: ShieldCheck }] : []),
         { to: '/staff/notifications', label: unread.data ? `Notifications (${unread.data})` : 'Notifications', short: 'Alerts', icon: Bell },
         ...(can.has(me.data, 'audit.view') ? [{ to: '/staff/audit', label: 'Activity log', short: 'Activity', icon: History }] : []),
         ...(can.superAdmin(me.data) ? [{ to: '/staff/settings', label: 'Settings', icon: Settings }] : []),

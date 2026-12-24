@@ -12,7 +12,7 @@ const ACTIONS = [
   ['staff.login', 'Staff sign-ins'], ['client.login', 'Client sign-ins'], ['business.', 'Business records'], ['workspace.', 'Workspace changes'],
   ['licence.', 'Licences'], ['submission.', 'Onboarding sections'], ['document.', 'Documents'], ['ingredient.', 'Ingredients'],
   ['recipe.', 'Recipes'], ['pricing.', 'Prices'], ['expense.', 'Expenses'], ['recalculate', 'Recalculations'], ['report.', 'Reports'],
-  ['staff.', 'Staff accounts'], ['role.', 'Role rights'], ['client_account.', 'Client accounts'], ['export.', 'Exports'],
+  ['staff.', 'Staff accounts'], ['role.', 'User permissions'], ['client_account.', 'Client accounts'], ['export.', 'Exports'],
 ] as const;
 
 type Entry = { id: string; at: string; actor_type: string; actor_id: string | null; business_id: string | null; action: string; entity: string | null; entity_id: string | null; outcome: string; ip: string | null; before: unknown; after: unknown };

@@ -35,7 +35,7 @@ The four flags are: approve reports, assign operators, manage workspaces, manage
 
 ## Rights the Super Admin sets per role
 
-The table above shows the starting position. Since 23 December 2026 the Super Admin can switch the rights below on or off for a whole role, on the **Roles and rights** page of the staff console. A change applies from the person's next request (nobody signs in again), is written to the activity log as `role.rights`, and is announced to the other Super Admins.
+The table above shows the starting position. Since 23 December 2026 the Super Admin can switch the rights below on or off for a whole role, on the **User access and permissions** page of the staff console. A change applies from the person's next request (nobody signs in again), is written to the activity log as `role.rights`, and is announced to the other Super Admins.
 
 | Right | Applies to | On to begin with |
 |---|---|---|

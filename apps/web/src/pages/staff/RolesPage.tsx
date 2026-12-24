@@ -74,7 +74,7 @@ export function RolesPage() {
       <div className="table-wrap">
         <table className="table rights-table">
           <thead>
-            <tr><th>Right</th>{roles.map((role) => <th key={role} className="tick">{label(role)}</th>)}</tr>
+            <tr><th>Permission</th>{roles.map((role) => <th key={role} className="tick">{label(role)}</th>)}</tr>
           </thead>
           <tbody>
             {rights.map((r) => (
@@ -113,7 +113,7 @@ export function RolesPage() {
   return (
     <div className="stack">
       <PageBand
-        title="Roles and rights"
+        title="User access and permissions"
         sub="Decide what each role may do. A change applies straight away, to everyone with that role, and is recorded in the activity log."
       />
       <Panel title="Team roles" flush>

@@ -49,7 +49,7 @@ export const STAFF_EVENTS = {
   staff_account_created: 'New team member added',
   staff_role_changed: 'Role changed',
   staff_permissions_changed: 'Permissions changed',
-  role_rights_changed: 'Role rights changed',
+  role_rights_changed: 'User permissions changed',
   staff_deactivated: 'Account deactivated',
   staff_reactivated: 'Account reactivated',
   // Development task B: food costing requests from the website.

@@ -15,10 +15,12 @@ import type { Database } from '../src/db/types';
 /** Answers that pass the submit check for each onboarding section, with `extra` merged in. */
 export const ANSWERS: Record<string, Record<string, unknown>> = {
   business_profile: { businessType: 'Restaurant', operatingModels: ['Dine-in', 'Takeaway'], country: 'NG', region: 'Lagos', city: 'Ikeja', address: '1 Test Road', currency: 'NGN' },
-  menu_products: { products: [{ name: 'Test dish', currentPrice: '1000' }] },
   ingredients: { ingredients: [{ name: 'Test ingredient', category: 'Vegetables', purchaseQty: '1', purchaseUnit: 'Kilogram (kg)', price: '500' }] },
   ingredient_yield: { yields: [] },
   packaging: { items: [] },
+  // A recipe picks its ingredients from the client's own list, so that list is sent first.
+  recipes: { recipes: [{ name: 'Test dish', category: 'Main Meals', ingredients: [{ ingredient: 'Test ingredient', qty: '1', unit: 'Kilogram (kg)' }], batchQty: 'one pot', outputQty: '10', outputUnit: 'Portion', saleableQty: '10', sellingPrice: '1000', priceFor: 'One portion' }] },
+  direct_costs: { none: 'yes', costs: [] },
   operating_costs: { expenses: [{ description: 'Rent', monthlyAmount: '100000' }] },
   sales_history: { monthlyRevenue: [{ month: '2026-10', revenue: '500000' }] },
 };

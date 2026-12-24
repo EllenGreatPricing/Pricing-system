@@ -568,10 +568,11 @@ describe('onboarding import', () => {
     const tok = { 'x-onboarding-token': link.body.url.split('/onboard/')[1]! };
     const put = (section: string, payload: object) => h.call('PUT', `/v1/onboarding/submissions/${section}`, { headers: tok, body: { payload, submit: true } });
     await put('business_profile', answers('business_profile'));
-    await put('menu_products', { products: [{ name: 'Jollof rice', category: 'Mains', portionSize: '1 plate', currentPrice: '2500' }] });
     await put('ingredients', { ingredients: [{ name: 'Rice', category: 'Grains and Cereals', purchaseQty: '50', purchaseUnit: 'Kilogram (kg)', price: '75000', supplier: 'Mile 12' }, { name: 'Pepper', category: 'Vegetables', purchaseQty: '1', purchaseUnit: 'Other', purchaseUnitOther: 'Basket', price: '9000' }] });
     await put('ingredient_yield', { yields: [] });
     await put('packaging', { items: [] });
+    await put('recipes', { recipes: [{ name: 'Jollof rice', category: 'Rice Dishes', ingredients: [{ ingredient: 'Rice', qty: '2', unit: 'Kilogram (kg)' }], batchQty: 'one pot', outputQty: '10', outputUnit: 'Portion', saleableQty: '10', portionSize: '1 plate', sellingPrice: '2500', priceFor: 'One portion' }] });
+    await put('direct_costs', { none: 'yes', costs: [] });
     await put('operating_costs', { expenses: [{ description: 'Rent', category: 'Rent', monthlyAmount: '200000' }] });
     await put('sales_history', { monthlyRevenue: [{ month: '2026-09', revenue: '1500000' }, { month: '2026-10', revenue: '1700000' }], productSales: [{ product: 'Jollof rice', month: '2026-10', qtySold: '300', revenue: '750000' }, { product: 'Fried rice', month: '2026-10', qtySold: '120' }] });
     expect((await h.call('POST', `/v1/businesses/${id}/onboarding-import`, { token: h.superToken })).status).toBe(409); // nothing validated yet
@@ -580,7 +581,7 @@ describe('onboarding import', () => {
     }
     const imp = await h.call('POST', `/v1/businesses/${id}/onboarding-import`, { token: h.superToken });
     expect(imp.status).toBe(200);
-    expect(imp.body.created).toEqual({ profile: 1, ingredients: 1, yields: 0, yieldFlags: 0, packaging: 0, products: 1, expenses: 2, revenueMonths: 2, salesLines: 1 });
+    expect(imp.body.created).toEqual({ profile: 1, ingredients: 1, yields: 0, yieldFlags: 0, packaging: 0, products: 1, recipeLines: 1, packagingLines: 0, directCosts: 0, expenses: 2, revenueMonths: 2, salesLines: 1 });
     expect(imp.body.skipped.map((s: any) => s.item).sort()).toEqual(['Fried rice (2026-10)', 'Pepper']);
     // Product sales carry over into Sales, matched to the imported product (audit, 21 Dec 2026).
     const sales = (await h.call('GET', `/v1/businesses/${id}/sales?period=2026-10`, { token: h.superToken })).body.items;

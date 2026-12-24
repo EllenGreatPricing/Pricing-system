@@ -4,7 +4,7 @@ import { Banner } from '../../components/ui';
 // The onboarding form as the API defines it (apps/api/src/lib/onboarding-forms.ts): answers are
 // shown to staff under the same labels the client saw.
 type Choice = { value: string; label: string };
-type Col = { key: string; label: string; type?: string; options?: Choice[]; other?: boolean };
+type Col = { key: string; label: string; type?: string; options?: Choice[]; other?: boolean; source?: string; columns?: Col[] };
 type FormField = { key: string; label: string; type: string; options?: Choice[]; other?: boolean; otherOptions?: Choice[]; columns?: Col[] };
 export type OnboardingForm = { section: string; title: string; fields: FormField[] };
 export type ReviewNote = { item: string; note: string };
@@ -22,6 +22,16 @@ function choice(def: { options?: Choice[]; other?: boolean; otherOptions?: Choic
     return own ? `${labelIn(def.otherOptions, own)} (other)` : 'Other, not specified';
   }
   return labelIn(def.options, v);
+}
+
+/** One answer in a list: a choice as the client meant it, or the lines of a recipe, one to a row. */
+function cell(c: Col, row: Record<string, unknown>) {
+  if (c.type === 'lines') {
+    const lines = (Array.isArray(row[c.key]) ? row[c.key] : []) as Record<string, unknown>[];
+    if (!lines.length) return '';
+    return <ul className="plain-list">{lines.map((l, i) => <li key={i}>{(c.columns ?? []).map((s) => (s.type === 'select' ? choice(s, l ?? {}, s.key) : str(l?.[s.key]))).filter(Boolean).join(' · ')}</li>)}</ul>;
+  }
+  return c.type === 'select' ? choice(c, row, c.key) : str(row[c.key]);
 }
 
 /** What the team should look at before validating: yields flagged for internal review, rows that cannot be carried over. */
@@ -50,7 +60,7 @@ export function Answers({ form, payload }: { form: OnboardingForm | undefined; p
           {plain.map((f) => {
             const v = f.type === 'multiselect'
               ? (Array.isArray(data[f.key]) ? (data[f.key] as unknown[]).map((x) => (str(x) === OTHER ? `${str(data[`${f.key}Other`]) || 'not specified'} (other)` : labelIn(f.options, str(x)))).join(', ') : '')
-              : f.type === 'select' ? choice(f, data, f.key) : str(data[f.key]);
+              : f.type === 'select' ? choice(f, data, f.key) : f.type === 'confirm' ? (str(data[f.key]) === 'yes' ? 'Yes' : 'No') : str(data[f.key]);
             return <div key={f.key} style={{ display: 'contents' }}><dt>{f.label}</dt><dd>{v || '—'}</dd></div>;
           })}
           {extra.filter((k) => !Array.isArray(data[k])).map((k) => <div key={k} style={{ display: 'contents' }}><dt>{fromKey(k)}</dt><dd>{str(data[k])}</dd></div>)}
@@ -60,7 +70,7 @@ export function Answers({ form, payload }: { form: OnboardingForm | undefined; p
         const rows = (Array.isArray(data[f.key]) ? data[f.key] : []) as Record<string, unknown>[];
         const cols = f.columns ?? [];
         // Columns the form no longer asks for (a supplier typed under the earlier form) are kept in view.
-        const legacy = [...new Set(rows.flatMap((r) => Object.keys(r ?? {})))].filter((k) => !cols.some((c) => c.key === k || `${c.key}Other` === k) && rows.some((r) => str(r?.[k]) !== ''));
+        const legacy = [...new Set(rows.flatMap((r) => Object.keys(r ?? {})))].filter((k) => k !== 'id' && !cols.some((c) => c.key === k || `${c.key}Other` === k || `${c.key}Id` === k) && rows.some((r) => str(r?.[k]) !== ''));
         return (
           <div key={f.key} className="stack-sm">
             <strong className="small">{f.label} ({rows.length})</strong>
@@ -71,7 +81,7 @@ export function Answers({ form, payload }: { form: OnboardingForm | undefined; p
                   <tbody>
                     {rows.map((r, i) => (
                       <tr key={i}>
-                        {cols.map((c) => <td key={c.key}>{c.type === 'select' ? choice(c, r ?? {}, c.key) : str(r?.[c.key])}</td>)}
+                        {cols.map((c) => <td key={c.key}>{cell(c, r ?? {})}</td>)}
                         {legacy.map((k) => <td key={k}>{str(r?.[k])}</td>)}
                       </tr>
                     ))}

@@ -3,19 +3,24 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { date, plain, setCurrency, sym } from '../../lib/format';
 import { useAppConfig } from '../../lib/config';
-import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
+import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { Combobox, MultiSelect, type Choice } from '../../components/Pickers';
 
 // The form is drawn from the definition the API sends (apps/api/src/lib/onboarding-forms.ts).
+type RefSource = 'ingredients' | 'packaging' | 'recipes';
 type Col = {
-  key: string; label: string; type?: 'text' | 'number' | 'month' | 'textarea' | 'select' | 'ref';
+  key: string; label: string; type?: 'text' | 'number' | 'month' | 'textarea' | 'select' | 'ref' | 'lines';
   options?: Choice[]; other?: boolean; from?: { section: string; field: string; column: string };
+  /** A pick from the client's own records that keeps its link: the name under the key, the record's id under `<key>Id`. */
+  source?: RefSource; addMissing?: boolean;
+  /** `lines`: a short list inside one entry, such as the ingredients of a recipe. */
+  columns?: Col[]; lineName?: string;
   hint?: string; required?: boolean; positive?: boolean; money?: boolean; unique?: boolean; when?: { key: string; in: string[] };
 };
 type FormField = {
-  key: string; label: string; type: 'text' | 'textarea' | 'number' | 'select' | 'multiselect' | 'region' | 'list';
+  key: string; label: string; type: 'text' | 'textarea' | 'number' | 'select' | 'multiselect' | 'region' | 'list' | 'confirm';
   options?: Choice[]; other?: boolean; otherOptions?: Choice[]; searchable?: boolean; hint?: string; required?: boolean;
-  countryKey?: string; columns?: Col[]; layout?: 'items'; itemName?: string; summary?: string[];
+  countryKey?: string; columns?: Col[]; layout?: 'items'; itemName?: string; summary?: string[]; ids?: boolean; orNone?: string;
 };
 type Form = { section: string; title: string; intro: string; note?: string; fields: FormField[] };
 type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null };
@@ -23,13 +28,26 @@ type Doc = { id: string; filename: string; mime: string; size: number; section: 
 type OnRecord = { businessName: string; clientName: string | null; contactEmail: string | null; contactPhone: string | null; businessCode: string | null };
 type FormsResponse = {
   businessName: string; business: OnRecord; currency: string; prefill: Record<string, Record<string, unknown>>; regions: Record<string, string[]>;
-  forms: Form[]; submissions: Submission[]; documents: Doc[];
+  refs: Record<RefSource, RefOption[]>; forms: Form[]; submissions: Submission[]; documents: Doc[];
 };
+/** One of the client's own records, as a dropdown offers it. `ids` are every id the record is known by. */
+type RefOption = { value: string; ids: string[]; name: string; fill?: Record<string, string> };
 
-type Row = Record<string, string>;
+/** One entry of a list. A `lines` column holds entries of its own. */
+type Row = { [key: string]: string | Row[] };
 type Values = Record<string, string | string[] | Row[]>;
-/** What a field needs from outside itself: the states of a country, and the rows of another section. */
-type Ctx = { regions: Record<string, string[]>; refs: (from: NonNullable<Col['from']>) => string[] };
+/** What a field needs from outside itself: the states of a country, the client's own records, the entries of another section. */
+type Ctx = {
+  token: string; forms: Form[]; regions: Record<string, string[]>;
+  refs: (from: NonNullable<Col['from']>) => string[];
+  options: (source: RefSource) => RefOption[];
+  entries: (section: string, field: string) => Row[];
+};
+const SOURCE: Record<RefSource, { section: string; what: string }> = {
+  ingredients: { section: 'ingredients', what: 'ingredient' },
+  packaging: { section: 'packaging', what: 'packaging item' },
+  recipes: { section: 'recipes', what: 'product' },
+};
 
 const OTHER = 'Other';
 const TOKEN_KEY = 'egf.onboarding';
@@ -88,18 +106,48 @@ function readChoice(def: { options?: Choice[]; other?: boolean }, raw: unknown, 
   return { value: v, other: str(rawOther) };
 }
 
-const emptyRow = (cols: Col[]): Row => Object.fromEntries(cols.flatMap((c) => (c.other ? [[c.key, ''], [`${c.key}Other`, '']] : [[c.key, '']])));
+const cellOf = (row: Row, key: string) => { const v = row[key]; return typeof v === 'string' ? v : ''; };
+const linesOf = (row: Row, key: string) => { const v = row[key]; return Array.isArray(v) ? v : []; };
+/** Nothing typed in it yet. The id an entry carries is not an answer. */
+const blank = (row: Row): boolean => Object.entries(row).every(([k, v]) => k === 'id' || (typeof v === 'string' ? v.trim() === '' : v.every(blank)));
+const newId = () => (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+/** The record a pick points at: by its id, or failing that by its name, so a rename does not lose it. */
+const resolve = (options: RefOption[], id: string, name: string) =>
+  (id ? options.find((o) => o.ids.includes(id)) : undefined) ?? (name ? options.find((o) => o.ids.includes(`n:${name.trim().toLowerCase()}`)) : undefined);
+
+const emptyRow = (cols: Col[]): Row => Object.fromEntries(cols.flatMap((c): [string, string | Row[]][] =>
+  c.type === 'lines' ? [[c.key, []]] : c.other ? [[c.key, ''], [`${c.key}Other`, '']] : c.source ? [[c.key, ''], [`${c.key}Id`, '']] : [[c.key, '']]));
 
 function toRow(cols: Col[], raw: Record<string, unknown> | null | undefined): Row {
   const row = emptyRow(cols);
+  if (raw?.id) row.id = str(raw.id);
   for (const c of cols) {
-    if (c.type === 'select') {
+    if (c.type === 'lines') {
+      row[c.key] = Array.isArray(raw?.[c.key]) ? (raw![c.key] as Record<string, unknown>[]).map((r) => toRow(c.columns!, r)) : [];
+    } else if (c.type === 'select') {
       const choice = readChoice(c, raw?.[c.key], raw?.[`${c.key}Other`]);
       row[c.key] = choice.value;
       if (c.other) row[`${c.key}Other`] = choice.other;
-    } else row[c.key] = str(raw?.[c.key]);
+    } else {
+      row[c.key] = str(raw?.[c.key]);
+      if (c.source) row[`${c.key}Id`] = str(raw?.[`${c.key}Id`]);
+    }
   }
   return row;
+}
+
+/** An entry as it is saved: answers trimmed, empty lines dropped, and nothing kept for a question that no longer applies. */
+function cleanRow(cols: Col[], draft: Row): Row {
+  const out: Row = {};
+  for (const c of cols) {
+    const on = asked(c, draft);
+    if (c.type === 'lines') { out[c.key] = on ? linesOf(draft, c.key).filter((l) => !blank(l)).map((l) => cleanRow(c.columns!, l)) : []; continue; }
+    out[c.key] = on ? cellOf(draft, c.key).trim() : '';
+    if (c.other) out[`${c.key}Other`] = on && out[c.key] === OTHER ? cellOf(draft, `${c.key}Other`).trim() : '';
+    if (c.source) out[`${c.key}Id`] = on && out[c.key] ? cellOf(draft, `${c.key}Id`) : '';
+  }
+  if (cellOf(draft, 'id')) out.id = cellOf(draft, 'id');
+  return out;
 }
 
 function toValues(form: Form, payload: Record<string, unknown> | undefined): Values {
@@ -128,7 +176,7 @@ function toPayload(form: Form, v: Values): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(v)) {
     if (typeof val === 'string') out[key] = val.trim();
-    else if (form.fields.some((f) => f.key === key && f.type === 'list')) out[key] = (val as Row[]).filter((r) => Object.values(r).some((x) => x.trim() !== ''));
+    else if (form.fields.some((f) => f.key === key && f.type === 'list')) out[key] = (val as Row[]).filter((r) => !blank(r));
     else out[key] = val;
   }
   return out;
@@ -157,7 +205,7 @@ export function Onboarding() {
   }
   if (!q.data) return <div className="public-wrap"><Loading /></div>;
 
-  const { forms, submissions, documents, businessName, business, prefill, regions } = q.data;
+  const { forms, submissions, documents, businessName, business, prefill, regions, refs } = q.data;
   // Every price in the form is labelled in the costing currency the client chose (or the one on record).
   setCurrency(q.data.currency);
   const bySection = new Map(submissions.map((s) => [s.section, s]));
@@ -172,7 +220,12 @@ export function Onboarding() {
     setActive(section);
   };
   const ctx: Ctx = {
-    regions,
+    token, forms, regions,
+    options: (source) => refs[source] ?? [],
+    entries: (section, field) => {
+      const rows = bySection.get(section)?.payload?.[field];
+      return Array.isArray(rows) ? (rows as Row[]) : [];
+    },
     refs: (from) => {
       const rows = bySection.get(from.section)?.payload?.[from.field];
       return Array.isArray(rows) ? [...new Set(rows.map((r) => str((r as Record<string, unknown>)?.[from.column]).trim()).filter(Boolean))] : [];
@@ -288,7 +341,12 @@ function SectionForm({ token, form, submission, prefill, onRecord, ctx, onDirty,
 
         <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className="stack">
           {form.fields.map((f) =>
-            f.type === 'list' && f.layout === 'items' ? (
+            // A list the client has said is empty ("we have none") is not asked for.
+            f.type === 'list' && f.orNone && values[f.orNone] === 'yes' ? null
+            : f.type === 'confirm' ? (
+              <ConfirmField key={f.key} field={f} checked={values[f.key] === 'yes'} onChange={(on) => set(f.key, on ? 'yes' : '')}
+                blocked={form.fields.some((l) => l.orNone === f.key && (values[l.key] as Row[]).length > 0)} />
+            ) : f.type === 'list' && f.layout === 'items' ? (
               <ItemsField key={f.key} field={f} rows={values[f.key] as Row[]} onChange={(rows) => setList(f.key, rows)} onPending={setPending} ctx={ctx} locked={locked} />
             ) : f.type === 'list' ? (
               <ListField key={f.key} field={f} rows={values[f.key] as Row[]} onChange={(rows) => set(f.key, rows)} />
@@ -334,12 +392,25 @@ function AlreadyOnRecord({ b }: { b: OnRecord }) {
 }
 
 /** A field that is not inside a label: dropdowns that open a list of their own. */
-function Group({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Group({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: React.ReactNode }) {
   return (
     <div className="field">
       <span>{label}</span>
       {children}
-      {hint && <span className="hint">{hint}</span>}
+      {error ? <span className="error">{error}</span> : hint ? <span className="hint">{hint}</span> : null}
+    </div>
+  );
+}
+
+/** A tick box that answers a whole list: "we have none". It cannot be ticked while the list has entries. */
+function ConfirmField({ field, checked, onChange, blocked }: { field: FormField; checked: boolean; onChange: (on: boolean) => void; blocked: boolean }) {
+  return (
+    <div className="field">
+      <label className="check">
+        <input type="checkbox" checked={checked} disabled={blocked} onChange={(e) => onChange(e.target.checked)} />
+        {field.label}
+      </label>
+      <span className="hint">{blocked ? 'You have entries listed below. Remove them first if you have none after all.' : field.hint}</span>
     </div>
   );
 }
@@ -430,23 +501,195 @@ function ScalarField({ field: f, values, set, ctx, locked }: { field: FormField;
 
 const NUMBER = /^\d+(\.\d+)?$/;
 /** Whether a question applies to this entry: some are asked only after a particular answer to another. */
-const asked = (c: Col, row: Row) => !c.when || c.when.in.includes(row[c.when.key] ?? '');
+const asked = (c: Col, row: Row) => !c.when || c.when.in.includes(cellOf(row, c.when.key));
 /** The answer to a choice: the choice, or what was typed after picking "Other". */
-const chosen = (c: Col, row: Row) => (c.other && row[c.key] === OTHER ? row[`${c.key}Other`] ?? '' : row[c.key] ?? '');
+const chosen = (c: Col, row: Row) => (c.other && cellOf(row, c.key) === OTHER ? cellOf(row, `${c.key}Other`) : cellOf(row, c.key));
+const articleFor = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
-/** What is wrong with one entry, field by field. The server checks the same things again on submit. */
-function rowProblems(cols: Col[], row: Row, others: Row[]): Record<string, string> {
+/**
+ * What is wrong with one entry, question by question. A problem inside a line is keyed
+ * `<lines>.<line number>.<question>`. The server checks the same things again on submit.
+ */
+function rowProblems(cols: Col[], row: Row, others: Row[], ctx: Ctx): Record<string, string> {
   const problems: Record<string, string> = {};
   for (const c of cols) {
     if (!asked(c, row)) continue;
-    const v = (row[c.key] ?? '').trim();
+    if (c.type === 'lines') {
+      const lines = linesOf(row, c.key);
+      const used = lines.filter((l) => !blank(l));
+      if (c.required && !used.length) problems[c.key] = `Add at least one ${c.lineName ?? 'line'}`;
+      lines.forEach((line, i) => {
+        if (blank(line)) return;
+        for (const [k, message] of Object.entries(rowProblems(c.columns!, line, used.filter((o) => o !== line), ctx))) problems[`${c.key}.${i}.${k}`] = message;
+      });
+      continue;
+    }
+    const v = cellOf(row, c.key).trim();
     if (!v) { if (c.required) problems[c.key] = 'This is needed'; continue; }
     if (c.type === 'number' && !NUMBER.test(v)) problems[c.key] = 'Enter a number';
     else if (c.positive && Number(v) <= 0) problems[c.key] = 'Must be above 0';
-    else if (c.other && v === OTHER && !(row[`${c.key}Other`] ?? '').trim()) problems[`${c.key}Other`] = 'Tell us what it is';
-    else if (c.unique && others.some((o) => (o[c.key] ?? '').trim().toLowerCase() === v.toLowerCase())) problems[c.key] = 'This is already in your list';
+    else if (c.other && v === OTHER && !cellOf(row, `${c.key}Other`).trim()) problems[`${c.key}Other`] = 'Tell us what it is';
+    else if (c.source && !resolve(ctx.options(c.source), cellOf(row, `${c.key}Id`), v)) problems[c.key] = 'This is no longer in your list. Pick another, or add it again.';
+    else if (c.unique && others.some((o) => cellOf(o, c.key).trim().toLowerCase() === v.toLowerCase())) problems[c.key] = c.source ? 'You have already added this one' : 'This is already in your list';
   }
   return problems;
+}
+
+/** Stands for a pick whose record has since been removed from the client's list. */
+const LOST = '\u0000lost';
+
+/** One question of an entry, or of a line inside an entry, with its note or what is wrong with the answer. */
+function Question({ c, row, patch, problems, at = '', ctx, notes = true }: {
+  c: Col; row: Row; patch: (changes: Row) => void; problems: Record<string, string>; at?: string; ctx: Ctx; notes?: boolean;
+}) {
+  const label = c.required ? `${labelOf(c)} (required)` : labelOf(c);
+  const value = cellOf(row, c.key);
+  const problem = problems[`${at}${c.key}`];
+  const otherProblem = problems[`${at}${c.key}Other`];
+  const invalid = problem ? true : undefined;
+  const hint = notes ? c.hint : undefined;
+
+  if (c.source) {
+    // A searchable pick from the client's own records. The record's id is kept with its name.
+    const all = ctx.options(c.source);
+    const { section, what } = SOURCE[c.source];
+    const picked = resolve(all, cellOf(row, `${c.key}Id`), value);
+    const options = all.map((o) => ({ value: o.value, label: o.name }));
+    if (value && !picked) options.unshift({ value: LOST, label: `${value} (no longer in your list)` });
+    const empty = all.length > 0 ? undefined
+      : c.addMissing ? `Your ${what} list is empty. Use “Add a new ${what}” below.`
+      : `Add your ${what}s in the ${ctx.forms.find((f) => f.section === section)?.title ?? section} section first, then come back here.`;
+    return (
+      <Group label={label} hint={empty ?? hint} error={problem}>
+        <Combobox label={c.label} options={options} value={picked?.value ?? (value ? LOST : '')} invalid={!!problem}
+          onChange={(v) => {
+            const o = all.find((x) => x.value === v);
+            if (!o) return;
+            // What the record already says about its use (a packaging item's usual quantity) fills the empty answers beside it.
+            const fill = Object.fromEntries(Object.entries(o.fill ?? {}).filter(([k]) => !cellOf(row, k)));
+            patch({ ...fill, [c.key]: o.name, [`${c.key}Id`]: o.value });
+          }} />
+      </Group>
+    );
+  }
+
+  const options = c.type === 'ref' ? ctx.refs(c.from!).map((n) => ({ value: n, label: n })) : [...(c.options ?? [])];
+  if (c.type === 'ref' && value && !options.some((o) => o.value === value)) options.unshift({ value, label: value });
+  return (
+    <div className="stack">
+      <Field label={label} hint={c.type === 'ref' && options.length === 0 ? 'Add your ingredients in the Ingredient information section first, then come back here.' : hint} error={problem}>
+        {c.type === 'select' || c.type === 'ref' ? (
+          <Select value={value} aria-invalid={invalid} onChange={(e) => patch({ [c.key]: e.target.value })}>
+            <option value="">Select…</option>
+            {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </Select>
+        ) : c.type === 'number' ? (
+          <NumberInput value={value} aria-invalid={invalid} onChange={(v) => patch({ [c.key]: v })} />
+        ) : c.type === 'textarea' ? (
+          <Textarea value={value} maxLength={1000} rows={2} onChange={(e) => patch({ [c.key]: e.target.value })} />
+        ) : (
+          <Input value={value} maxLength={200} aria-invalid={invalid} onChange={(e) => patch({ [c.key]: e.target.value })} />
+        )}
+      </Field>
+      {c.other && value === OTHER && (
+        <Field label={`Other ${c.label.toLowerCase()}`} hint={notes ? 'Tell us in your own words.' : undefined} error={otherProblem}>
+          <Input value={cellOf(row, `${c.key}Other`)} maxLength={100} aria-invalid={otherProblem ? true : undefined} onChange={(e) => patch({ [`${c.key}Other`]: e.target.value })} />
+        </Field>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A short list inside one entry: the ingredients of a recipe, its packaging, its other prices.
+ * Each line is picked or typed in place, and any number can be added. Where the lines pick
+ * from the client's own records, a record that is missing can be added without leaving.
+ */
+function LinesField({ c, row, patch, problems, ctx, onAddMissing }: {
+  c: Col; row: Row; patch: (changes: Row) => void; problems: Record<string, string>; ctx: Ctx; onAddMissing: (ref: Col) => void;
+}) {
+  const sub = c.columns!;
+  const lines = linesOf(row, c.key);
+  const name = c.lineName ?? 'line';
+  const ref = sub.find((s) => s.source && s.addMissing);
+  const setLines = (next: Row[]) => patch({ [c.key]: next });
+  return (
+    <div className="field" style={{ gridColumn: '1 / -1' }}>
+      <span>{c.required ? `${c.label} (required)` : c.label}</span>
+      {c.hint && <span className="hint">{c.hint}</span>}
+      {lines.map((line, i) => (
+        <div key={i} className="line-row">
+          {sub.filter((s) => asked(s, line)).map((s) => (
+            <div key={s.key} className={s.source ? 'line-cell wide' : 'line-cell'}>
+              {/* The note under each question is given once, on the first line. */}
+              <Question c={s} row={line} at={`${c.key}.${i}.`} problems={problems} ctx={ctx} notes={i === 0}
+                patch={(changes) => setLines(lines.map((l, j) => (j === i ? { ...l, ...changes } : l)))} />
+            </div>
+          ))}
+          <Button variant="ghost" size="small" className="line-remove" aria-label={`Remove ${cellOf(line, sub[0]!.key) || `${name} ${i + 1}`}`}
+            onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+            Remove
+          </Button>
+        </div>
+      ))}
+      {problems[c.key] && <span className="error">{problems[c.key]}</span>}
+      <div className="row">
+        <Button variant="secondary" size="small" onClick={() => setLines([...lines, emptyRow(sub)])}>Add {lines.length ? 'another' : articleFor(name)} {name}</Button>
+        {ref && <Button variant="ghost" size="small" onClick={() => onAddMissing(ref)}>Not in your list? Add a new {SOURCE[ref.source!].what}</Button>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Adds an ingredient or packaging item that turns out to be missing while a recipe is being
+ * entered. It is saved in its own section (Ingredient information, Packaging information),
+ * with the same questions as there, so it exists once and the recipe only points at it.
+ */
+function AddMissing({ source, ctx, onClose, onAdded }: { source: RefSource; ctx: Ctx; onClose: () => void; onAdded: (record: { id: string; name: string }) => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { section, what } = SOURCE[source];
+  const form = ctx.forms.find((f) => f.section === section)!;
+  const field = form.fields.find((f) => f.type === 'list')!;
+  const cols = field.columns!;
+  const [draft, setDraft] = useState<Row>(() => emptyRow(cols));
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const add = useMutation({
+    mutationFn: (row: Row) => api<{ row: Record<string, string> }>(`/v1/onboarding/submissions/${section}/items`, { method: 'POST', onboardingToken: ctx.token, auth: false, body: { row } }),
+    onSuccess: async ({ row }) => {
+      // The lists are read again first, so the new record is there to be picked.
+      await qc.invalidateQueries({ queryKey: ['onboarding', ctx.token] });
+      toast(`${row.name} added to ${form.title}`);
+      onAdded({ id: row.id!, name: row.name! });
+    },
+  });
+  const submit = () => {
+    const found = rowProblems(cols, draft, ctx.entries(section, field.key), ctx);
+    setProblems(found);
+    if (Object.keys(found).length === 0) add.mutate({ ...cleanRow(cols, draft), id: newId() });
+  };
+  return (
+    <Modal open onClose={onClose} title={`Add a new ${what}`} wide
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button busy={add.isPending} onClick={submit}>Add {what}</Button></>}>
+      {/* Enter adds this record; it must not reach the recipe or the section behind the dialog. */}
+      <div className="stack" onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); e.stopPropagation(); submit(); } }}>
+        <p className="muted">This is saved in your {form.title} section, so you only enter it once. You can then pick it here.</p>
+        <div className="grid-form">
+          {cols.filter((c) => asked(c, draft)).map((c) => (
+            <div key={c.key} style={c.type === 'textarea' ? { gridColumn: '1 / -1' } : undefined}>
+              <Question c={c} row={draft} problems={problems} ctx={ctx}
+                patch={(changes) => {
+                  setDraft((d) => ({ ...d, ...changes }));
+                  setProblems((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !(k in changes))));
+                }} />
+            </div>
+          ))}
+        </div>
+        {add.error && <Banner tone="error">{errorMessage(add.error)}</Banner>}
+      </div>
+    </Modal>
+  );
 }
 
 /**
@@ -459,51 +702,71 @@ function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
   const cols = field.columns!;
   const item = field.itemName ?? 'entry';
   const plural = item.endsWith('y') ? `${item.slice(0, -1)}ies` : `${item}s`;
-  const article = /^[aeiou]/i.test(item) ? 'an' : 'a';
+  const article = articleFor(item);
+  /** A new entry opens with one empty line wherever lines are required, so the first pick is in view. */
+  const fresh = (): Row => ({ ...emptyRow(cols), ...Object.fromEntries(cols.filter((c) => c.type === 'lines' && c.required).map((c) => [c.key, [emptyRow(c.columns!)]])) });
   // The form is open on an empty list, so the first thing the client sees is where to start.
   const [editing, setEditing] = useState<number | 'new' | null>(rows.length === 0 && !locked ? 'new' : null);
-  const [draft, setDraft] = useState<Row>(() => emptyRow(cols));
+  const [draft, setDraft] = useState<Row>(fresh);
   const [problems, setProblems] = useState<Record<string, string>>({});
+  // The lines, and the pick within them, that a missing record is being added for.
+  const [adding, setAdding] = useState<{ lines: Col; ref: Col } | null>(null);
   const editor = useRef<HTMLDivElement>(null);
-  const started = editing !== null && (editing !== 'new' ? JSON.stringify(draft) !== JSON.stringify({ ...emptyRow(cols), ...rows[editing] }) : Object.values(draft).some((v) => v.trim() !== ''));
+  const started = editing !== null && (editing !== 'new' ? JSON.stringify(draft) !== JSON.stringify({ ...emptyRow(cols), ...rows[editing] }) : !blank(draft));
   useEffect(() => {
     onPending(started ? `${article} ${item}` : null);
     return () => onPending(null);
   }, [started]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = (which: number | 'new') => {
-    setDraft(which === 'new' ? emptyRow(cols) : { ...emptyRow(cols), ...rows[which] });
+    setDraft(which === 'new' ? fresh() : { ...emptyRow(cols), ...rows[which] });
     setProblems({});
     setEditing(which);
     requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>('input, select, textarea')?.focus());
   };
   const commit = () => {
-    const found = rowProblems(cols, draft, rows.filter((_, i) => i !== editing));
+    const found = rowProblems(cols, draft, rows.filter((_, i) => i !== editing), ctx);
     setProblems(found);
-    if (Object.keys(found).length) return;
-    // Answers to questions that no longer apply are not kept.
-    const clean: Row = Object.fromEntries(Object.entries(draft).map(([k, v]) => {
-      const col = cols.find((c) => c.key === k || `${c.key}Other` === k);
-      const dropped = col && (!asked(col, draft) || (k !== col.key && draft[col.key] !== OTHER));
-      return [k, dropped ? '' : v.trim()];
-    }));
+    if (Object.keys(found).length) {
+      requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      return;
+    }
+    const clean = cleanRow(cols, draft);
     if (editing === 'new') {
-      onChange([...rows, clean]);
+      // An entry other sections can point at keeps an id of its own from the start.
+      onChange([...rows, field.ids ? { ...clean, id: newId() } : clean]);
       open('new'); // straight on to the next one
     } else {
       onChange(rows.map((r, i) => (i === editing ? clean : r)));
       setEditing(null);
     }
   };
-  const setCell = (key: string, v: string) => {
-    setDraft((d) => ({ ...d, [key]: v }));
-    setProblems((p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== key)));
+  const patch = (changes: Row) => {
+    setDraft((d) => ({ ...d, ...changes }));
+    // What was wrong with an answer is forgotten once the answer changes.
+    setProblems((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !Object.keys(changes).some((c) => k === c || k.startsWith(`${c}.`)))));
+  };
+  /** The record just added is picked in the first line still waiting for one, or in a new line. */
+  const pickAdded = (record: { id: string; name: string }) => {
+    if (!adding) return;
+    const { lines: l, ref } = adding;
+    const pick = { [ref.key]: record.name, [`${ref.key}Id`]: record.id };
+    setDraft((d) => {
+      const lines = linesOf(d, l.key);
+      const at = lines.findIndex((line) => !cellOf(line, ref.key));
+      return { ...d, [l.key]: at >= 0 ? lines.map((line, i) => (i === at ? { ...line, ...pick } : line)) : [...lines, { ...emptyRow(l.columns!), ...pick }] };
+    });
+    setAdding(null);
   };
 
   // The first summary column names the entry and the second sits under it in small type, so the list stays narrow.
   const [title, sub, ...rest] = (field.summary ?? cols.slice(0, 4).map((c) => c.key)).map((k) => cols.find((c) => c.key === k)).filter((c): c is Col => !!c);
   const summary = [title!, ...rest];
   const cell = (c: Col, row: Row) => {
+    if (c.type === 'lines') {
+      const n = linesOf(row, c.key).length;
+      return n ? `${n} ${c.lineName ?? 'line'}${n === 1 ? '' : 's'}` : '';
+    }
     const v = chosen(c, row);
     if (!v) return '';
     if (c.money) return `${sym()}${plain(v, 2)}`;
@@ -511,7 +774,7 @@ function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
     const unit = c.key.endsWith('Qty') ? cols.find((u) => u.key === `${c.key.slice(0, -3)}Unit`) : undefined;
     return unit && chosen(unit, row) ? `${v} ${chosen(unit, row)}` : v;
   };
-  const nameOf = (r: Row) => r[cols[0]!.key] || `this ${item}`;
+  const nameOf = (r: Row) => cellOf(r, cols[0]!.key) || `this ${item}`;
 
   return (
     <div className="stack">
@@ -564,46 +827,30 @@ function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
         <div className="item-editor" ref={editor} onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); commit(); } }}>
           <h3 style={{ fontSize: 'var(--text-md)' }}>{editing === 'new' ? `Add ${article} ${item}` : `Change ${nameOf(draft)}`}</h3>
           <div className="grid-form">
-            {cols.filter((c) => asked(c, draft)).map((c) => {
-              const label = c.required ? `${labelOf(c)} (required)` : labelOf(c);
-              const options = c.type === 'ref' ? ctx.refs(c.from!).map((n) => ({ value: n, label: n })) : [...(c.options ?? [])];
-              if (c.type === 'ref' && draft[c.key] && !options.some((o) => o.value === draft[c.key])) options.unshift({ value: draft[c.key]!, label: draft[c.key]! });
-              const invalid = problems[c.key] ? true : undefined;
-              return (
-                <div key={c.key} className="stack" style={c.type === 'textarea' ? { gridColumn: '1 / -1' } : undefined}>
-                  <Field label={label} hint={c.type === 'ref' && options.length === 0 ? 'Add your ingredients in the Ingredient information section first, then come back here.' : c.hint} error={problems[c.key]}>
-                    {c.type === 'select' || c.type === 'ref' ? (
-                      <Select value={draft[c.key] ?? ''} aria-invalid={invalid} onChange={(e) => setCell(c.key, e.target.value)}>
-                        <option value="">Select…</option>
-                        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </Select>
-                    ) : c.type === 'number' ? (
-                      <NumberInput value={draft[c.key] ?? ''} aria-invalid={invalid} onChange={(v) => setCell(c.key, v)} />
-                    ) : c.type === 'textarea' ? (
-                      <Textarea value={draft[c.key] ?? ''} maxLength={1000} rows={2} onChange={(e) => setCell(c.key, e.target.value)} />
-                    ) : (
-                      <Input value={draft[c.key] ?? ''} maxLength={200} aria-invalid={invalid} onChange={(e) => setCell(c.key, e.target.value)} />
-                    )}
-                  </Field>
-                  {c.other && draft[c.key] === OTHER && (
-                    <Field label={`Other ${c.label.toLowerCase()}`} hint="Tell us in your own words." error={problems[`${c.key}Other`]}>
-                      <Input value={draft[`${c.key}Other`] ?? ''} maxLength={100} aria-invalid={problems[`${c.key}Other`] ? true : undefined} onChange={(e) => setCell(`${c.key}Other`, e.target.value)} />
-                    </Field>
-                  )}
+            {cols.filter((c) => asked(c, draft)).map((c) =>
+              c.type === 'lines' ? (
+                <LinesField key={c.key} c={c} row={draft} patch={patch} problems={problems} ctx={ctx} onAddMissing={(ref) => setAdding({ lines: c, ref })} />
+              ) : (
+                <div key={c.key} style={c.type === 'textarea' ? { gridColumn: '1 / -1' } : undefined}>
+                  <Question c={c} row={draft} patch={patch} problems={problems} ctx={ctx} />
                 </div>
-              );
-            })}
+              ),
+            )}
           </div>
+          {Object.keys(problems).length > 0 && <Banner tone="error">Some answers above need attention before this {item} can be added.</Banner>}
           <div className="row">
             <Button variant="secondary" onClick={commit}>{editing === 'new' ? 'Add to list' : 'Save changes'}</Button>
             {(rows.length > 0 || started) && <Button variant="ghost" onClick={() => setEditing(null)}>{editing === 'new' && !started ? 'Done adding' : 'Cancel'}</Button>}
           </div>
+          {adding && <AddMissing source={adding.ref.source!} ctx={ctx} onClose={() => setAdding(null)} onAdded={pickAdded} />}
         </div>
       ) : (
         !locked && <div><Button variant="secondary" onClick={() => open('new')}>Add {rows.length ? 'another' : article} {item}</Button></div>
       )}
       {rows.length === 0 && editing === null && (
-        <Empty title={`No ${plural} added`}>{field.required ? `Add at least one ${item}, or attach a file with your list below.` : 'This section can be submitted with nothing in it.'}</Empty>
+        <Empty title={`No ${plural} added`}>
+          {field.orNone ? `Add ${article} ${item}, or tick the box above if you have none.` : field.required ? `Add at least one ${item}, or attach a file with your list below.` : 'This section can be submitted with nothing in it.'}
+        </Empty>
       )}
     </div>
   );
@@ -636,13 +883,13 @@ function ListField({ field, rows, onChange }: { field: FormField; rows: Row[]; o
                 {columns.map((c) => (
                   <td key={c.key}>
                     {c.type === 'number' ? (
-                      <NumberInput aria-label={`${c.label}, row ${i + 1}`} value={r[c.key] ?? ''} onChange={(v) => update(i, c.key, v)} />
+                      <NumberInput aria-label={`${c.label}, row ${i + 1}`} value={cellOf(r, c.key)} onChange={(v) => update(i, c.key, v)} />
                     ) : (
                       <Input
                         aria-label={`${c.label}, row ${i + 1}`}
                         type={c.type === 'month' ? 'month' : 'text'}
                         placeholder={c.hint}
-                        value={r[c.key] ?? ''}
+                        value={cellOf(r, c.key)}
                         onChange={(e) => update(i, c.key, e.target.value)}
                       />
                     )}

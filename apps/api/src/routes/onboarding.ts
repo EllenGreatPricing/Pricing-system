@@ -8,15 +8,15 @@ import { parse } from '../lib/validate';
 import { notifyStaff, sendEmail } from '../lib/notify';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
-import { costPerStandardUnit } from '@egf/engine';
+import { D, convertUnit, costPerStandardUnit } from '@egf/engine';
 import {
-  ONBOARDING_FORMS, REGIONS, SECTIONS, amount, countryName, planIngredient, planPackaging, planProfile, planYield, profileCurrency, profilePrefill,
-  reviewNotes, submissionProblems,
+  ONBOARDING_FORMS, REGIONS, SECTIONS, SOURCES, amount, buildRefs, entryProblem, planDirectCost, planIngredient, planPackaging, planProfile, planRecipe, planYield,
+  profileCurrency, profilePrefill, reviewNotes, submissionProblems, type MasterRecord, type RefSource,
 } from '../lib/onboarding-forms';
 import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
 import type { Queryable } from '../db/types';
-import { insertIngredient } from './costing';
+import { customUnitOf, insertIngredient } from './costing';
 import { insertSale } from './analysis';
 import { checkUpload } from '../lib/filetype';
 
@@ -38,6 +38,22 @@ export async function sectionStates(q: Queryable, businessId: string) {
   });
 }
 const DONE = new Set(['validated', 'waived']);
+
+const MASTER_TABLE: Record<RefSource, string> = { ingredients: 'ingredients', packaging: 'packaging_items', recipes: 'recipes' };
+/**
+ * What a recipe's dropdowns offer: this business's ingredient, packaging and product records,
+ * together with the entries in its own onboarding answers. Nothing of any other business.
+ */
+async function loadRefs(q: Queryable, businessId: string, answers: Record<string, Record<string, unknown> | undefined>) {
+  const master = {} as Record<RefSource, MasterRecord[]>;
+  for (const source of Object.keys(SOURCES) as RefSource[]) {
+    master[source] = (await q.query<MasterRecord>(
+      `SELECT id, name, onboarding_ref${source === 'packaging' ? ', usual_qty::text, usual_per' : ''} FROM ${MASTER_TABLE[source]} WHERE business_id = $1 AND archived_at IS NULL`, [businessId])).rows;
+  }
+  return buildRefs(answers, master);
+}
+const answersOf = (submissions: { section: string; payload: unknown }[]) =>
+  Object.fromEntries(submissions.map((s) => [s.section, (s.payload ?? {}) as Record<string, unknown>]));
 
 /** Every section is validated or waived: those who activate workspaces are told (spec 1.16). */
 async function workspaceReady(q: Queryable, businessId: string, actorId: string | null) {
@@ -80,6 +96,8 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         currency: (profile && profileCurrency(profile)) || b?.currency || 'NGN',
         prefill: { business_profile: profilePrefill(b ?? {}) },
         regions: REGIONS,
+        // The client's own ingredients, packaging and products, for the dropdowns that pick from them.
+        refs: await loadRefs(q, req.businessId!, answersOf(submissions)),
         forms: ONBOARDING_FORMS, submissions, documents,
       };
     }),
@@ -95,7 +113,9 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       if (existing?.status === 'waived') throw conflict('This section has been marked as not applicable to your business. Contact your consultant if that is wrong.', 'SECTION_WAIVED');
       if (body.submit) {
         const hasDocument = (await q.query('SELECT 1 FROM documents WHERE business_id = $1 AND section = $2 AND deleted_at IS NULL LIMIT 1', [req.businessId, section])).rows.length > 0;
-        const problems = submissionProblems(section, body.payload, hasDocument);
+        const others = (await q.query('SELECT section, payload FROM submissions WHERE business_id = $1 AND section <> $2', [req.businessId, section])).rows;
+        const refs = await loadRefs(q, req.businessId!, { ...answersOf(others), [section]: body.payload });
+        const problems = submissionProblems(section, body.payload, hasDocument, refs);
         const list = Object.values(problems);
         if (list.length) {
           throw badRequest(`This section is not ready to submit: ${list.join('; ')}. Save it as a draft and come back to it.`, problems);
@@ -142,6 +162,39 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: body.submit ? 'submission.submit' : 'submission.save', entity: 'submissions', entityId: row.id });
       return row;
     });
+  });
+
+  /**
+   * An ingredient or packaging item that turns out to be missing while a recipe is being
+   * entered is added to its own section from there: one more entry in that section's list, not
+   * a second copy kept with the recipe. The section keeps its status, so a list already sent
+   * for review stays sent, with the new entry in it.
+   */
+  route(app, 'POST', '/v1/onboarding/submissions/:section/items', ONB, async (req, reply) => {
+    const { section } = parse(z.object({ section: z.enum(['ingredients', 'packaging']) }), req.params);
+    const body = parse(z.object({ row: z.record(z.string().max(1000)) }), req.body);
+    const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
+    const field = form.fields.find((f) => f.type === 'list')!;
+    const row = await req.tx(async (q) => {
+      const existing = (await q.query('SELECT id, status, payload FROM submissions WHERE business_id = $1 AND section = $2 FOR UPDATE', [req.businessId, section])).rows[0];
+      if (existing?.status === 'validated' || existing?.status === 'waived') {
+        throw conflict(`Your ${form.title.toLowerCase()} has already been checked by your consultant, so nothing can be added to it here. Ask your consultant to add this one for you.`, 'ALREADY_VALIDATED');
+      }
+      const payload = (existing?.payload ?? {}) as Record<string, unknown>;
+      const rows = Array.isArray(payload[field.key]) ? (payload[field.key] as unknown[]) : [];
+      const problem = entryProblem(section, body.row, rows);
+      if (problem) throw badRequest(problem, { row: problem });
+      const added: Record<string, string> = { ...body.row, id: body.row.id || randomUUID() };
+      const next = JSON.stringify({ ...payload, [field.key]: [...rows, added] });
+      if (next.length > 500_000) throw badRequest('This list is too large', { row: 'Too large' });
+      const saved = existing
+        ? (await q.query('UPDATE submissions SET payload = $2 WHERE id = $1 RETURNING id', [existing.id, next])).rows[0]
+        : (await q.query(`INSERT INTO submissions (business_id, section, payload, status) VALUES ($1, $2, $3, 'pending') RETURNING id`, [req.businessId, section, next])).rows[0];
+      if (!existing) await setEngagementWithin(q, req.businessId!, 'information_pending', ['new_client', 'onboarding_initiated', 'information_pending']);
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.add_item', entity: 'submissions', entityId: saved.id, after: { section, name: added.name } });
+      return added;
+    });
+    return reply.code(201).send({ section, row });
   });
 
   /**
@@ -197,13 +250,14 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   route(app, 'GET', '/v1/businesses/:id/submissions', { auth: 'staff', business: { param: 'id' } }, async (req) =>
     req.tx(async (q) => {
       const submissions = (await q.query('SELECT * FROM submissions WHERE business_id = $1 ORDER BY section', [req.businessId])).rows;
-      const answers = Object.fromEntries(submissions.map((s) => [s.section, s.payload as Record<string, unknown>]));
+      const answers = answersOf(submissions);
+      const refs = await loadRefs(q, req.businessId!, answers);
       return {
       submissions,
       // The form itself, so answers are shown under the labels the client saw.
       forms: ONBOARDING_FORMS,
       // Per section: yields flagged for internal review, and rows that cannot be carried over as they stand.
-      reviewNotes: Object.fromEntries(submissions.map((s) => [s.section, reviewNotes(s.section, s.payload ?? {}, answers)])),
+      reviewNotes: Object.fromEntries(submissions.map((s) => [s.section, reviewNotes(s.section, s.payload ?? {}, answers, refs)])),
       // Every section of the form, started or not, in form order.
       sections: await sectionStates(q, req.businessId!),
       documents: (await q.query('SELECT id, filename, mime, size, section, uploaded_by_type, client_visible, shared_by, shared_at, created_at, deleted_at, deleted_by FROM documents WHERE business_id = $1 ORDER BY created_at', [req.businessId])).rows,
@@ -305,21 +359,44 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       const bid = req.businessId!;
       const actor = req.auditActor().actorId;
       let subs = (await q.query(`SELECT id, section, payload FROM submissions WHERE business_id = $1 AND status = 'validated' AND imported_at IS NULL FOR UPDATE`, [bid])).rows;
-      // Yield information attaches to ingredients, so it waits until the ingredient list is in the workspace.
-      if (subs.some((s) => s.section === 'ingredient_yield') && !subs.some((s) => s.section === 'ingredients')) {
-        const list = (await q.query(`SELECT status, imported_at FROM submissions WHERE business_id = $1 AND section = 'ingredients'`, [bid])).rows[0];
-        if (!list?.imported_at && list?.status !== 'waived') {
-          subs = subs.filter((s) => s.section !== 'ingredient_yield');
-          if (subs.length === 0) throw conflict('Yield information is carried over with the ingredient list, or after it. Validate the ingredient section first.', 'NOTHING_TO_IMPORT');
-        }
+      const skipped: { section: string; item: string; reason: string }[] = [];
+      // A section that attaches to another waits for it: yield for the ingredient list, recipes for
+      // the ingredient and packaging lists, direct costs for the products they belong to.
+      const all = (await q.query('SELECT section, status, payload, imported_at FROM submissions WHERE business_id = $1', [bid])).rows;
+      const titleOf = (section: string) => ONBOARDING_FORMS.find((f) => f.section === section)?.title ?? section;
+      const WAITS: [string, string[]][] = [['ingredient_yield', ['ingredients']], ['recipes', ['ingredients', 'packaging']], ['direct_costs', ['recipes']]];
+      for (const [section, needs] of WAITS) {
+        if (!subs.some((s) => s.section === section)) continue;
+        const missing = needs.filter((n) => {
+          const dep = all.find((x) => x.section === n);
+          return !subs.some((s) => s.section === n) && !dep?.imported_at && dep?.status !== 'waived';
+        });
+        if (!missing.length) continue;
+        subs = subs.filter((s) => s.section !== section);
+        const reason = `${titleOf(section)} is carried over with ${missing.map(titleOf).join(' and ')}, or after. Validate ${missing.length === 1 ? 'that section' : 'those sections'} first, then carry over again.`;
+        if (subs.length === 0) throw conflict(reason, 'NOTHING_TO_IMPORT');
+        skipped.push({ section, item: 'Whole section', reason });
       }
       if (subs.length === 0) throw conflict('There is nothing new to import: sections must be validated, and each is imported once', 'NOTHING_TO_IMPORT');
       const payload = (section: string) => subs.find((s) => s.section === section)?.payload as Record<string, unknown> | undefined;
       const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
       const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
       const month = (v: unknown) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(text(v)) ? text(v) : null);
-      const created = { profile: 0, ingredients: 0, yields: 0, yieldFlags: 0, packaging: 0, products: 0, expenses: 0, revenueMonths: 0, salesLines: 0 };
-      const skipped: { section: string; item: string; reason: string }[] = [];
+      const created = { profile: 0, ingredients: 0, yields: 0, yieldFlags: 0, packaging: 0, products: 0, recipeLines: 0, packagingLines: 0, directCosts: 0, expenses: 0, revenueMonths: 0, salesLines: 0 };
+      /** The entry's id, kept on the record made from it (migration 025). */
+      const ref = (row: Record<string, unknown>) => text(row.id) || null;
+      /**
+       * The record a pick points at: the record itself, the record made from the picked entry,
+       * or one with the entry's name (as it is now, or as it was when picked).
+       */
+      const linked = async (source: RefSource, id: string, name: string) => {
+        const { section, field } = SOURCES[source];
+        const entry = id ? list((all.find((x) => x.section === section)?.payload as Record<string, unknown> | undefined)?.[field]).find((r) => text(r.id) === id) : undefined;
+        const names = [...new Set([text(entry?.name), name].filter(Boolean).map((n) => n.toLowerCase()))];
+        return (await q.query(
+          `SELECT * FROM ${MASTER_TABLE[source]} WHERE business_id = $1 AND archived_at IS NULL AND (id::text = $2 OR onboarding_ref = $2 OR lower(name) = ANY($3::text[]))
+            ORDER BY (id::text = $2) DESC, (onboarding_ref IS NOT DISTINCT FROM $2) DESC, created_at LIMIT 1`, [bid, id, names])).rows[0];
+      };
 
       // Business profile: onto the business record itself, never a second record. An answer the
       // client left out leaves what is already there.
@@ -348,6 +425,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         if (!plan.input) { skip(plan.problem!); continue; }
         if ((await q.query('SELECT 1 FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2)', [bid, plan.name])).rows.length) { skip('An ingredient with this name already exists'); continue; }
         const ing = await insertIngredient(q, bid, actor, plan.input);
+        if (ref(row)) await q.query('UPDATE ingredients SET onboarding_ref = $2 WHERE id = $1', [ing.id, ref(row)]);
         await recalculate(q, bid, { entity: 'ingredient', id: ing.id });
         created.ingredients++;
       }
@@ -387,33 +465,72 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         const each = costPerStandardUnit(k.price, k.packCount, k.unitsPerPack);
         if (!each.ok) { skip(each.errors.map((e) => e.message).join('; ')); continue; }
         await q.query(
-          `INSERT INTO packaging_items (business_id, name, category, purchase_unit, pack_count, units_per_pack, price, cost_per_unit, usual_qty, usual_per, notes, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-          [bid, k.name, k.category, k.purchaseUnit, k.packCount, k.unitsPerPack, k.price, each.value.toFixed(6), k.usualQty, k.usualPer, k.notes, actor]);
+          `INSERT INTO packaging_items (business_id, name, category, purchase_unit, pack_count, units_per_pack, price, cost_per_unit, usual_qty, usual_per, notes, created_by, onboarding_ref)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [bid, k.name, k.category, k.purchaseUnit, k.packCount, k.unitsPerPack, k.price, each.value.toFixed(6), k.usualQty, k.usualPer, k.notes, actor, ref(row)]);
         created.packaging++;
       }
 
-      // Products: a recipe shell with today's selling price. It has no cost until ingredients are added.
-      for (const row of list(payload('menu_products')?.products)) {
-        const name = text(row.name);
-        if (!name) continue;
-        if ((await q.query('SELECT 1 FROM recipes WHERE business_id = $1 AND lower(name) = lower($2)', [bid, name])).rows.length) {
-          skipped.push({ section: 'menu_products', item: name, reason: 'A product with this name already exists' });
-          continue;
+      // Recipes: a product with its batch, its ingredient lines and its packaging, each line tied
+      // to the ingredient or packaging record it was picked from, and today's selling price. A
+      // line that cannot be tied or measured is listed for the team; the rest of the product stands.
+      for (const row of list(payload('recipes')?.recipes)) {
+        const plan = planRecipe(row);
+        if (!plan.name) continue;
+        const skip = (reason: string) => skipped.push({ section: 'recipes', item: plan.name, reason });
+        if (!plan.input) { skip(plan.problem!); continue; }
+        if ((await q.query('SELECT 1 FROM recipes WHERE business_id = $1 AND lower(name) = lower($2)', [bid, plan.name])).rows.length) { skip('A product with this name already exists'); continue; }
+        const p = plan.input;
+        const r = (await q.query(
+          `INSERT INTO recipes (business_id, name, category, portion_size, expected_output, expected_saleable_output, output_unit, notes, onboarding_ref, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+          [bid, p.name, p.category, p.portionSize, p.expectedOutput, p.expectedSaleableOutput, p.outputUnit, p.notes, plan.id || null, actor])).rows[0];
+        for (const l of plan.lines) {
+          const ing = await linked('ingredients', l.id, l.name);
+          if (!ing) { skip(`Ingredient “${l.name}” is not in the workspace, so its line was left out. Add the ingredient, then the line.`); continue; }
+          if (!l.qty || Number(l.qty) <= 0) { skip(`Ingredient “${ing.name}” has no quantity, so its line was left out`); continue; }
+          // The unit the client measures in must be one this ingredient can be costed from.
+          const custom = customUnitOf(ing);
+          const unit = custom && custom.name.toLowerCase() === l.unit ? custom.name : l.unit;
+          if (!convertUnit(l.qty, unit, ing.standard_unit, ing.density_g_per_ml ?? undefined, custom).ok) {
+            skip(`Ingredient “${ing.name}” is measured in ${l.unitLabel || 'an unknown unit'} in this recipe but costed per ${ing.standard_unit}, so its line was left out. Add it with a quantity that can be converted.`);
+            continue;
+          }
+          await q.query('INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [bid, r.id, ing.id, l.qty, unit, actor]);
+          created.recipeLines++;
         }
-        const r = (
+        for (const k of plan.packaging) {
+          const pack = await linked('packaging', k.id, k.name);
+          if (!pack) { skip(`Packaging item “${k.name}” is not in the workspace, so it was left out`); continue; }
+          if (!k.qty || Number(k.qty) <= 0) { skip(`Packaging item “${pack.name}” has no quantity, so it was left out`); continue; }
+          // A recipe's costs are for the batch: so many for each product sold is that many times the saleable output.
+          const qty = k.per === 'product' ? new D(k.qty).times(p.expectedSaleableOutput).toDecimalPlaces(6).toString() : k.qty;
           await q.query(
-            `INSERT INTO recipes (business_id, name, category, portion_size, expected_output, expected_saleable_output, notes, created_by)
-             VALUES ($1, $2, $3, $4, 1, 1, 'From onboarding', $5) RETURNING id`,
-            [bid, name.slice(0, 200), text(row.category).slice(0, 100) || null, text(row.portionSize).slice(0, 100) || null, actor],
-          )
-        ).rows[0];
-        const current = amount(row.currentPrice);
-        if (current !== null && Number(current) > 0) {
-          await q.query(`INSERT INTO pricing (business_id, recipe_id, current_price, created_by) VALUES ($1, $2, $3, $4)`, [bid, r.id, current, actor]);
+            `INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, packaging_item_id, created_by) VALUES ($1, $2, 'packaging', $3, $4, $5, $6, $7)`,
+            [bid, r.id, pack.name, qty, new D(pack.cost_per_unit).toFixed(4), pack.id, actor]);
+          created.packagingLines++;
         }
+        if (p.currentPrice) await q.query(`INSERT INTO pricing (business_id, recipe_id, current_price, created_by) VALUES ($1, $2, $3, $4)`, [bid, r.id, p.currentPrice, actor]);
+        for (const note of plan.attention) skip(note);
         await recalculate(q, bid, { entity: 'recipe', id: r.id });
         created.products++;
+      }
+
+      // Other direct production costs: onto the product each belongs to, as a direct cost of one
+      // batch. They never go into the operating expenses, which is where overhead is worked out from.
+      for (const row of list(payload('direct_costs')?.costs)) {
+        const cost = planDirectCost(row);
+        if (!cost.description) continue;
+        const skip = (reason: string) => skipped.push({ section: 'direct_costs', item: cost.description, reason });
+        if (!cost.input) { skip(cost.problem!); continue; }
+        const recipe = await linked('recipes', cost.productId, cost.productName);
+        if (!recipe) { skip(`Product “${cost.productName}” is not in the workspace, so this cost has nothing to attach to. Add it on the product under Recipes.`); continue; }
+        await q.query(
+          `INSERT INTO direct_cost_items (business_id, recipe_id, kind, description, qty, unit_cost, created_by) VALUES ($1, $2, $3, $4, 1, $5, $6)`,
+          [bid, recipe.id, cost.input.kind, cost.input.description, cost.input.amount, actor]);
+        if (cost.notes) await q.query(`UPDATE recipes SET notes = left(concat_ws(E'\n', notes, $2::text), 2000) WHERE id = $1`, [recipe.id, `Client note on “${cost.description}”: ${cost.notes}`]);
+        await recalculate(q, bid, { entity: 'recipe', id: recipe.id });
+        created.directCosts++;
       }
 
       // Monthly revenue: never overwrites a month staff have already entered.

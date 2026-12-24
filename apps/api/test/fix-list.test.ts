@@ -339,16 +339,16 @@ async function onboarding(name: string, email: string, submit: string[], draft: 
   for (const s of await sections()) if (s.status === 'submitted') await h.call('POST', `/v1/submissions/${s.submissionId}/validate`, { token: h.superToken });
   return { id: b.body.id as string, url, headers, sections };
 }
-const FOUR = ['business_profile', 'ingredients', 'ingredient_yield', 'packaging', 'menu_products', 'operating_costs'];
+const FOUR = ['business_profile', 'ingredients', 'ingredient_yield', 'packaging', 'recipes', 'direct_costs', 'operating_costs'];
 
 describe('F2: the activation gate counts the full list of sections', () => {
   let biz: Awaited<ReturnType<typeof onboarding>>;
 
   it('an unstarted section and a draft both block activation, and the review lists every section', async () => {
-    biz = await onboarding('Start-up Grill', 'startup@client.test', FOUR.slice(0, 5), ['operating_costs']);
+    biz = await onboarding('Start-up Grill', 'startup@client.test', FOUR.slice(0, 6), ['operating_costs']);
     expect((await biz.sections()).map((s) => [s.section, s.status])).toEqual([
-      ['business_profile', 'validated'], ['ingredients', 'validated'], ['ingredient_yield', 'validated'], ['packaging', 'validated'], ['menu_products', 'validated'],
-      ['operating_costs', 'pending'], ['sales_history', 'not_started'],
+      ['business_profile', 'validated'], ['ingredients', 'validated'], ['ingredient_yield', 'validated'], ['packaging', 'validated'], ['recipes', 'validated'],
+      ['direct_costs', 'validated'], ['operating_costs', 'pending'], ['sales_history', 'not_started'],
     ]);
     const act = await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE });
     expect(act.status).toBe(409);

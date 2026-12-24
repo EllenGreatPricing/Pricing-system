@@ -5,19 +5,34 @@ import { D, convertUnit, unitDimension } from '@egf/engine';
  * must pass before it can be submitted, and how each answer is read when it is carried into
  * the workspace. The browser draws the form from this definition, so the two cannot drift.
  *
- * Phase 1 (business profile, ingredients, ingredient yield, packaging) is as Ellen Great
- * Consulting specified it. The three sections after those are still the provisional ones and
- * will be replaced as the later phases are specified.
+ * Phase 1 (business profile, ingredients, ingredient yield, packaging) and phase 2 (recipe
+ * information, other direct production costs) are as Ellen Great Consulting specified them.
+ * The two sections after those are still the provisional ones and will be replaced as the
+ * later phases are specified.
  */
 export type Choice = { value: string; label: string };
 export type Col = {
   key: string; label: string;
-  /** `ref` picks one of the rows the client entered in another section. */
-  type?: 'text' | 'number' | 'month' | 'textarea' | 'select' | 'ref';
+  /**
+   * `ref` picks one of the client's own records. `lines` is a short list inside one entry: the
+   * ingredients of a recipe, each with its own columns.
+   */
+  type?: 'text' | 'number' | 'month' | 'textarea' | 'select' | 'ref' | 'lines';
   options?: Choice[];
   /** The choices end with "Other", which opens a box for the client's own entry (kept in `<key>Other`). */
   other?: boolean;
+  /** A `ref` by name alone, to a row of another section (yield information). */
   from?: { section: string; field: string; column: string };
+  /**
+   * A `ref` that keeps its link: the choices are the business's existing records together with
+   * what the client has entered in that section, each once. The answer holds the record's name
+   * under the column's key and its id under `<key>Id`.
+   */
+  source?: RefSource;
+  /** With `source`: a record that is missing can be added to that section from here. */
+  addMissing?: boolean;
+  /** `lines`: the columns of one line, and what one line is called. */
+  columns?: Col[]; lineName?: string;
   hint?: string; required?: boolean;
   /** A number that must be above zero. */
   positive?: boolean;
@@ -30,7 +45,8 @@ export type Col = {
 };
 export type FormField = {
   key: string; label: string;
-  type: 'text' | 'textarea' | 'number' | 'select' | 'multiselect' | 'region' | 'list';
+  /** `confirm` is a tick box, answered "yes" or left empty. */
+  type: 'text' | 'textarea' | 'number' | 'select' | 'multiselect' | 'region' | 'list' | 'confirm';
   options?: Choice[]; other?: boolean;
   /** When "Other" is a pick from a longer list (every currency) instead of free text. */
   otherOptions?: Choice[];
@@ -43,6 +59,17 @@ export type FormField = {
   itemName?: string;
   /** Columns shown in the list of entries. */
   summary?: string[];
+  /** Each entry keeps an id of its own, so other sections can point at it and still find it after a rename. */
+  ids?: boolean;
+  /** A list that may be empty only when this tick box says there is nothing to list. */
+  orNone?: string;
+};
+export type RefSource = 'ingredients' | 'packaging' | 'recipes';
+/** Where the entries a `source` offers are typed in, and what one is called. */
+export const SOURCES: Record<RefSource, { section: string; field: string; what: string }> = {
+  ingredients: { section: 'ingredients', field: 'ingredients', what: 'ingredient' },
+  packaging: { section: 'packaging', field: 'items', what: 'packaging item' },
+  recipes: { section: 'recipes', field: 'recipes', what: 'product' },
 };
 export type Form = { section: string; title: string; intro: string; note?: string; fields: FormField[] };
 
@@ -83,6 +110,16 @@ const PACKAGING_CATEGORIES = [
   'Foil Containers', 'Pizza Boxes', 'Sachets', 'Sealing Materials', OTHER,
 ];
 const PACKAGING_UNITS = ['Piece', 'Pack', 'Carton', 'Roll', 'Bag', 'Bundle', 'Box', OTHER];
+const PRODUCT_CATEGORIES = [
+  'Main Meals', 'Rice Dishes', 'Soups and Stews', 'Pasta and Noodles', 'Snacks and Small Chops', 'Pastries and Baked Products',
+  'Sandwiches and Wraps', 'Pizza', 'Burgers', 'Beverages', 'Desserts', OTHER,
+];
+/** What a recipe quantity or a batch's output can be measured in. */
+const RECIPE_UNITS = ['Kilogram (kg)', 'Gram (g)', 'Litre (L)', 'Millilitre (ml)', 'Piece', 'Portion', 'Unit', OTHER];
+export const PRICE_FOR = {
+  each: 'One piece or unit', portion: 'One portion', weight: 'A stated weight or volume', batch: 'The whole batch',
+} as const;
+export const DIRECT_COST_CATEGORIES = ['Direct Production Labour', 'Temporary Production Labour', 'Special Production Costs', 'Other Direct Costs'];
 export const YIELD = {
   actual: 'Actual usable quantity available',
   unavailable: 'Yield information not currently available',
@@ -222,14 +259,86 @@ export const ONBOARDING_FORMS: Form[] = [
       ],
     }],
   },
-  // ── Still provisional: to be replaced when the later onboarding phases are specified ──
   {
-    section: 'menu_products', title: 'Menu and products', intro: 'List everything you sell, with today’s selling price.',
-    fields: [{ key: 'products', label: 'Products', type: 'list', required: true, columns: [
-      { key: 'name', label: 'Product' }, { key: 'category', label: 'Category' },
-      { key: 'portionSize', label: 'Portion size' }, { key: 'currentPrice', label: 'Selling price', type: 'number', money: true },
-    ] }],
+    section: 'recipes', title: 'Recipe information',
+    intro: 'Add the products you make and sell, one at a time, each with the ingredients and packaging it uses. Each one is saved as you go.',
+    note: 'Please provide information based on the recipes and measurements currently used in your business. You are not required to develop new recipes or change your existing measurements. The information will be used by Ellen Great Consulting to carry out the food costing.',
+    fields: [{
+      key: 'recipes', label: 'Products and recipes', type: 'list', layout: 'items', itemName: 'product', required: true, ids: true,
+      summary: ['name', 'category', 'ingredients', 'outputQty', 'sellingPrice'],
+      columns: [
+        { key: 'name', label: 'Product / recipe name', required: true, unique: true,
+          hint: 'Enter the name as it appears on the menu or is commonly identified in the business.' },
+        { key: 'category', label: 'Product category', type: 'select', options: choices(PRODUCT_CATEGORIES), other: true, required: true,
+          hint: 'Select the category that best describes the product.' },
+        { key: 'ingredients', label: 'Ingredients', type: 'lines', lineName: 'ingredient', required: true,
+          hint: 'Pick each ingredient of your existing recipe from your ingredient list, with the quantity that goes into one batch. Please do not describe how the product is prepared: we do not need your methods.',
+          columns: [
+            { key: 'ingredient', label: 'Ingredient', type: 'ref', source: 'ingredients', addMissing: true, required: true, unique: true,
+              hint: 'Select the ingredients used in the existing recipe.' },
+            { key: 'qty', label: 'Quantity', type: 'number', positive: true, required: true,
+              hint: 'Enter the quantity normally used when preparing the batch.' },
+            { key: 'unit', label: 'Measurement unit', type: 'select', options: choices(RECIPE_UNITS), other: true, required: true,
+              hint: 'Select the unit normally used to measure the ingredient.' },
+          ] },
+        { key: 'batchQty', label: 'Standard batch quantity', required: true,
+          hint: 'Enter the normal quantity or size of the batch prepared at a time, for example, one pot, one mixing bowl, 5kg of dough or 10 litres of sauce.' },
+        { key: 'outputQty', label: 'Expected production output', type: 'number', positive: true, required: true,
+          hint: 'Enter the total quantity normally obtained from the batch, for example, 30 meat pies, 20 portions of rice or 10 bottles of juice.' },
+        { key: 'outputUnit', label: 'Output is counted in', type: 'select', options: choices(RECIPE_UNITS), other: true, required: true,
+          hint: 'What the output above is a number of: pieces, portions, kilograms. Pick Other for bottles, trays and the like.' },
+        { key: 'saleableQty', label: 'Expected saleable output', type: 'number', positive: true, required: true,
+          hint: 'Enter the quantity from the batch actually available for sale, counted the same way as the production output.' },
+        { key: 'portionSize', label: 'Standard portion size',
+          hint: 'Where applicable, enter the usual quantity served or sold to one customer, for example, 500g of rice, one piece of chicken or 250ml of soup.' },
+        { key: 'sellingPrice', label: 'Current selling price', type: 'number', money: true, required: true,
+          hint: 'Enter the price at which the product is currently sold to customers.' },
+        { key: 'priceFor', label: 'That price is for', type: 'select', options: choices(Object.values(PRICE_FOR)), required: true,
+          hint: 'Say how the product is sold: individually, in portions, by weight or as a whole batch.' },
+        { key: 'otherPrices', label: 'Other sizes or serving options', type: 'lines', lineName: 'price',
+          hint: 'Only where the product is sold at more than one price. Add each other size or serving option with its own price.',
+          columns: [
+            { key: 'option', label: 'Size or serving option', required: true, unique: true, hint: 'For example, Large, Family pack or Half portion.' },
+            { key: 'price', label: 'Selling price', type: 'number', money: true, required: true, hint: 'The price currently charged for this size or option.' },
+          ] },
+        { key: 'packaging', label: 'Packaging used', type: 'lines', lineName: 'packaging item',
+          hint: 'Pick the packaging this product goes out in, from your packaging list. Leave this empty if it uses none.',
+          columns: [
+            { key: 'item', label: 'Packaging item', type: 'ref', source: 'packaging', addMissing: true, required: true, unique: true,
+              hint: 'Select the packaging item from your packaging list.' },
+            { key: 'qty', label: 'Quantity used', type: 'number', positive: true, required: true, hint: 'How many pieces are used.' },
+            { key: 'per', label: 'Used per', type: 'select', options: choices(['Product', 'Batch']), required: true,
+              hint: 'Say whether that quantity is for one product sold or for the whole batch.' },
+          ] },
+      ],
+    }],
   },
+  {
+    section: 'direct_costs', title: 'Other direct production costs',
+    intro: 'Costs you pay only because a particular product or batch is made, on top of its ingredients and packaging: for example, someone paid to fry one batch. Rent, power and general staff salaries are operating costs, not direct production costs, and do not belong here.',
+    note: 'Your consultant reviews every cost entered here and decides how it is classified. General staff salaries are ordinarily treated as an operating cost unless they can be tied directly to making a product.',
+    fields: [
+      { key: 'none', label: 'We have no additional direct production costs', type: 'confirm',
+        hint: 'Tick this if nothing applies, then submit the section.' },
+      {
+        key: 'costs', label: 'Direct production costs', type: 'list', layout: 'items', itemName: 'cost', orNone: 'none',
+        summary: ['description', 'category', 'product', 'amount'],
+        columns: [
+          { key: 'description', label: 'Cost description', required: true, hint: 'Say what the cost is, for example, frying labour for one batch.' },
+          { key: 'category', label: 'Cost category', type: 'select', options: choices(DIRECT_COST_CATEGORIES), required: true,
+            hint: 'Select the category that fits best. Your consultant will confirm it.' },
+          { key: 'amount', label: 'Amount', type: 'number', money: true, positive: true, required: true,
+            hint: 'Enter what this costs for one batch of the product. If you only know it for a day, week or month, enter that and say so under Quantity or frequency.' },
+          { key: 'product', label: 'Applicable product or batch', type: 'ref', source: 'recipes', required: true,
+            hint: 'Select the product this cost belongs to, from your Recipe information.' },
+          { key: 'frequency', label: 'Quantity or frequency',
+            hint: 'Where relevant, for example, 2 workers per batch, once a week or every 50 pieces.' },
+          { key: 'notes', label: 'Notes', type: 'textarea', hint: 'Anything else your consultant should know about this cost.' },
+        ],
+      },
+    ],
+  },
+  // ── Still provisional: to be replaced when the later onboarding phases are specified ──
   {
     section: 'operating_costs', title: 'Operating costs', intro: 'Regular costs that are not ingredients: rent, power, salaries, fuel.',
     fields: [{ key: 'expenses', label: 'Monthly costs', type: 'list', required: true, columns: [
@@ -279,13 +388,109 @@ function choiceProblem(def: Pick<FormField, 'label' | 'options' | 'other' | 'oth
   return null;
 }
 
+// ── The client's own records, as a recipe picks them ─────────────────────────
+/**
+ * One choice in a linked dropdown. `value` is what a new pick stores; `ids` are all the ids the
+ * same record is known by (the record in the workspace, and the onboarding entry it came from),
+ * so a pick made before the entry was carried over still finds it afterwards.
+ */
+export type RefOption = { value: string; ids: string[]; name: string; masterId?: string; fill?: Record<string, string> };
+export type Refs = Record<RefSource, RefOption[]>;
+export type MasterRecord = { id: string; name: string; onboarding_ref: string | null; usual_qty?: string | null; usual_per?: string | null };
+const byName = (name: string) => `n:${name.trim().toLowerCase()}`;
+
+/**
+ * The choices for each linked dropdown: the business's existing records and the entries the
+ * client has typed into the matching section, one choice per record. An entry that is already
+ * a record (carried over, or simply the same name) is not offered twice.
+ */
+export function buildRefs(answers: Record<string, Answers | undefined>, master: Record<RefSource, MasterRecord[]>): Refs {
+  const out = {} as Refs;
+  for (const source of Object.keys(SOURCES) as RefSource[]) {
+    const options: RefOption[] = master[source].map((m) => ({
+      value: m.id, masterId: m.id, name: m.name, ids: [m.id, ...(m.onboarding_ref ? [m.onboarding_ref] : []), byName(m.name)],
+      ...(m.usual_qty && m.usual_per ? { fill: { qty: String(Number(m.usual_qty)), per: m.usual_per === 'batch' ? 'Batch' : 'Product' } } : {}),
+    }));
+    const { section, field } = SOURCES[source];
+    for (const row of rowsOf(answers[section]?.[field])) {
+      const name = text(row.name);
+      if (!name) continue;
+      const id = text(row.id);
+      const known = options.find((o) => (id && o.ids.includes(id)) || o.ids.includes(byName(name)));
+      if (known) { if (id && !known.ids.includes(id)) known.ids.push(id); continue; }
+      const used = amount(row.usedQty);
+      options.push({
+        value: id || byName(name), name, ids: [...(id ? [id] : []), byName(name)],
+        ...(source === 'packaging' && used !== null && text(row.usedPer) ? { fill: { qty: used, per: text(row.usedPer) } } : {}),
+      });
+    }
+    out[source] = options.sort((x, y) => x.name.localeCompare(y.name));
+  }
+  return out;
+}
+
+/** The record a pick points at: by its id, or failing that by its name. */
+export function resolveRef(options: RefOption[], id: string, name: string): RefOption | null {
+  return (id ? options.find((o) => o.ids.includes(id)) : undefined) ?? (name ? options.find((o) => o.ids.includes(byName(name))) : undefined) ?? null;
+}
+
+/** What is wrong with one entry of a list, or one line inside an entry. `seen` carries the answers that may not repeat. */
+function rowProblem(cols: Col[], r: Answers, seen: Map<string, Set<string>>, refs?: Refs): string | null {
+  const present = (c: Col) => (c.type === 'lines' ? usedRows(c.columns!, r[c.key]).length > 0 : filled(r[c.key]));
+  // The first column names the row; a section's own required columns follow.
+  const missing = cols.find((c, j) => (j === 0 || c.required) && asked(c, r) && !present(c));
+  if (missing) return missing.type === 'lines' ? `${missing.label}: add at least one ${missing.lineName ?? 'line'}` : `${missing.label} is missing`;
+  const bad = cols.find((c) => c.type === 'number' && asked(c, r) && filled(r[c.key]) && amount(r[c.key]) === null);
+  if (bad) return `${bad.label} must be a number`;
+  const zero = cols.find((c) => c.positive && asked(c, r) && filled(r[c.key]) && Number(amount(r[c.key])) <= 0);
+  if (zero) return `${zero.label} must be above 0`;
+  const choice = cols.filter((c) => c.type === 'select' && asked(c, r)).map((c) => choiceProblem(c, r, c.key)).find(Boolean);
+  if (choice) return choice;
+  if (refs) {
+    const lost = cols.find((c) => c.source && filled(r[c.key]) && !resolveRef(refs[c.source], text(r[`${c.key}Id`]), text(r[c.key])));
+    if (lost) return `"${text(r[lost.key])}" is not in your ${SOURCES[lost.source!].what} list. Add it there, or pick another`;
+  }
+  const twice = cols.find((c) => {
+    if (!c.unique || !filled(r[c.key])) return false;
+    const k = text(r[c.key]).toLowerCase();
+    const set = seen.get(c.key) ?? seen.set(c.key, new Set()).get(c.key)!;
+    if (set.has(k)) return true;
+    set.add(k);
+    return false;
+  });
+  if (twice) return `"${text(r[twice.key])}" is listed more than once`;
+  for (const c of cols.filter((x) => x.type === 'lines' && asked(x, r))) {
+    const inner = new Map<string, Set<string>>();
+    for (const [i, line] of usedRows(c.columns!, r[c.key]).entries()) {
+      const p = rowProblem(c.columns!, line, inner, refs);
+      if (p) return `${c.label}, line ${i + 1}: ${p}`;
+    }
+  }
+  return null;
+}
+/** The rows of a list that have anything in them. */
+const usedRows = (cols: Col[], v: unknown) => rowsOf(v).filter((r) => cols.some((c) => filled(r[c.key])));
+
+/**
+ * What is wrong with one new entry for a list, given the entries already there: the check made
+ * when a client adds a missing ingredient or packaging item from inside a recipe.
+ */
+export function entryProblem(section: string, row: Answers, others: unknown, refs?: Refs): string | null {
+  const field = ONBOARDING_FORMS.find((f) => f.section === section)?.fields.find((f) => f.type === 'list');
+  if (!field) return 'This section has no list to add to';
+  const seen = new Map<string, Set<string>>();
+  for (const c of field.columns!.filter((x) => x.unique)) seen.set(c.key, new Set(rowsOf(others).map((r) => text(r[c.key]).toLowerCase()).filter(Boolean)));
+  return rowProblem(field.columns!, row, seen, refs);
+}
+
 /**
  * What stops a section from being submitted: required answers left empty, figures that are not
- * numbers, choices that are not on the list. A file attached to the section stands in for a
+ * numbers, choices that are not on the list, picks that no longer point at one of the client's
+ * records (checked when `refs` is given). A file attached to the section stands in for a
  * required list (a client may send a spreadsheet instead of typing), but not for the plain
  * answers. Returns field -> message.
  */
-export function submissionProblems(section: string, payload: Answers, hasDocument: boolean): Record<string, string> {
+export function submissionProblems(section: string, payload: Answers, hasDocument: boolean, refs?: Refs): Record<string, string> {
   const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
   const problems: Record<string, string> = {};
   for (const f of form.fields) {
@@ -303,33 +508,24 @@ export function submissionProblems(section: string, payload: Answers, hasDocumen
       else if (f.type === 'select') { const p = choiceProblem(f, payload, f.key); if (p) problems[f.key] = p; }
       continue;
     }
-    const cols = f.columns!;
-    const used = rowsOf(v).filter((r) => cols.some((c) => filled(r[c.key])));
+    const used = usedRows(f.columns!, v);
     const seen = new Map<string, Set<string>>();
     for (const [i, r] of used.entries()) {
-      const where = `${f.label}, row ${i + 1}`;
-      // The first column names the row; a section's own required columns follow.
-      const missing = cols.find((c, j) => (j === 0 || c.required) && asked(c, r) && !filled(r[c.key]));
-      if (missing) { problems[f.key] = `${where}: ${missing.label} is missing`; break; }
-      const bad = cols.find((c) => c.type === 'number' && asked(c, r) && filled(r[c.key]) && amount(r[c.key]) === null);
-      if (bad) { problems[f.key] = `${where}: ${bad.label} must be a number`; break; }
-      const zero = cols.find((c) => c.positive && asked(c, r) && filled(r[c.key]) && Number(amount(r[c.key])) <= 0);
-      if (zero) { problems[f.key] = `${where}: ${zero.label} must be above 0`; break; }
-      const choice = cols.filter((c) => c.type === 'select' && asked(c, r)).map((c) => choiceProblem(c, r, c.key)).find(Boolean);
-      if (choice) { problems[f.key] = `${where}: ${choice}`; break; }
-      const twice = cols.find((c) => {
-        if (!c.unique) return false;
-        const k = text(r[c.key]).toLowerCase();
-        const set = seen.get(c.key) ?? seen.set(c.key, new Set()).get(c.key)!;
-        if (set.has(k)) return true;
-        set.add(k);
-        return false;
-      });
-      if (twice) { problems[f.key] = `${where}: "${text(r[twice.key])}" is listed more than once`; break; }
+      const p = rowProblem(f.columns!, r, seen, refs);
+      if (p) { problems[f.key] = `${f.label}, row ${i + 1}: ${p}`; break; }
     }
     if (!problems[f.key] && section === 'ingredient_yield') {
       const wrong = used.map((r) => planYield(r)).find((p) => p.problem && p.response === 'actual');
       if (wrong) problems[f.key] = `${wrong.ingredient}: ${wrong.problem}`;
+    }
+    if (!problems[f.key] && section === 'recipes') {
+      const over = used.find((r) => Number(amount(r.saleableQty)) > Number(amount(r.outputQty)));
+      if (over) problems[f.key] = `${text(over.name)}: the saleable output cannot be more than the production output`;
+    }
+    if (f.orNone && !problems[f.key]) {
+      const none = text(payload[f.orNone]) === 'yes';
+      if (none && used.length) problems[f.key] = `You ticked that there is nothing to list, but ${f.label} has entries. Untick it, or remove them`;
+      else if (!none && !used.length && !hasDocument) problems[f.key] = `Add at least one ${f.itemName ?? 'entry'}, or tick that you have none`;
     }
     if (f.required && !used.length && !hasDocument && !problems[f.key]) problems[f.key] = `Add at least one row to ${f.label}, or attach a file to this section`;
   }
@@ -446,6 +642,88 @@ export function planPackaging(row: Answers): { name: string; input?: PackagingIn
   };
 }
 
+export type RecipeLinePlan = { id: string; name: string; qty: string; unit: string; unitLabel: string };
+export type RecipePackagingPlan = { id: string; name: string; qty: string; per: 'product' | 'batch' };
+export type RecipeInput = {
+  name: string; category: string | null; expectedOutput: string; expectedSaleableOutput: string; outputUnit: string; portionSize: string | null;
+  /** The current selling price of one unit of saleable output, or null when none was given. */
+  currentPrice: string | null; notes: string;
+};
+
+/**
+ * One entry of the recipe list as a product record with its lines, or why it cannot become one.
+ * Nothing about how the product is prepared is asked for or kept. `attention` is what the team
+ * should know about how the entry was read: a price given for the whole batch, further prices
+ * for other sizes.
+ */
+export function planRecipe(row: Answers): { id: string; name: string; input?: RecipeInput; lines: RecipeLinePlan[]; packaging: RecipePackagingPlan[]; attention: string[]; problem?: string } {
+  const id = text(row.id);
+  const name = text(row.name);
+  const none = { id, name, lines: [], packaging: [], attention: [] };
+  const output = amount(row.outputQty);
+  const saleable = amount(row.saleableQty) ?? output;
+  if (output === null || Number(output) <= 0) return { ...none, problem: 'The expected production output is missing, so there is nothing to cost the batch against' };
+  if (saleable === null || Number(saleable) <= 0) return { ...none, problem: 'The expected saleable output is missing or not a number' };
+  if (Number(saleable) > Number(output)) return { ...none, problem: 'The saleable output is more than the production output' };
+
+  const unitLabel = chosen(row, 'outputUnit');
+  const outputUnit = (UNIT_CODE[unitLabel] && unitLabel !== 'Piece' ? UNIT_CODE[unitLabel]! : unitLabel.toLowerCase() || 'portion').slice(0, 30);
+  const attention: string[] = [];
+  const notes = ['From onboarding.'];
+  if (text(row.batchQty)) notes.push(`Standard batch: ${text(row.batchQty)}.`);
+
+  const price = amount(row.sellingPrice);
+  const priceFor = text(row.priceFor);
+  let currentPrice = price !== null && Number(price) > 0 ? price : null;
+  if (currentPrice && priceFor === PRICE_FOR.batch) {
+    // Sold as a whole batch: the same money, spread over what the batch yields for sale.
+    const each = new D(currentPrice).div(saleable).toDecimalPlaces(4).toString();
+    notes.push(`Sold as a whole batch at ${currentPrice}.`);
+    if (!new D(saleable).eq(1)) attention.push(`The selling price of ${currentPrice} is for the whole batch, so the current price is recorded as ${each} for one ${outputUnit} (${currentPrice} ÷ ${saleable}).`);
+    currentPrice = each;
+  } else if (currentPrice && priceFor === PRICE_FOR.weight) {
+    notes.push(`Sold by weight or volume at ${currentPrice}${text(row.portionSize) ? ` for ${text(row.portionSize)}` : ''}.`);
+    attention.push(`Sold by weight or volume: the price of ${currentPrice} is recorded as the price of one ${outputUnit} of output. Check that this is what the price is for.`);
+  }
+  const others = usedRows([{ key: 'option', label: '' }, { key: 'price', label: '' }], row.otherPrices)
+    .map((p) => ({ option: text(p.option), price: amount(p.price) })).filter((p): p is { option: string; price: string } => !!p.option && p.price !== null);
+  if (others.length) {
+    notes.push(`Other selling prices: ${others.map((p) => `${p.option} ${p.price}`).join('; ')}.`);
+    attention.push(`Also sold as ${others.map((p) => `${p.option} at ${p.price}`).join(', ')}. These prices are kept in the product’s notes; a size with a different cost needs a product of its own.`);
+  }
+
+  const lines = rowsOf(row.ingredients).filter((l) => text(l.ingredient)).map((l) => {
+    const label = chosen(l, 'unit');
+    return { id: text(l.ingredientId), name: text(l.ingredient), qty: amount(l.qty) ?? '', unitLabel: label,
+      unit: UNIT_CODE[label] ?? (label === 'Portion' || label === 'Unit' ? 'pc' : label.toLowerCase()) };
+  });
+  const packaging = rowsOf(row.packaging).filter((k) => text(k.item)).map((k) => ({
+    id: text(k.itemId), name: text(k.item), qty: amount(k.qty) ?? '', per: text(k.per).toLowerCase() === 'batch' ? 'batch' as const : 'product' as const,
+  }));
+  return {
+    id, name, lines, packaging, attention,
+    input: {
+      name: name.slice(0, 200), category: chosen(row, 'category').slice(0, 100) || null, expectedOutput: output, expectedSaleableOutput: saleable, outputUnit,
+      portionSize: text(row.portionSize).slice(0, 100) || null, currentPrice, notes: notes.join(' ').slice(0, 2000),
+    },
+  };
+}
+
+/**
+ * One entry of the direct production costs as a cost on its product. The two labour categories
+ * are labour; the rest are other direct costs. The client's category and what the amount
+ * covers stay in the description, so the cost is never mistaken for an operating expense.
+ */
+export function planDirectCost(row: Answers): { description: string; productId: string; productName: string; frequency: string; input?: { kind: 'labour' | 'other'; description: string; amount: string }; notes: string; problem?: string } {
+  const description = text(row.description);
+  const base = { description, productId: text(row.productId), productName: text(row.product), frequency: text(row.frequency), notes: text(row.notes).slice(0, 500) };
+  const value = amount(row.amount);
+  if (value === null || Number(value) <= 0) return { ...base, problem: 'The amount is missing or not a number' };
+  const category = text(row.category);
+  const detail = [category, text(row.frequency)].filter(Boolean).join('; ');
+  return { ...base, input: { kind: /labour/i.test(category) ? 'labour' : 'other', amount: value, description: `${description}${detail ? ` (${detail})` : ''}`.slice(0, 200) } };
+}
+
 /** The costing currency a profile names, when it is a real currency code. */
 export function profileCurrency(payload: Answers): string | null {
   const code = chosen(payload, 'currency').toUpperCase();
@@ -490,8 +768,35 @@ export type ReviewNote = { item: string; note: string };
  * What the team should look at before validating a section: yields the client could not give
  * (flagged for internal review), and rows that cannot be carried into the workspace as they stand.
  */
-export function reviewNotes(section: string, payload: Answers, others: Record<string, Answers | undefined>): ReviewNote[] {
+export function reviewNotes(section: string, payload: Answers, others: Record<string, Answers | undefined>, refs?: Refs): ReviewNote[] {
   const notes: ReviewNote[] = [];
+  if (section === 'recipes') {
+    // Ingredients the client listed that cannot become records as they stand: their recipe lines will wait too.
+    const stuck = new Set(rowsOf(others.ingredients?.ingredients).map((r) => planIngredient(r)).filter((p) => p.problem).map((p) => p.name.toLowerCase()));
+    for (const r of rowsOf(payload.recipes)) {
+      const p = planRecipe(r);
+      if (!p.name) continue;
+      if (p.problem) { notes.push({ item: p.name, note: `${p.problem}. Ask the client, or enter the product under Recipes by hand.` }); continue; }
+      for (const [what, source, picks] of [['ingredient', 'ingredients', p.lines], ['packaging item', 'packaging', p.packaging]] as const) {
+        for (const pick of picks) {
+          if (refs && !resolveRef(refs[source], pick.id, pick.name)) notes.push({ item: p.name, note: `“${pick.name}” is no longer in the client’s ${what} list, so this line has nothing to attach to.` });
+          else if (source === 'ingredients' && stuck.has(pick.name.toLowerCase())) notes.push({ item: p.name, note: `“${pick.name}” cannot be carried over from the ingredient list as it stands, so its line will be left for you to add.` });
+        }
+      }
+      for (const a of p.attention) notes.push({ item: p.name, note: a });
+    }
+  }
+  if (section === 'direct_costs') {
+    const costs = rowsOf(payload.costs).map((r) => planDirectCost(r)).filter((c) => c.description);
+    if (costs.length) {
+      notes.push({ item: 'Classify each cost', note: 'Every entry is carried onto its product as a direct cost of one batch: the labour categories as labour, the others as other direct costs. Where an entry is really a general salary, or an amount for a day, week or month, ask the client to correct it, or leave it for operating costs.' });
+    }
+    for (const c of costs) {
+      if (c.problem) notes.push({ item: c.description, note: `${c.problem}.` });
+      else if (refs && !resolveRef(refs.recipes, c.productId, c.productName)) notes.push({ item: c.description, note: `“${c.productName}” is no longer in the client’s product list, so this cost has nothing to attach to.` });
+      else if (c.frequency) notes.push({ item: c.description, note: `The client says of the amount: “${c.frequency}”. Check that it is the cost of one batch.` });
+    }
+  }
   if (section === 'ingredients') {
     for (const r of rowsOf(payload.ingredients)) {
       const p = planIngredient(r);

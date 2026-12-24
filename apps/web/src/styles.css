@@ -465,6 +465,12 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .item-editor { border: 1px solid var(--line-strong); border-radius: var(--r-lg); padding: 20px; background: var(--surface-2); display: flex; flex-direction: column; gap: 16px; }
 .item-editor .grid-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 20px 16px; }
 @media (max-width: 640px) { .item-editor { padding: 16px; } }
+/* A line inside an entry (one ingredient of a recipe): its questions side by side, wrapping on a narrow screen. */
+.line-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.line-cell { flex: 1 1 124px; min-width: 0; }
+.line-cell.wide { flex: 2 1 180px; }
+.line-row .line-remove { flex: none; margin-top: 26px; }
+@media (max-width: 640px) { .line-row .line-remove { margin-top: 0; } }
 select.input { appearance: none; padding-right: 32px; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 10px center; }
 .input.num { text-align: right; font-variant-numeric: tabular-nums; }
 .check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; min-height: 28px; }
@@ -748,3 +754,5 @@ code.secret { font: 500 var(--text-sm) / 1.5 var(--font-mono); word-break: break
   .band h1, .band h2 { color: var(--ink); font-weight: 600; }
   .band .sub, .band-figures dt, .band-figures dd, .band-figures dd small { color: var(--ink); }
 }
+.plain-list { margin: 0; padding: 0; list-style: none; }
+.plain-list li { white-space: nowrap; }

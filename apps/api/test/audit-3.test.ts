@@ -36,10 +36,12 @@ describe('onboarding sections', () => {
     expect((await put('business_profile', {}, false)).status).toBe(200); // a draft is fine
 
     // Blank rows count as nothing; a row without its first column, or with a price that is not a number, is refused.
-    expect((await put('menu_products', { products: [{ name: '', category: '' }] })).body.fields).toHaveProperty('products');
-    expect((await put('menu_products', { products: [{ category: 'Mains', currentPrice: '2000' }] })).body.message).toContain('Product is missing');
-    expect((await put('menu_products', { products: [{ name: 'Rice', currentPrice: 'two thousand' }] })).body.message).toContain('must be a number');
-    expect((await put('menu_products', { products: [{ name: 'Rice', currentPrice: '2,000' }] })).status).toBe(200);
+    const dish = (answers('recipes').recipes as any[])[0];
+    expect((await put('recipes', { recipes: [{ name: '', category: '' }] })).body.fields).toHaveProperty('recipes');
+    expect((await put('recipes', { recipes: [{ ...dish, name: '' }] })).body.message).toContain('Product / recipe name is missing');
+    expect((await put('recipes', { recipes: [{ ...dish, sellingPrice: 'two thousand' }] })).body.message).toContain('must be a number');
+    await put('ingredients', answers('ingredients'));
+    expect((await put('recipes', { recipes: [{ ...dish, sellingPrice: '2,000' }] })).status).toBe(200);
     expect((await put('sales_history', { monthlyRevenue: [] })).status).toBe(400);
   });
 

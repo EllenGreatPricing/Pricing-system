@@ -36,7 +36,7 @@ DATABASE_URL=pglite:./.pgdata-demo STORAGE_DIR=./storage-demo API_BASE_URL=http:
 npm run dev -w @egf/web    # http://localhost:3000 (proxies /v1 to the API)
 ```
 
-The seed also prints an onboarding link for a second business, Sweet Crumbs Bakery, which has filled in nothing yet: open it to see the client's side. The demo business, Mama Put Kitchen, has been through onboarding. It has 9 ingredients, 3 priced recipes (two of them sold below cost), three months of overhead, November sales, competitor prices and one released report. Add the printed 2FA key to an authenticator app to sign in as staff.
+The seed also prints an onboarding link for a second business, Sweet Crumbs Bakery, which has sent its business profile, ingredients and packaging and has Recipe information to do next: open it to see the client's side. The demo business, Mama Put Kitchen, has been through onboarding. It has 9 ingredients, 3 priced recipes (two of them sold below cost), three months of overhead, November sales, competitor prices and one released report. Add the printed 2FA key to an authenticator app to sign in as staff.
 
 > **Windows:** npm's `.cmd` shims break when the path contains `&` (as in `Media & Events`). Call the tools through node instead, for example `node ../../node_modules/vitest/vitest.mjs run` inside a package.
 
@@ -117,7 +117,7 @@ Test suites:
 The fix list's eight questions hold up H3, H4, M1, F1, M10, L1 and H5, plus the mail provider for H1. Until they are answered the behaviour below is unchanged on purpose.
 
 
-- **Onboarding fields, later phases.** Phase 1 (business profile, ingredients, ingredient yield, packaging) is built as specified on 24 Dec 2026: see [docs/onboarding.md](docs/onboarding.md). The three sections after those (menu and products, operating costs, sales history) are still the provisional ones in [onboarding-forms.ts](apps/api/src/lib/onboarding-forms.ts) until their phases are specified.
+- **Onboarding fields, later phases.** Phase 1 (business profile, ingredients, ingredient yield, packaging) and phase 2 (recipe information, other direct production costs) are built as specified on 24 Dec 2026: see [docs/onboarding.md](docs/onboarding.md). The two sections after those (operating costs, sales history) are still the provisional ones in [onboarding-forms.ts](apps/api/src/lib/onboarding-forms.ts) until their phases are specified.
 - **Client-editable fields.** Narrower than specification 1.5 in three places (ingredient name, units and yield; expenses; target margin). See [permissions.md](docs/permissions.md).
 - **Access when suspended or expired.** A suspended or lapsed client can still read and export.
 - **Hiding work in progress.** After activation a client sees draft recipes as well as approved ones.

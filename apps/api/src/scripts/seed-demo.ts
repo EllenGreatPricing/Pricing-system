@@ -63,7 +63,11 @@ const payloads: Record<string, unknown> = {
   ingredients: { ingredients: [{ name: 'Long grain rice', category: 'Grains and Cereals', purchaseQty: '1', purchaseUnit: 'Bag', packSizeQty: '50', packSizeUnit: 'Kilogram (kg)', price: '92000' }] },
   ingredient_yield: { yields: [] },
   packaging: { items: [{ name: 'Takeaway pack', category: 'Takeaway Packs', purchaseQty: '1', purchaseUnit: 'Carton', packSize: '200', price: '30000', unitsInPurchase: '200', usedQty: '1', usedPer: 'Product' }] },
-  menu_products: { products: [{ name: 'Jollof rice with chicken', category: 'Mains', portionSize: '1 plate', currentPrice: '4500' }, { name: 'Suya platter', category: 'Grill', portionSize: '300 g', currentPrice: '6000' }, { name: 'Goat meat pepper soup', category: 'Soups', portionSize: '1 bowl', currentPrice: '3500' }] },
+  recipes: { recipes: [{
+    name: 'Jollof rice with chicken', category: 'Rice Dishes', ingredients: [{ ingredient: 'Long grain rice', qty: '3', unit: 'Kilogram (kg)' }], batchQty: 'one large pot',
+    outputQty: '20', outputUnit: 'Portion', saleableQty: '19', portionSize: '1 plate', sellingPrice: '4500', priceFor: 'One portion', packaging: [{ item: 'Takeaway pack', qty: '1', per: 'Product' }],
+  }] },
+  direct_costs: { none: 'yes', costs: [] },
   operating_costs: { expenses: [{ description: 'Rent', category: 'Premises', monthlyAmount: '450000' }, { description: 'Diesel', category: 'Power', monthlyAmount: '380000' }] },
   sales_history: { monthlyRevenue: [{ month: '2026-09', revenue: '6100000' }, { month: '2026-10', revenue: '6400000' }, { month: '2026-11', revenue: '6500000' }] },
 };
@@ -146,10 +150,31 @@ await call('POST', `/v1/reports/${rep.id}/submit`, { token: t });
 await call('POST', `/v1/reports/${rep.id}/approve`, { token: t });
 await call('POST', `/v1/reports/${rep.id}/release`, { token: t });
 
-// A second business that has not started onboarding, to show the client's side of it.
+// A second business part-way through onboarding, to show the client's side of it: the business
+// profile, ingredients, yield and packaging are in, and Recipe information is the next section.
 const bakery = await call('POST', '/v1/businesses', { token: t, body: { clientName: 'Chidi Nwosu', businessName: 'Sweet Crumbs Bakery', contactEmail: 'chidi@sweetcrumbs.test', contactPhone: '0805 222 3333' } });
 await call('PUT', `/v1/businesses/${bakery.id}/assignment`, { token: t, body: { consultantId } });
 const bakeryLink = await call('POST', `/v1/businesses/${bakery.id}/onboarding-link`, { token: t });
+const bakes = { 'x-onboarding-token': bakeryLink.url.split('/onboard/')[1]! };
+const item = (id: string, row: object) => ({ id, ...row });
+const bakery1: Record<string, unknown> = {
+  business_profile: { businessType: 'Bakery / Pastry Business', operatingModels: ['Takeaway', 'Pre-orders'], country: 'NG', region: 'Lagos', city: 'Surulere', address: '8 Adeniran Ogunsanya Street', currency: 'NGN' },
+  ingredients: { ingredients: [
+    item('ing-flour', { name: 'Flour', category: 'Flour and Baking Ingredients', purchaseQty: '1', purchaseUnit: 'Bag', packSizeQty: '50', packSizeUnit: 'Kilogram (kg)', price: '68000' }),
+    item('ing-butter', { name: 'Butter', category: 'Dairy and Eggs', purchaseQty: '10', purchaseUnit: 'Kilogram (kg)', price: '85000' }),
+    item('ing-sugar', { name: 'Sugar', category: 'Flour and Baking Ingredients', purchaseQty: '1', purchaseUnit: 'Bag', packSizeQty: '50', packSizeUnit: 'Kilogram (kg)', price: '82000' }),
+    item('ing-eggs', { name: 'Eggs', category: 'Dairy and Eggs', purchaseQty: '30', purchaseUnit: 'Piece', price: '6000' }),
+    item('ing-beef', { name: 'Minced beef', category: 'Meat and Poultry', purchaseQty: '5', purchaseUnit: 'Kilogram (kg)', price: '42500' }),
+  ] },
+  ingredient_yield: { yields: [] },
+  packaging: { items: [
+    item('pack-bag', { name: 'Pie paper bag', category: 'Paper Bags', purchaseQty: '1', purchaseUnit: 'Pack', packSize: '100', price: '4500', unitsInPurchase: '100', usedQty: '1', usedPer: 'Product' }),
+    item('pack-box', { name: 'Cake box (8 inch)', category: 'Food Containers', purchaseQty: '1', purchaseUnit: 'Bundle', packSize: '25', price: '15000', unitsInPurchase: '25', usedQty: '1', usedPer: 'Product' }),
+  ] },
+};
+for (const [section, payload] of Object.entries(bakery1)) {
+  await call('PUT', `/v1/onboarding/submissions/${section}`, { headers: bakes, body: { payload, submit: true } });
+}
 
 console.log(`
 Demo data ready.
@@ -159,7 +184,7 @@ Staff (Super Admin):  ${OWNER} / ${PASSWORD}
 Operator:            tunde@ellengreat.test / ${PASSWORD} (enrols two-step at first sign-in)
 Client:              ${CLIENT} / ${PASSWORD}
 
-Onboarding link for Sweet Crumbs Bakery (nothing filled in yet):
+Onboarding link for Sweet Crumbs Bakery (business profile, ingredients and packaging sent; Recipe information is next):
   ${bakeryLink.url}
 `);
 await app.close();

@@ -111,7 +111,7 @@ function SectionList({ sections, businessId, editable }: { sections: SectionStat
   );
 }
 
-type ImportResult = { sections: string[]; created: { profile?: number; ingredients: number; yields?: number; yieldFlags?: number; packaging?: number; products: number; expenses: number; revenueMonths: number; salesLines?: number }; skipped: { section: string; item: string; reason: string }[] };
+type ImportResult = { sections: string[]; created: { profile?: number; ingredients: number; yields?: number; yieldFlags?: number; packaging?: number; products: number; recipeLines?: number; packagingLines?: number; directCosts?: number; expenses: number; revenueMonths: number; salesLines?: number }; skipped: { section: string; item: string; reason: string }[] };
 
 /** Spec 1.2: validated answers go into the workspace so nobody types them a second time. */
 function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; businessId: string; titles: Record<string, string> }) {
@@ -131,7 +131,8 @@ function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; b
       <div className="stack">
         <p className="muted" style={{ maxWidth: '68ch' }}>
           Writes the validated sections onto this business’s own records: the business profile and costing currency, the ingredient list with any yield information, the packaging list,
-          products with today’s selling price, monthly revenue and operating costs. Each section is carried over once, and a name that already exists is never added a second time.
+          products with their ingredient and packaging lines and today’s selling price, the direct production costs of each product, monthly revenue and operating costs.
+          A recipe line is tied to the ingredient or packaging record the client picked, not to a new one. Each section is carried over once, and a name that already exists is never added a second time.
           Anything that cannot be read safely is listed for you to enter by hand; nothing is guessed.
         </p>
         {ready.length > 0 ? (
@@ -148,10 +149,11 @@ function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; b
             {r.created.profile ? 'Updated the business profile. ' : ''}Added {n(r.created.ingredients, 'ingredient')}, {n(r.created.packaging, 'packaging item')}, {n(r.created.products, 'product')}, {n(r.created.revenueMonths, 'month', 'months')} of revenue, {n(r.created.salesLines, 'product sales line')} and {n(r.created.expenses, 'expense line')}.
             {(r.created.yields ?? 0) > 0 && ` Recorded a measured yield on ${n(r.created.yields, 'ingredient')}.`}
             {(r.created.yieldFlags ?? 0) > 0 && ` ${n(r.created.yieldFlags, 'ingredient')} flagged “Yield to decide” on the Ingredients tab: decide whether to measure or estimate.`}
-            {r.created.products > 0 && ' Products have no cost until their ingredients are added on the Recipes tab.'}{r.created.expenses > 0 && ' Expenses still need classifying on the Overhead tab.'}
+            {r.created.products > 0 && ` The products carry ${n(r.created.recipeLines, 'ingredient line')} and ${n(r.created.packagingLines, 'packaging line')}: check each on the Recipes tab.`}
+            {(r.created.directCosts ?? 0) > 0 && ` Put ${n(r.created.directCosts, 'direct production cost')} on the products they belong to, each as a cost of one batch.`}{r.created.expenses > 0 && ' Expenses still need classifying on the Overhead tab.'}
             {r.skipped.length > 0 && (
               <>
-                <div style={{ marginTop: 8 }}>Not carried over:</div>
+                <div style={{ marginTop: 8 }}>For your attention:</div>
                 <ul>{r.skipped.map((s, i) => <li key={i}>{title(s.section)}, {s.item}: {s.reason}</li>)}</ul>
               </>
             )}

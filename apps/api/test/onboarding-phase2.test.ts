@@ -56,7 +56,7 @@ describe('the recipe form', () => {
   it('is the form Ellen Great Consulting specified, and asks for no preparation method', async () => {
     const b = await start('Form Bakery', 'form@client.test');
     const forms = (await b.forms()).forms as any[];
-    expect(forms.map((f) => f.section)).toEqual(['business_profile', 'ingredients', 'ingredient_yield', 'packaging', 'recipes', 'direct_costs', 'operating_costs', 'sales_history']);
+    expect(forms.map((f) => f.section)).toEqual(['business_profile', 'ingredients', 'ingredient_yield', 'packaging', 'recipes', 'direct_costs', 'operating_costs', 'sales_history', 'projected_figures']);
     const recipes = forms.find((f) => f.section === 'recipes');
     expect(recipes.note).toContain('You are not required to develop new recipes or change your existing measurements');
     const cols = recipes.fields[0].columns as any[];

@@ -573,20 +573,22 @@ describe('onboarding import', () => {
     await put('packaging', { items: [] });
     await put('recipes', { recipes: [{ name: 'Jollof rice', category: 'Rice Dishes', ingredients: [{ ingredient: 'Rice', qty: '2', unit: 'Kilogram (kg)' }], batchQty: 'one pot', outputQty: '10', outputUnit: 'Portion', saleableQty: '10', portionSize: '1 plate', sellingPrice: '2500', priceFor: 'One portion' }] });
     await put('direct_costs', { none: 'yes', costs: [] });
-    await put('operating_costs', { expenses: [{ description: 'Rent', category: 'Rent', monthlyAmount: '200000' }] });
-    await put('sales_history', { monthlyRevenue: [{ month: '2026-09', revenue: '1500000' }, { month: '2026-10', revenue: '1700000' }], productSales: [{ product: 'Jollof rice', month: '2026-10', qtySold: '300', revenue: '750000' }, { product: 'Fried rice', month: '2026-10', qtySold: '120' }] });
+    await put('operating_costs', { expenses: [{ description: 'Rent', category: 'Rent', amount: '200000', frequency: 'Monthly', period: '2026-09' }] });
+    await put('sales_history', { productSales: [{ product: 'Jollof rice', period: '2026-10', qtySold: '300', revenue: '750000' }, { product: 'Fried rice', productId: 'unlisted', period: '2026-10', qtySold: '120', revenue: '240000' }] });
+    await put('projected_figures', { figures: [] });
     expect((await h.call('POST', `/v1/businesses/${id}/onboarding-import`, { token: h.superToken })).status).toBe(409); // nothing validated yet
     for (const s of (await h.call('GET', `/v1/businesses/${id}/submissions`, { token: h.superToken })).body.submissions) {
       await h.call('POST', `/v1/submissions/${s.id}/validate`, { token: h.superToken });
     }
     const imp = await h.call('POST', `/v1/businesses/${id}/onboarding-import`, { token: h.superToken });
     expect(imp.status).toBe(200);
-    expect(imp.body.created).toEqual({ profile: 1, ingredients: 1, yields: 0, yieldFlags: 0, packaging: 0, products: 1, recipeLines: 1, packagingLines: 0, directCosts: 0, expenses: 2, revenueMonths: 2, salesLines: 1 });
-    expect(imp.body.skipped.map((s: any) => s.item).sort()).toEqual(['Fried rice (2026-10)', 'Pepper']);
+    expect(imp.body.created).toEqual({ profile: 1, ingredients: 1, yields: 0, yieldFlags: 0, packaging: 0, products: 1, recipeLines: 1, packagingLines: 0, directCosts: 0, expenses: 1, projectedExpenses: 0, revenueMonths: 0, salesLines: 2, salesUnmatched: 1, projections: 0 });
+    expect(imp.body.skipped.map((s: any) => s.item).sort()).toEqual(['Fried rice (October 2026)', 'Pepper']);
     // Product sales carry over into Sales, matched to the imported product (audit, 21 Dec 2026).
     const sales = (await h.call('GET', `/v1/businesses/${id}/sales?period=2026-10`, { token: h.superToken })).body.items;
-    expect(sales).toHaveLength(1);
-    expect(sales[0]).toMatchObject({ product_name: 'Jollof rice', qty_sold: '300.000000', revenue: '750000.0000', matched: true });
+    expect(sales).toHaveLength(2);
+    expect(sales.find((s: any) => s.product_name === 'Jollof rice')).toMatchObject({ qty_sold: '300.000000', revenue: '750000.0000', matched: true });
+    expect(sales.find((s: any) => s.product_name === 'Fried rice')).toMatchObject({ matched: false });
     const rice = (await h.call('GET', `/v1/businesses/${id}/ingredients`, { token: h.superToken })).body.items[0];
     expect(rice).toMatchObject({ name: 'Rice', cost_per_standard_unit: '1.500000', supplier: 'Mile 12' }); // spec 2.2.4: 75,000 ÷ 50,000 g
     const recipes = (await h.call('GET', `/v1/businesses/${id}/recipes`, { token: h.superToken })).body.items;

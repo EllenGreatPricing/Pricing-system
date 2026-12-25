@@ -1,4 +1,4 @@
-import { D, convertUnit, unitDimension } from '@egf/engine';
+import { D, convertUnit, monthlyEquivalent, unitDimension, type ExpenseFrequency } from '@egf/engine';
 
 /**
  * The onboarding form: its sections, fields, choices and guidance notes, the checks a section
@@ -6,9 +6,11 @@ import { D, convertUnit, unitDimension } from '@egf/engine';
  * the workspace. The browser draws the form from this definition, so the two cannot drift.
  *
  * Phase 1 (business profile, ingredients, ingredient yield, packaging) and phase 2 (recipe
- * information, other direct production costs) are as Ellen Great Consulting specified them.
- * The two sections after those are still the provisional ones and will be replaced as the
- * later phases are specified.
+ * information, other direct production costs) and phase 3 (operating expenses, product sales
+ * information, projected business figures) are as Ellen Great Consulting specified them.
+ *
+ * Actual and projected figures never share a list: every list says which it holds (`basis`),
+ * and a projection is carried into tables of its own, never into the records of what happened.
  */
 export type Choice = { value: string; label: string };
 export type Col = {
@@ -42,6 +44,12 @@ export type Col = {
   unique?: boolean;
   /** Asked only when another answer in the same row is one of these. */
   when?: { key: string; in: string[] };
+  /** `month`: a month picked from a list, kept as YYYY-MM. `past` offers no month after the current one. */
+  range?: 'past';
+  /** With `source`: the client may type a name that is not in the list. It is flagged for internal review. */
+  unlisted?: boolean;
+  /** With `unique`: the answer may repeat as long as this other answer differs (a product, once per month). */
+  uniqueWith?: string;
 };
 export type FormField = {
   key: string; label: string;
@@ -61,8 +69,14 @@ export type FormField = {
   summary?: string[];
   /** Each entry keeps an id of its own, so other sections can point at it and still find it after a rename. */
   ids?: boolean;
-  /** A list that may be empty only when this tick box says there is nothing to list. */
+  /** A list that may be empty only when this tick box says there is nothing to list. Lists sharing a tick box need one entry between them. */
   orNone?: string;
+  /** Whether the list holds what happened or what is expected. Shown beside it to the client and the reviewer. */
+  basis?: 'actual' | 'projected';
+  /** An item list that waits to be opened, where most clients have nothing to add. */
+  startClosed?: boolean;
+  /** Entries can also be read from a spreadsheet with these columns (POST .../submissions/<section>/import). */
+  upload?: { columns: string[]; example: string };
 };
 export type RefSource = 'ingredients' | 'packaging' | 'recipes';
 /** Where the entries a `source` offers are typed in, and what one is called. */
@@ -120,6 +134,15 @@ export const PRICE_FOR = {
   each: 'One piece or unit', portion: 'One portion', weight: 'A stated weight or volume', batch: 'The whole batch',
 } as const;
 export const DIRECT_COST_CATEGORIES = ['Direct Production Labour', 'Temporary Production Labour', 'Special Production Costs', 'Other Direct Costs'];
+const EXPENSE_CATEGORIES = [
+  'Rent', 'Electricity', 'Water', 'Gas', 'Internet and Communication', 'Staff Salaries', 'Administrative Expenses', 'Cleaning',
+  'Maintenance and Repairs', 'Equipment Expenses', 'Transportation and Logistics', 'Subscriptions', OTHER,
+];
+const PAYMENT_FREQUENCIES = ['Daily', 'Weekly', 'Monthly', 'Quarterly', 'Annually', OTHER];
+/** How each payment frequency is counted on the Overhead tab. "Other" has no conversion, so it is left to the team. */
+const FREQUENCY_CODE: Record<string, ExpenseFrequency> = { Daily: 'daily', Weekly: 'weekly', Monthly: 'every_month', Quarterly: 'quarterly', Annually: 'annual' };
+/** What a product pick holds in place of a record's id when the client typed a product that is not in their list. */
+export const UNLISTED = 'unlisted';
 export const YIELD = {
   actual: 'Actual usable quantity available',
   unavailable: 'Yield information not currently available',
@@ -167,6 +190,21 @@ const ALL_CURRENCIES: Choice[] = [...KNOWN_CURRENCIES]
   .sort((a, b) => a.label.localeCompare(b.label));
 
 // ── The form ───────────────────────────────────────────────────────────────
+/** The questions asked of one operating expense. Actual expenses cannot relate to a month that has not come. */
+function expenseColumns(range?: 'past'): Col[] {
+  return [
+    { key: 'category', label: 'Expense category', type: 'select', options: choices(EXPENSE_CATEGORIES), other: true, required: true,
+      hint: 'Select the category that best describes the expense.' },
+    { key: 'description', label: 'Expense description', hint: 'Provide a short description of the expense.' },
+    { key: 'amount', label: 'Amount', type: 'number', money: true, positive: true, required: true,
+      hint: range ? 'Enter the amount paid or incurred.' : 'Enter the amount you expect to pay.' },
+    { key: 'frequency', label: 'Payment frequency', type: 'select', options: choices(PAYMENT_FREQUENCIES), other: true, required: true,
+      hint: 'Select how frequently the expense is incurred or paid.' },
+    { key: 'period', label: 'Relevant period', type: 'month', required: true, ...(range ? { range } : {}),
+      hint: 'Indicate the period the expense relates to. For a cost you pay regularly, pick the first month this amount applies to.' },
+    { key: 'notes', label: 'Notes', type: 'textarea', hint: 'Provide any additional information that may help explain the expense.' },
+  ];
+}
 export const ONBOARDING_FORMS: Form[] = [
   {
     section: 'business_profile', title: 'Business profile',
@@ -338,22 +376,67 @@ export const ONBOARDING_FORMS: Form[] = [
       },
     ],
   },
-  // ── Still provisional: to be replaced when the later onboarding phases are specified ──
   {
-    section: 'operating_costs', title: 'Operating costs', intro: 'Regular costs that are not ingredients: rent, power, salaries, fuel.',
-    fields: [{ key: 'expenses', label: 'Monthly costs', type: 'list', required: true, columns: [
-      { key: 'description', label: 'Cost' }, { key: 'category', label: 'Category' }, { key: 'monthlyAmount', label: 'Per month', type: 'number', money: true },
-    ] }],
+    section: 'operating_costs', title: 'Operating expenses',
+    intro: 'The costs of running the business that do not belong to one product: rent, power, salaries, transport and the like. Add them one at a time; each one is saved as you go.',
+    note: 'Enter each expense as you pay it: the amount, and how often you pay it. You do not need to work out monthly figures or decide whether a cost is fixed or variable. Your consultant reviews every expense and decides how it is classified.',
+    fields: [
+      { key: 'none', label: 'We have no additional operating expenses to report', type: 'confirm',
+        hint: 'Tick this if nothing applies, then submit the section.' },
+      {
+        key: 'expenses', label: 'Actual operating expenses', type: 'list', layout: 'items', itemName: 'expense', orNone: 'none', basis: 'actual',
+        hint: 'Expenses the business has already paid or incurred.',
+        summary: ['category', 'description', 'amount', 'frequency', 'period'], columns: expenseColumns('past'),
+      },
+      {
+        key: 'projected', label: 'Projected operating expenses', type: 'list', layout: 'items', itemName: 'projected expense', orNone: 'none', basis: 'projected', startClosed: true,
+        hint: 'Only for expenses you expect but have not paid yet, for example for a business that has not opened. These are kept apart from the actual expenses above and never added to them.',
+        summary: ['category', 'description', 'amount', 'frequency', 'period'], columns: expenseColumns(),
+      },
+    ],
   },
   {
-    section: 'sales_history', title: 'Sales history', intro: 'The last three months are enough to start.',
+    section: 'sales_history', title: 'Product sales information',
+    intro: 'What each product actually sold: the quantity and the money taken, for each month you have records for. Totals for the month are all we need, not customer names or individual transactions.',
+    note: 'Three months or more of sales history helps most, where you have it. If you have less, give what you have: the food costing can still go ahead. Enter actual sales only. What you expect to sell belongs in Projected business figures.',
     fields: [
-      { key: 'monthlyRevenue', label: 'Revenue by month', type: 'list', required: true, columns: [{ key: 'month', label: 'Month', type: 'month' }, { key: 'revenue', label: 'Revenue', type: 'number', money: true }] },
-      { key: 'productSales', label: 'Sales by product', type: 'list', hint: 'Units sold and the money taken for each product in a month. These carry over into the sales analysis.', columns: [
-        { key: 'product', label: 'Product' }, { key: 'month', label: 'Month', type: 'month' },
-        { key: 'qtySold', label: 'Units sold', type: 'number' }, { key: 'revenue', label: 'Revenue', type: 'number', money: true },
-      ] },
+      { key: 'none', label: 'We have no sales records to provide yet', type: 'confirm',
+        hint: 'Tick this if the business is new or keeps no sales records, then submit the section.' },
+      {
+        key: 'productSales', label: 'Actual product sales', type: 'list', layout: 'items', itemName: 'sales record', orNone: 'none', basis: 'actual',
+        summary: ['product', 'period', 'qtySold', 'revenue'],
+        upload: { columns: ['period', 'product', 'quantity_sold', 'revenue'], example: '2026-11,Meat pie,320,480000' },
+        columns: [
+          { key: 'product', label: 'Product name', type: 'ref', source: 'recipes', unlisted: true, required: true, unique: true, uniqueWith: 'period',
+            hint: 'Select the product for which sales information is being provided.' },
+          { key: 'qtySold', label: 'Quantity sold', type: 'number', required: true,
+            hint: 'Enter the total quantity of the product sold during the reporting period.' },
+          { key: 'revenue', label: 'Total sales revenue', type: 'number', money: true, required: true,
+            hint: 'Enter the total revenue generated from the product during that period.' },
+          { key: 'period', label: 'Reporting period', type: 'month', range: 'past', required: true,
+            hint: 'Select the period covered by the sales information: the month the figures are for. Add a separate record for each month.' },
+        ],
+      },
     ],
+  },
+  {
+    section: 'projected_figures', title: 'Projected business figures',
+    intro: 'For a new business, or one without reliable sales and expense records yet: what you expect to sell and to spend in a month. If you have given actual records in the two sections before this one, submit this section with nothing added.',
+    note: 'Everything entered here is a projection and is labelled as one. It is kept apart from your actual sales and expenses and is never added to them.',
+    fields: [{
+      key: 'figures', label: 'Projected figures', type: 'list', layout: 'items', itemName: 'projection', basis: 'projected',
+      summary: ['period', 'revenue', 'expenses'],
+      columns: [
+        { key: 'revenue', label: 'Projected monthly sales revenue', type: 'number', money: true, positive: true, required: true,
+          hint: 'Enter the sales revenue you expect the business to make in one month.' },
+        { key: 'expenses', label: 'Projected monthly operating expenses', type: 'number', money: true, required: true,
+          hint: 'Enter the total you expect to spend on running the business in one month: rent, power, salaries and the like. Leave out ingredients and packaging.' },
+        { key: 'period', label: 'Relevant period', type: 'month', required: true, unique: true,
+          hint: 'Select the month these projections are for, or the first month they apply to.' },
+        { key: 'notes', label: 'Notes / assumptions', type: 'textarea',
+          hint: 'Say what the figures are based on, for example, opening in March with two staff and 60 customers a day.' },
+      ],
+    }],
   },
 ];
 export const SECTIONS = ONBOARDING_FORMS.map((f) => f.section) as [string, ...string[]];
@@ -372,6 +455,14 @@ export const amount = (v: unknown) => {
 export const chosen = (row: Answers, key: string) => (text(row[key]) === OTHER ? text(row[`${key}Other`]) : text(row[key]));
 const rowsOf = (v: unknown) => (Array.isArray(v) ? v : []).filter((r): r is Answers => !!r && typeof r === 'object' && !Array.isArray(r));
 const asked = (c: Col, row: Answers) => !c.when || c.when.in.includes(text(row[c.when.key]));
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** A month as YYYY-MM, or null. */
+export const monthOf = (v: unknown) => (MONTH.test(text(v)) ? text(v) : null);
+/** "November 2026". */
+export const monthName = (period: string) =>
+  new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1, 1)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** The current month wherever the client may be: the latest time zone decides, so nobody's "this month" is refused. */
+const latestMonth = () => new Date(Date.now() + 14 * 3600_000).toISOString().slice(0, 7);
 
 /** What is wrong with one choice, if anything. */
 function choiceProblem(def: Pick<FormField, 'label' | 'options' | 'other' | 'otherOptions'>, row: Answers, key: string): string | null {
@@ -446,19 +537,27 @@ function rowProblem(cols: Col[], r: Answers, seen: Map<string, Set<string>>, ref
   if (zero) return `${zero.label} must be above 0`;
   const choice = cols.filter((c) => c.type === 'select' && asked(c, r)).map((c) => choiceProblem(c, r, c.key)).find(Boolean);
   if (choice) return choice;
+  const month = cols.find((c) => c.type === 'month' && asked(c, r) && filled(r[c.key]) && !monthOf(r[c.key]));
+  if (month) return `${month.label}: choose a month`;
+  const ahead = cols.find((c) => c.type === 'month' && c.range === 'past' && asked(c, r) && filled(r[c.key]) && text(r[c.key]) > latestMonth());
+  if (ahead) return `${ahead.label}: ${monthName(text(r[ahead.key]))} has not come yet. Actual figures cannot be for a future month`;
   if (refs) {
-    const lost = cols.find((c) => c.source && filled(r[c.key]) && !resolveRef(refs[c.source], text(r[`${c.key}Id`]), text(r[c.key])));
+    const lost = cols.find((c) => c.source && !c.unlisted && filled(r[c.key]) && !resolveRef(refs[c.source], text(r[`${c.key}Id`]), text(r[c.key])));
     if (lost) return `"${text(r[lost.key])}" is not in your ${SOURCES[lost.source!].what} list. Add it there, or pick another`;
   }
   const twice = cols.find((c) => {
     if (!c.unique || !filled(r[c.key])) return false;
-    const k = text(r[c.key]).toLowerCase();
+    const k = uniqueKey(c, r);
     const set = seen.get(c.key) ?? seen.set(c.key, new Set()).get(c.key)!;
     if (set.has(k)) return true;
     set.add(k);
     return false;
   });
-  if (twice) return `"${text(r[twice.key])}" is listed more than once`;
+  if (twice) {
+    const shown = twice.type === 'month' && monthOf(r[twice.key]) ? monthName(text(r[twice.key])) : text(r[twice.key]);
+    const other = twice.uniqueWith ? text(r[twice.uniqueWith]) : '';
+    return `"${shown}" is listed more than once${other ? ` for ${monthOf(other) ? monthName(other) : other}` : ''}`;
+  }
   for (const c of cols.filter((x) => x.type === 'lines' && asked(x, r))) {
     const inner = new Map<string, Set<string>>();
     for (const [i, line] of usedRows(c.columns!, r[c.key]).entries()) {
@@ -468,18 +567,21 @@ function rowProblem(cols: Col[], r: Answers, seen: Map<string, Set<string>>, ref
   }
   return null;
 }
+/** What may not repeat in a list: the answer, or the answer together with another (a product and its month). */
+const uniqueKey = (c: Col, r: Answers) => `${text(r[c.key]).toLowerCase()}${c.uniqueWith ? `|${text(r[c.uniqueWith])}` : ''}`;
 /** The rows of a list that have anything in them. */
 const usedRows = (cols: Col[], v: unknown) => rowsOf(v).filter((r) => cols.some((c) => filled(r[c.key])));
 
 /**
  * What is wrong with one new entry for a list, given the entries already there: the check made
- * when a client adds a missing ingredient or packaging item from inside a recipe.
+ * when a client adds a missing ingredient or packaging item from inside a recipe, and on each
+ * row of an uploaded spreadsheet.
  */
 export function entryProblem(section: string, row: Answers, others: unknown, refs?: Refs): string | null {
   const field = ONBOARDING_FORMS.find((f) => f.section === section)?.fields.find((f) => f.type === 'list');
   if (!field) return 'This section has no list to add to';
   const seen = new Map<string, Set<string>>();
-  for (const c of field.columns!.filter((x) => x.unique)) seen.set(c.key, new Set(rowsOf(others).map((r) => text(r[c.key]).toLowerCase()).filter(Boolean)));
+  for (const c of field.columns!.filter((x) => x.unique)) seen.set(c.key, new Set(rowsOf(others).filter((r) => filled(r[c.key])).map((r) => uniqueKey(c, r))));
   return rowProblem(field.columns!, row, seen, refs);
 }
 
@@ -524,8 +626,11 @@ export function submissionProblems(section: string, payload: Answers, hasDocumen
     }
     if (f.orNone && !problems[f.key]) {
       const none = text(payload[f.orNone]) === 'yes';
+      // Lists that share a tick box (actual and projected expenses) need one entry between them.
+      const group = form.fields.filter((x) => x.type === 'list' && x.orNone === f.orNone);
+      const any = group.some((x) => usedRows(x.columns!, payload[x.key]).length > 0);
       if (none && used.length) problems[f.key] = `You ticked that there is nothing to list, but ${f.label} has entries. Untick it, or remove them`;
-      else if (!none && !used.length && !hasDocument) problems[f.key] = `Add at least one ${f.itemName ?? 'entry'}, or tick that you have none`;
+      else if (!none && !any && !hasDocument && group[0] === f) problems[f.key] = `Add at least one ${f.itemName ?? 'entry'}, or tick that you have none`;
     }
     if (f.required && !used.length && !hasDocument && !problems[f.key]) problems[f.key] = `Add at least one row to ${f.label}, or attach a file to this section`;
   }
@@ -724,6 +829,74 @@ export function planDirectCost(row: Answers): { description: string; productId: 
   return { ...base, input: { kind: /labour/i.test(category) ? 'labour' : 'other', amount: value, description: `${description}${detail ? ` (${detail})` : ''}`.slice(0, 200) } };
 }
 
+export type ExpensePlan = {
+  /** What the expense is called on the Overhead tab: the client's description, or the category where none was given. */
+  name: string; category: string | null; notes: string;
+  /** The amount, payment frequency and relevant period exactly as the client gave them. */
+  amount: string | null; frequencyLabel: string; period: string | null;
+  /** The frequency as the Overhead tab counts it, and the comparable monthly figure. Both null where it cannot be converted. */
+  frequency: ExpenseFrequency | null; monthlyAmount: string | null;
+  /** The same expense is given for more than one month. */
+  repeated?: boolean;
+  problem?: string;
+};
+
+/**
+ * One operating expense as the client entered it, with its comparable monthly figure worked out
+ * for internal analysis (daily × 365 ÷ 12, weekly × 52 ÷ 12, quarterly ÷ 3, annual ÷ 12). The
+ * amount and frequency the client gave are kept as they are. Nothing is classified as fixed or
+ * variable here: that is decided by the team.
+ */
+export function planExpense(row: Answers): ExpensePlan {
+  const category = chosen(row, 'category').slice(0, 100) || null;
+  const name = (text(row.description) || category || '').slice(0, 200);
+  const frequencyLabel = chosen(row, 'frequency');
+  const base = { name, category, notes: text(row.notes).slice(0, 1000), amount: amount(row.amount), frequencyLabel, period: monthOf(row.period), frequency: null, monthlyAmount: null };
+  if (base.amount === null || Number(base.amount) <= 0) return { ...base, amount: null, problem: 'The amount is missing or not a number' };
+  if (!base.period) return { ...base, problem: 'The relevant period is missing' };
+  const frequency = FREQUENCY_CODE[frequencyLabel];
+  if (!frequency) return { ...base, problem: frequencyLabel ? `It is paid “${frequencyLabel}”, which has no set conversion to a monthly figure` : 'The payment frequency is missing' };
+  const monthly = monthlyEquivalent(base.amount, frequency);
+  if (!monthly.ok) return { ...base, problem: monthly.errors.map((e) => e.message).join('; ') };
+  return { ...base, frequency, monthlyAmount: monthly.value.toFixed(4) };
+}
+
+/**
+ * A list of operating expenses. A cost paid regularly is counted from its relevant period
+ * onwards. Where the client gives the same monthly expense for several months (September's
+ * electricity, then October's), each amount belongs to its own month only, so it is not counted
+ * again in the months after.
+ */
+export function planExpenses(rows: unknown): ExpensePlan[] {
+  const plans = rowsOf(rows).map(planExpense).filter((p) => p.name);
+  const same = (a: ExpensePlan, b: ExpensePlan) => a.name.toLowerCase() === b.name.toLowerCase() && (a.category ?? '').toLowerCase() === (b.category ?? '').toLowerCase();
+  for (const p of plans) {
+    if (!p.frequency) continue;
+    p.repeated = new Set(plans.filter((o) => o.frequency && same(o, p)).map((o) => o.period)).size > 1;
+    if (p.repeated && p.frequency === 'every_month') p.frequency = 'monthly';
+  }
+  return plans;
+}
+
+/** One actual sales record: a product, a month, the quantity sold and the money taken. */
+export function planSale(row: Answers): { product: string; productId: string; period: string | null; qtySold: string | null; revenue: string | null; problem?: string } {
+  const id = text(row.productId);
+  const base = { product: text(row.product).slice(0, 200), productId: id === UNLISTED ? '' : id, period: monthOf(row.period), qtySold: amount(row.qtySold), revenue: amount(row.revenue) };
+  if (!base.period) return { ...base, problem: 'The reporting period is missing or not a month' };
+  if (base.qtySold === null) return { ...base, problem: 'The quantity sold is missing or not a number' };
+  if (base.revenue === null) return { ...base, problem: 'The total sales revenue is missing or not a number' };
+  return base;
+}
+
+/** One month of projected figures. Always a projection: it has no place among the actual records. */
+export function planProjection(row: Answers): { period: string | null; revenue: string | null; expenses: string | null; notes: string; problem?: string } {
+  const base = { period: monthOf(row.period), revenue: amount(row.revenue), expenses: amount(row.expenses), notes: text(row.notes).slice(0, 2000) };
+  if (!base.period) return { ...base, problem: 'The relevant period is missing' };
+  if (base.revenue === null || Number(base.revenue) <= 0) return { ...base, problem: 'The projected monthly sales revenue is missing or not above 0' };
+  if (base.expenses === null) return { ...base, problem: 'The projected monthly operating expenses are missing or not a number' };
+  return base;
+}
+
 /** The costing currency a profile names, when it is a real currency code. */
 export function profileCurrency(payload: Answers): string | null {
   const code = chosen(payload, 'currency').toUpperCase();
@@ -795,6 +968,57 @@ export function reviewNotes(section: string, payload: Answers, others: Record<st
       if (c.problem) notes.push({ item: c.description, note: `${c.problem}.` });
       else if (refs && !resolveRef(refs.recipes, c.productId, c.productName)) notes.push({ item: c.description, note: `“${c.productName}” is no longer in the client’s product list, so this cost has nothing to attach to.` });
       else if (c.frequency) notes.push({ item: c.description, note: `The client says of the amount: “${c.frequency}”. Check that it is the cost of one batch.` });
+    }
+  }
+  if (section === 'operating_costs') {
+    const figure = (v: InstanceType<typeof D>) => v.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const total = (plans: ExpensePlan[]) => plans.reduce((sum, p) => sum.plus(p.monthlyAmount ?? 0), new D(0));
+    const actual = planExpenses(payload.expenses);
+    const projected = planExpenses(payload.projected);
+    if (actual.length) {
+      notes.push({ item: 'Classify each expense', note: 'Nothing here is marked fixed or variable. Each actual expense is carried to the Overhead tab as “Fixed or variable not set”, with the amount and payment frequency the client gave, for you to classify.' });
+      const open = actual.filter((p) => !p.monthlyAmount).length;
+      notes.push({ item: 'Comparable monthly figure (actual)', note: `${figure(total(actual))} a month across ${actual.length - open} ${actual.length - open === 1 ? 'expense' : 'expenses'}${open ? `, with ${open} more that could not be converted` : ''}. A cost paid regularly counts from its relevant period onwards: check the starting months.` });
+    }
+    if (projected.length) {
+      const open = projected.filter((p) => !p.monthlyAmount).length;
+      notes.push({ item: 'Comparable monthly figure (projected)', note: `${figure(total(projected))} a month across ${projected.length - open} projected ${projected.length - open === 1 ? 'expense' : 'expenses'}${open ? `, with ${open} more that could not be converted` : ''}. Projected expenses are kept apart, under “Projected figures from the client” on the Overhead tab, and are never added to the actual ones.` });
+    }
+    for (const [plans, isActual] of [[actual, true], [projected, false]] as const) {
+      const told = new Set<string>();
+      for (const p of plans) {
+        const item = `${p.name}${p.period ? ` (${monthName(p.period)})` : ''}`;
+        if (p.problem) notes.push({ item, note: `${p.problem}. ${isActual ? 'It will be left for you to enter on the Overhead tab.' : 'It is kept with the projected expenses, without a monthly figure.'}` });
+        else if (isActual && p.repeated && !told.has(p.name.toLowerCase())) {
+          told.add(p.name.toLowerCase());
+          notes.push({ item: p.name, note: p.frequency === 'monthly'
+            ? 'Given for more than one month, so each amount is counted in its own month only.'
+            : 'Given for more than one month with a recurring frequency. Each entry would count from its month onwards, so the later months would hold them together: retire the earlier entries on the Overhead tab if the later one replaces them.' });
+        }
+      }
+    }
+  }
+  if (section === 'sales_history') {
+    const sales = rowsOf(payload.productSales).map((r) => planSale(r)).filter((x) => x.product);
+    const unmatched = new Set<string>();
+    for (const x of sales) {
+      if (x.problem) notes.push({ item: `${x.product}${x.period ? ` (${monthName(x.period)})` : ''}`, note: `${x.problem}.` });
+      else if (refs && !resolveRef(refs.recipes, x.productId, x.product)) unmatched.add(x.product);
+    }
+    for (const product of unmatched) {
+      notes.push({ item: product, note: 'Not one of the client’s products. For internal review: its sales are carried into the Sales tab as “Not matched” and stay out of the product analysis until you match them to a product, or add the product.' });
+    }
+    const months = new Set(sales.map((x) => x.period).filter(Boolean));
+    if (sales.length && months.size < 3) notes.push({ item: 'Sales history', note: `Covers ${months.size} ${months.size === 1 ? 'month' : 'months'}. Three or more are preferred, but the food costing does not depend on it.` });
+    if (!sales.length && text(payload.none) === 'yes') notes.push({ item: 'Sales history', note: 'The client has no sales records to give. The food costing can go ahead; sales analysis waits for records. See Projected business figures for what they expect.' });
+  }
+  if (section === 'projected_figures') {
+    const figures = rowsOf(payload.figures).map((r) => planProjection(r)).filter((x) => x.period || x.revenue || x.expenses);
+    if (figures.length) notes.push({ item: 'Projected, not actual', note: 'These are the client’s expectations, not records. They are kept under “Projected figures from the client” on the Overhead tab, where they can be used for a projected overhead rate, and are never added to actual sales or expenses.' });
+    for (const x of figures) {
+      const item = x.period ? monthName(x.period) : 'Projection';
+      if (x.problem) notes.push({ item, note: `${x.problem}.` });
+      else if (Number(x.expenses) >= Number(x.revenue)) notes.push({ item, note: 'The projected expenses are as much as the projected revenue or more, so no overhead rate can be worked out from these figures as they stand.' });
     }
   }
   if (section === 'ingredients') {

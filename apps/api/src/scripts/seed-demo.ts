@@ -68,8 +68,10 @@ const payloads: Record<string, unknown> = {
     outputQty: '20', outputUnit: 'Portion', saleableQty: '19', portionSize: '1 plate', sellingPrice: '4500', priceFor: 'One portion', packaging: [{ item: 'Takeaway pack', qty: '1', per: 'Product' }],
   }] },
   direct_costs: { none: 'yes', costs: [] },
-  operating_costs: { expenses: [{ description: 'Rent', category: 'Premises', monthlyAmount: '450000' }, { description: 'Diesel', category: 'Power', monthlyAmount: '380000' }] },
-  sales_history: { monthlyRevenue: [{ month: '2026-09', revenue: '6100000' }, { month: '2026-10', revenue: '6400000' }, { month: '2026-11', revenue: '6500000' }] },
+  // The demo's expenses and sales are entered through the workspace further down.
+  operating_costs: { none: 'yes', expenses: [], projected: [] },
+  sales_history: { none: 'yes', productSales: [] },
+  projected_figures: { figures: [] },
 };
 for (const [section, payload] of Object.entries(payloads)) {
   await call('PUT', `/v1/onboarding/submissions/${section}`, { headers: onb, body: { payload, submit: true } });
@@ -150,8 +152,10 @@ await call('POST', `/v1/reports/${rep.id}/submit`, { token: t });
 await call('POST', `/v1/reports/${rep.id}/approve`, { token: t });
 await call('POST', `/v1/reports/${rep.id}/release`, { token: t });
 
-// A second business part-way through onboarding, to show the client's side of it: the business
-// profile, ingredients, yield and packaging are in, and Recipe information is the next section.
+// A second business part-way through onboarding, to show the client's side of it: everything up
+// to its recipes and direct costs is in, and the phase 3 sections are next. Operating expenses
+// has a draft with an actual and a projected expense; sales and projected figures are untouched.
+const monthsAgo = (n: number) => { const d = new Date(); const t = d.getFullYear() * 12 + d.getMonth() - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
 const bakery = await call('POST', '/v1/businesses', { token: t, body: { clientName: 'Chidi Nwosu', businessName: 'Sweet Crumbs Bakery', contactEmail: 'chidi@sweetcrumbs.test', contactPhone: '0805 222 3333' } });
 await call('PUT', `/v1/businesses/${bakery.id}/assignment`, { token: t, body: { consultantId } });
 const bakeryLink = await call('POST', `/v1/businesses/${bakery.id}/onboarding-link`, { token: t });
@@ -171,10 +175,32 @@ const bakery1: Record<string, unknown> = {
     item('pack-bag', { name: 'Pie paper bag', category: 'Paper Bags', purchaseQty: '1', purchaseUnit: 'Pack', packSize: '100', price: '4500', unitsInPurchase: '100', usedQty: '1', usedPer: 'Product' }),
     item('pack-box', { name: 'Cake box (8 inch)', category: 'Food Containers', purchaseQty: '1', purchaseUnit: 'Bundle', packSize: '25', price: '15000', unitsInPurchase: '25', usedQty: '1', usedPer: 'Product' }),
   ] },
+  recipes: { recipes: [
+    item('rec-pie', {
+      name: 'Meat pie', category: 'Pastries and Baked Products', batchQty: '5kg of dough', outputQty: '30', outputUnit: 'Piece', saleableQty: '28', portionSize: 'one pie',
+      sellingPrice: '1500', priceFor: 'One piece or unit',
+      ingredients: [{ ingredient: 'Flour', ingredientId: 'ing-flour', qty: '3', unit: 'Kilogram (kg)' }, { ingredient: 'Butter', ingredientId: 'ing-butter', qty: '1', unit: 'Kilogram (kg)' }, { ingredient: 'Minced beef', ingredientId: 'ing-beef', qty: '1500', unit: 'Gram (g)' }],
+      packaging: [{ item: 'Pie paper bag', itemId: 'pack-bag', qty: '1', per: 'Product' }],
+    }),
+    item('rec-cake', {
+      name: 'Vanilla sponge cake (8 inch)', category: 'Pastries and Baked Products', batchQty: 'one mixing bowl', outputQty: '4', outputUnit: 'Piece', saleableQty: '4', portionSize: 'one cake',
+      sellingPrice: '18000', priceFor: 'One piece or unit',
+      ingredients: [{ ingredient: 'Flour', ingredientId: 'ing-flour', qty: '2', unit: 'Kilogram (kg)' }, { ingredient: 'Sugar', ingredientId: 'ing-sugar', qty: '1.5', unit: 'Kilogram (kg)' }, { ingredient: 'Eggs', ingredientId: 'ing-eggs', qty: '24', unit: 'Piece' }],
+      packaging: [{ item: 'Cake box (8 inch)', itemId: 'pack-box', qty: '1', per: 'Product' }],
+    }),
+  ] },
+  direct_costs: { none: 'yes', costs: [] },
 };
 for (const [section, payload] of Object.entries(bakery1)) {
   await call('PUT', `/v1/onboarding/submissions/${section}`, { headers: bakes, body: { payload, submit: true } });
 }
+await call('PUT', '/v1/onboarding/submissions/operating_costs', { headers: bakes, body: { submit: false, payload: {
+  expenses: [
+    { category: 'Rent', description: 'Shop rent', amount: '1800000', frequency: 'Annually', period: monthsAgo(3), notes: 'Paid once a year' },
+    { category: 'Staff Salaries', description: 'Sales assistant', amount: '85000', frequency: 'Monthly', period: monthsAgo(3) },
+  ],
+  projected: [{ category: 'Equipment Expenses', description: 'Second oven lease', amount: '90000', frequency: 'Quarterly', period: monthsAgo(-2), notes: 'Starts when the new oven arrives' }],
+} } });
 
 console.log(`
 Demo data ready.
@@ -184,7 +210,7 @@ Staff (Super Admin):  ${OWNER} / ${PASSWORD}
 Operator:            tunde@ellengreat.test / ${PASSWORD} (enrols two-step at first sign-in)
 Client:              ${CLIENT} / ${PASSWORD}
 
-Onboarding link for Sweet Crumbs Bakery (business profile, ingredients and packaging sent; Recipe information is next):
+Onboarding link for Sweet Crumbs Bakery (everything up to its recipes is sent; Operating expenses has a draft, then Product sales information and Projected business figures):
   ${bakeryLink.url}
 `);
 await app.close();

@@ -42,7 +42,7 @@ describe('onboarding sections', () => {
     expect((await put('recipes', { recipes: [{ ...dish, sellingPrice: 'two thousand' }] })).body.message).toContain('must be a number');
     await put('ingredients', answers('ingredients'));
     expect((await put('recipes', { recipes: [{ ...dish, sellingPrice: '2,000' }] })).status).toBe(200);
-    expect((await put('sales_history', { monthlyRevenue: [] })).status).toBe(400);
+    expect((await put('sales_history', { productSales: [] })).status).toBe(400);
   });
 
   it('accepts a file attached to the section in place of typed rows', async () => {

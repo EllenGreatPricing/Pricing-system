@@ -452,6 +452,8 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .combo-list li[data-active='true'], .combo-check:hover, .combo-check:focus-within { background: var(--surface-3); }
 .combo-list li[aria-selected='true'] { font-weight: 600; }
 .combo-list li.combo-empty { color: var(--ink-3); cursor: default; }
+/* A way out that stays at the end of the list whatever is typed. */
+.combo-list li[data-always] { border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); color: var(--ink-2); font-size: var(--text-sm); }
 .combo-check input { width: 18px; height: 18px; accent-color: var(--sage-700); flex: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 10px; min-height: 28px; border-radius: var(--r-pill); background: var(--ok-wash); color: var(--ok-text); font-size: var(--text-sm); font-weight: 500; }

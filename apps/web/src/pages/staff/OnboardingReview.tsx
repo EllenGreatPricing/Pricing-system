@@ -111,7 +111,7 @@ function SectionList({ sections, businessId, editable }: { sections: SectionStat
   );
 }
 
-type ImportResult = { sections: string[]; created: { profile?: number; ingredients: number; yields?: number; yieldFlags?: number; packaging?: number; products: number; recipeLines?: number; packagingLines?: number; directCosts?: number; expenses: number; revenueMonths: number; salesLines?: number }; skipped: { section: string; item: string; reason: string }[] };
+type ImportResult = { sections: string[]; created: { profile?: number; ingredients: number; yields?: number; yieldFlags?: number; packaging?: number; products: number; recipeLines?: number; packagingLines?: number; directCosts?: number; expenses: number; projectedExpenses?: number; revenueMonths: number; salesLines?: number; salesUnmatched?: number; projections?: number }; skipped: { section: string; item: string; reason: string }[] };
 
 /** Spec 1.2: validated answers go into the workspace so nobody types them a second time. */
 function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; businessId: string; titles: Record<string, string> }) {
@@ -131,7 +131,8 @@ function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; b
       <div className="stack">
         <p className="muted" style={{ maxWidth: '68ch' }}>
           Writes the validated sections onto this business’s own records: the business profile and costing currency, the ingredient list with any yield information, the packaging list,
-          products with their ingredient and packaging lines and today’s selling price, the direct production costs of each product, monthly revenue and operating costs.
+          products with their ingredient and packaging lines and today’s selling price, the direct production costs of each product, actual operating expenses and actual product sales.
+          Projected expenses and projected business figures are kept apart, as projections, and are never added to the actual figures.
           A recipe line is tied to the ingredient or packaging record the client picked, not to a new one. Each section is carried over once, and a name that already exists is never added a second time.
           Anything that cannot be read safely is listed for you to enter by hand; nothing is guessed.
         </p>
@@ -146,11 +147,14 @@ function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; b
         <ErrorBanner error={run.error} />
         {r && (
           <Banner tone={r.skipped.length ? 'warn' : 'ok'}>
-            {r.created.profile ? 'Updated the business profile. ' : ''}Added {n(r.created.ingredients, 'ingredient')}, {n(r.created.packaging, 'packaging item')}, {n(r.created.products, 'product')}, {n(r.created.revenueMonths, 'month', 'months')} of revenue, {n(r.created.salesLines, 'product sales line')} and {n(r.created.expenses, 'expense line')}.
+            {r.created.profile ? 'Updated the business profile. ' : ''}Added {n(r.created.ingredients, 'ingredient')}, {n(r.created.packaging, 'packaging item')}, {n(r.created.products, 'product')}, {n(r.created.salesLines, 'actual sales line')} and {n(r.created.expenses, 'actual expense')}.
+            {r.created.revenueMonths > 0 && ` Recorded ${n(r.created.revenueMonths, 'month', 'months')} of revenue.`}
+            {(r.created.salesUnmatched ?? 0) > 0 && ` ${n(r.created.salesUnmatched, 'sales line')} could not be matched to a product: review ${r.created.salesUnmatched === 1 ? 'it' : 'them'} on the Sales tab.`}
+            {((r.created.projections ?? 0) > 0 || (r.created.projectedExpenses ?? 0) > 0) && ` Kept as projections, on the Overhead tab: ${n(r.created.projections, 'month', 'months')} of projected figures and ${n(r.created.projectedExpenses, 'projected expense')}.`}
             {(r.created.yields ?? 0) > 0 && ` Recorded a measured yield on ${n(r.created.yields, 'ingredient')}.`}
             {(r.created.yieldFlags ?? 0) > 0 && ` ${n(r.created.yieldFlags, 'ingredient')} flagged “Yield to decide” on the Ingredients tab: decide whether to measure or estimate.`}
             {r.created.products > 0 && ` The products carry ${n(r.created.recipeLines, 'ingredient line')} and ${n(r.created.packagingLines, 'packaging line')}: check each on the Recipes tab.`}
-            {(r.created.directCosts ?? 0) > 0 && ` Put ${n(r.created.directCosts, 'direct production cost')} on the products they belong to, each as a cost of one batch.`}{r.created.expenses > 0 && ' Expenses still need classifying on the Overhead tab.'}
+            {(r.created.directCosts ?? 0) > 0 && ` Put ${n(r.created.directCosts, 'direct production cost')} on the products they belong to, each as a cost of one batch.`}{r.created.expenses > 0 && ' Expenses are not yet classified as fixed or variable: do that on the Overhead tab.'}
             {r.skipped.length > 0 && (
               <>
                 <div style={{ marginTop: 8 }}>For your attention:</div>

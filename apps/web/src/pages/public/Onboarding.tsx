@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
-import { date, plain, setCurrency, sym } from '../../lib/format';
+import { currentPeriod, date, isPeriod, periodAgo, plain, setCurrency, sym } from '../../lib/format';
+import { fileToCsv, IMPORT_ACCEPT } from '../../lib/spreadsheet';
 import { useAppConfig } from '../../lib/config';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { Combobox, MultiSelect, type Choice } from '../../components/Pickers';
@@ -16,11 +17,21 @@ type Col = {
   /** `lines`: a short list inside one entry, such as the ingredients of a recipe. */
   columns?: Col[]; lineName?: string;
   hint?: string; required?: boolean; positive?: boolean; money?: boolean; unique?: boolean; when?: { key: string; in: string[] };
+  /** `month`: no month after the current one. */
+  range?: 'past';
+  /** With `source`: a name that is not in the list may be typed instead. */
+  unlisted?: boolean;
+  /** With `unique`: the answer may repeat where this other answer differs. */
+  uniqueWith?: string;
 };
 type FormField = {
   key: string; label: string; type: 'text' | 'textarea' | 'number' | 'select' | 'multiselect' | 'region' | 'list' | 'confirm';
   options?: Choice[]; other?: boolean; otherOptions?: Choice[]; searchable?: boolean; hint?: string; required?: boolean;
   countryKey?: string; columns?: Col[]; layout?: 'items'; itemName?: string; summary?: string[]; ids?: boolean; orNone?: string;
+  /** Whether the list holds what happened or what is expected. */
+  basis?: 'actual' | 'projected'; startClosed?: boolean;
+  /** Entries can also be read from a spreadsheet with these columns. */
+  upload?: { columns: string[]; example: string };
 };
 type Form = { section: string; title: string; intro: string; note?: string; fields: FormField[] };
 type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null };
@@ -50,6 +61,18 @@ const SOURCE: Record<RefSource, { section: string; what: string }> = {
 };
 
 const OTHER = 'Other';
+/** What a product pick holds in place of a record's id when the client typed a product that is not in their list. */
+const UNLISTED = 'unlisted';
+const monthName = (period: string) => new Date(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+/**
+ * The months a period can be picked from. Actual figures: this month and the five years before
+ * it, newest first. Anything else (a projection): from six months back to three years ahead.
+ */
+function monthOptions(range: Col['range'], value: string): Choice[] {
+  const periods = range === 'past' ? Array.from({ length: 60 }, (_, i) => periodAgo(i)) : Array.from({ length: 43 }, (_, i) => periodAgo(6 - i));
+  if (isPeriod(value) && !periods.includes(value)) periods.unshift(value);
+  return periods.map((p) => ({ value: p, label: monthName(p) }));
+}
 const TOKEN_KEY = 'egf.onboarding';
 const ACCEPT = '.pdf,.png,.jpg,.jpeg,.csv,.xlsx,.docx';
 const MIME_OK = new Set([
@@ -155,9 +178,7 @@ function toValues(form: Form, payload: Record<string, unknown> | undefined): Val
   for (const f of form.fields) {
     const raw = payload?.[f.key];
     if (f.type === 'list') {
-      const rows = Array.isArray(raw) ? (raw as Record<string, unknown>[]).map((r) => toRow(f.columns!, r)) : [];
-      // A plain table always shows one row to type into; an item list starts empty.
-      v[f.key] = rows.length || f.layout === 'items' ? rows : [emptyRow(f.columns!)];
+      v[f.key] = Array.isArray(raw) ? (raw as Record<string, unknown>[]).map((r) => toRow(f.columns!, r)) : [];
     } else if (f.type === 'multiselect') {
       v[f.key] = Array.isArray(raw) ? raw.map(str).filter(Boolean) : [];
       if (f.other) v[`${f.key}Other`] = str(payload?.[`${f.key}Other`]);
@@ -286,8 +307,9 @@ function SectionForm({ token, form, submission, prefill, onRecord, ctx, onDirty,
   // Nothing saved yet: start from what the business record already holds.
   const [values, setValues] = useState<Values>(() => toValues(form, submission?.payload ?? prefill));
   const [saved, setSaved] = useState(() => JSON.stringify(toValues(form, submission?.payload ?? prefill)));
-  // An entry being typed in an item list that has not been added to the list yet.
-  const [pending, setPending] = useState<string | null>(null);
+  // An entry being typed in an item list that has not been added to the list yet, list by list.
+  const [pendingBy, setPendingBy] = useState<Record<string, string | null>>({});
+  const pending = Object.values(pendingBy).find(Boolean) ?? null;
   const dirty = JSON.stringify(values) !== saved || !!pending;
   useEffect(() => {
     onDirty(dirty);
@@ -324,6 +346,14 @@ function SectionForm({ token, form, submission, prefill, onRecord, ctx, onDirty,
     setValues(nextValues);
     if (status !== 'submitted') save.mutate({ submit: false, values: nextValues, quiet: true });
   };
+  /** Entries the server added from a spreadsheet: already saved, so they are shown without being sent again. */
+  const setImported = (f: FormField, raw: Record<string, unknown>[]) => {
+    const rows = raw.map((r) => toRow(f.columns!, r));
+    const merge = (v: Values): Values => ({ ...v, [f.key]: rows, ...(f.orNone ? { [f.orNone]: '' } : {}) });
+    setValues(merge);
+    setSaved((was) => JSON.stringify(merge(JSON.parse(was) as Values)));
+    qc.invalidateQueries({ queryKey: ['onboarding', token] });
+  };
 
   return (
     <Panel title={form.title} actions={<Status value={status ?? 'pending'} label={statusLabel(submission)} />}>
@@ -347,10 +377,9 @@ function SectionForm({ token, form, submission, prefill, onRecord, ctx, onDirty,
               <ConfirmField key={f.key} field={f} checked={values[f.key] === 'yes'} onChange={(on) => set(f.key, on ? 'yes' : '')}
                 blocked={form.fields.some((l) => l.orNone === f.key && (values[l.key] as Row[]).length > 0)} />
             ) : f.type === 'list' && f.layout === 'items' ? (
-              <ItemsField key={f.key} field={f} rows={values[f.key] as Row[]} onChange={(rows) => setList(f.key, rows)} onPending={setPending} ctx={ctx} locked={locked} />
-            ) : f.type === 'list' ? (
-              <ListField key={f.key} field={f} rows={values[f.key] as Row[]} onChange={(rows) => set(f.key, rows)} />
-            ) : (
+              <ItemsField key={f.key} field={f} section={form.section} rows={values[f.key] as Row[]} onChange={(rows) => setList(f.key, rows)}
+                onPending={(what) => setPendingBy((p) => ({ ...p, [f.key]: what }))} onImported={(rows) => setImported(f, rows)} ctx={ctx} locked={locked} />
+            ) : f.type === 'list' ? null : (
               <ScalarField key={f.key} field={f} values={values} set={set} ctx={ctx} locked={locked} />
             ),
           )}
@@ -527,10 +556,15 @@ function rowProblems(cols: Col[], row: Row, others: Row[], ctx: Ctx): Record<str
     const v = cellOf(row, c.key).trim();
     if (!v) { if (c.required) problems[c.key] = 'This is needed'; continue; }
     if (c.type === 'number' && !NUMBER.test(v)) problems[c.key] = 'Enter a number';
+    else if (c.type === 'month' && !isPeriod(v)) problems[c.key] = 'Choose a month';
+    else if (c.type === 'month' && c.range === 'past' && v > currentPeriod()) problems[c.key] = 'This month has not come yet. Actual figures cannot be for a future month.';
     else if (c.positive && Number(v) <= 0) problems[c.key] = 'Must be above 0';
     else if (c.other && v === OTHER && !cellOf(row, `${c.key}Other`).trim()) problems[`${c.key}Other`] = 'Tell us what it is';
-    else if (c.source && !resolve(ctx.options(c.source), cellOf(row, `${c.key}Id`), v)) problems[c.key] = 'This is no longer in your list. Pick another, or add it again.';
-    else if (c.unique && others.some((o) => cellOf(o, c.key).trim().toLowerCase() === v.toLowerCase())) problems[c.key] = c.source ? 'You have already added this one' : 'This is already in your list';
+    else if (c.source && !c.unlisted && !resolve(ctx.options(c.source), cellOf(row, `${c.key}Id`), v)) problems[c.key] = 'This is no longer in your list. Pick another, or add it again.';
+    else if (c.unique && others.some((o) => cellOf(o, c.key).trim().toLowerCase() === v.toLowerCase() && (!c.uniqueWith || cellOf(o, c.uniqueWith) === cellOf(row, c.uniqueWith)))) {
+      const other = c.uniqueWith ? cellOf(row, c.uniqueWith) : '';
+      problems[c.key] = other ? `You have already added this one for ${isPeriod(other) ? monthName(other) : other}` : c.source ? 'You have already added this one' : 'This is already in your list';
+    }
   }
   return problems;
 }
@@ -554,15 +588,30 @@ function Question({ c, row, patch, problems, at = '', ctx, notes = true }: {
     const all = ctx.options(c.source);
     const { section, what } = SOURCE[c.source];
     const picked = resolve(all, cellOf(row, `${c.key}Id`), value);
+    if (c.unlisted && (cellOf(row, `${c.key}Id`) === UNLISTED || (value && !picked))) {
+      // A product the client sells that is not in their Recipe information: typed, and flagged for the consultant.
+      return (
+        <div className="stack-sm">
+          <Field label={label} hint={`Type the name of the ${what}. It is not in your list, so your consultant will check it before it is used.`} error={problem}>
+            <Input value={value} maxLength={200} aria-invalid={invalid} onChange={(e) => patch({ [c.key]: e.target.value, [`${c.key}Id`]: UNLISTED })} />
+          </Field>
+          {all.length > 0 && <div><Button variant="ghost" size="small" onClick={() => patch({ [c.key]: '', [`${c.key}Id`]: '' })}>Pick from your {what} list instead</Button></div>}
+        </div>
+      );
+    }
     const options = all.map((o) => ({ value: o.value, label: o.name }));
     if (value && !picked) options.unshift({ value: LOST, label: `${value} (no longer in your list)` });
     const empty = all.length > 0 ? undefined
+      : c.unlisted ? `Your ${what} list is empty. Open the list and choose “Type the ${what} name”.`
       : c.addMissing ? `Your ${what} list is empty. Use “Add a new ${what}” below.`
       : `Add your ${what}s in the ${ctx.forms.find((f) => f.section === section)?.title ?? section} section first, then come back here.`;
     return (
       <Group label={label} hint={empty ?? hint} error={problem}>
         <Combobox label={c.label} options={options} value={picked?.value ?? (value ? LOST : '')} invalid={!!problem}
-          onChange={(v) => {
+          always={c.unlisted ? { value: UNLISTED, label: `Not in your list? Type the ${what} name` } : undefined}
+          onChange={(v, typed) => {
+            // Not in the list: the name is typed instead, starting from what was searched for.
+            if (c.unlisted && v === UNLISTED) return patch({ [c.key]: typed, [`${c.key}Id`]: UNLISTED });
             const o = all.find((x) => x.value === v);
             if (!o) return;
             // What the record already says about its use (a packaging item's usual quantity) fills the empty answers beside it.
@@ -573,12 +622,12 @@ function Question({ c, row, patch, problems, at = '', ctx, notes = true }: {
     );
   }
 
-  const options = c.type === 'ref' ? ctx.refs(c.from!).map((n) => ({ value: n, label: n })) : [...(c.options ?? [])];
+  const options = c.type === 'ref' ? ctx.refs(c.from!).map((n) => ({ value: n, label: n })) : c.type === 'month' ? monthOptions(c.range, value) : [...(c.options ?? [])];
   if (c.type === 'ref' && value && !options.some((o) => o.value === value)) options.unshift({ value, label: value });
   return (
     <div className="stack">
       <Field label={label} hint={c.type === 'ref' && options.length === 0 ? 'Add your ingredients in the Ingredient information section first, then come back here.' : hint} error={problem}>
-        {c.type === 'select' || c.type === 'ref' ? (
+        {c.type === 'select' || c.type === 'ref' || c.type === 'month' ? (
           <Select value={value} aria-invalid={invalid} onChange={(e) => patch({ [c.key]: e.target.value })}>
             <option value="">Select…</option>
             {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -696,8 +745,9 @@ function AddMissing({ source, ctx, onClose, onAdded }: { source: RefSource; ctx:
  * A list filled in one entry at a time: a form with a note under every field, and the entries
  * added so far listed above it, each of which can be changed or removed.
  */
-function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
-  field: FormField; rows: Row[]; onChange: (rows: Row[]) => void; onPending: (what: string | null) => void; ctx: Ctx; locked: boolean;
+function ItemsField({ field, section, rows, onChange, onPending, onImported, ctx, locked }: {
+  field: FormField; section: string; rows: Row[]; onChange: (rows: Row[]) => void; onPending: (what: string | null) => void;
+  onImported: (rows: Record<string, unknown>[]) => void; ctx: Ctx; locked: boolean;
 }) {
   const cols = field.columns!;
   const item = field.itemName ?? 'entry';
@@ -706,7 +756,7 @@ function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
   /** A new entry opens with one empty line wherever lines are required, so the first pick is in view. */
   const fresh = (): Row => ({ ...emptyRow(cols), ...Object.fromEntries(cols.filter((c) => c.type === 'lines' && c.required).map((c) => [c.key, [emptyRow(c.columns!)]])) });
   // The form is open on an empty list, so the first thing the client sees is where to start.
-  const [editing, setEditing] = useState<number | 'new' | null>(rows.length === 0 && !locked ? 'new' : null);
+  const [editing, setEditing] = useState<number | 'new' | null>(rows.length === 0 && !locked && !field.startClosed ? 'new' : null);
   const [draft, setDraft] = useState<Row>(fresh);
   const [problems, setProblems] = useState<Record<string, string>>({});
   // The lines, and the pick within them, that a missing record is being added for.
@@ -769,19 +819,24 @@ function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
     }
     const v = chosen(c, row);
     if (!v) return '';
+    if (c.type === 'month') return isPeriod(v) ? monthName(v) : v;
     if (c.money) return `${sym()}${plain(v, 2)}`;
     // A quantity reads with its unit: "2 Bag", "25 Kilogram (kg)".
     const unit = c.key.endsWith('Qty') ? cols.find((u) => u.key === `${c.key.slice(0, -3)}Unit`) : undefined;
     return unit && chosen(unit, row) ? `${v} ${chosen(unit, row)}` : v;
   };
-  const nameOf = (r: Row) => cellOf(r, cols[0]!.key) || `this ${item}`;
+  const nameOf = (r: Row) => cell(title!, r) || `this ${item}`;
 
   return (
     <div className="stack">
       <div className="row-between">
-        <h3 style={{ fontSize: 'var(--text-md)' }}>{field.label}</h3>
+        <h3 style={{ fontSize: 'var(--text-md)' }}>
+          {field.label}{' '}
+          {field.basis && <Status value={field.basis === 'projected' ? 'pending' : 'active'} label={field.basis === 'projected' ? 'Projected' : 'Actual'} />}
+        </h3>
         <span className="muted small">{rows.length} added</span>
       </div>
+      {field.hint && <p className="muted small" style={{ maxWidth: '68ch' }}>{field.hint}</p>}
 
       {rows.length > 0 && (
         <div className="table-wrap panel">
@@ -847,7 +902,8 @@ function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
       ) : (
         !locked && <div><Button variant="secondary" onClick={() => open('new')}>Add {rows.length ? 'another' : article} {item}</Button></div>
       )}
-      {rows.length === 0 && editing === null && (
+      {field.upload && !locked && <UploadEntries field={field} section={section} ctx={ctx} blocked={started} onImported={(added) => { setEditing(null); onImported(added); }} />}
+      {rows.length === 0 && editing === null && !field.startClosed && (
         <Empty title={`No ${plural} added`}>
           {field.orNone ? `Add ${article} ${item}, or tick the box above if you have none.` : field.required ? `Add at least one ${item}, or attach a file with your list below.` : 'This section can be submitted with nothing in it.'}
         </Empty>
@@ -856,58 +912,61 @@ function ItemsField({ field, rows, onChange, onPending, ctx, locked }: {
   );
 }
 
-/** A plain table of rows, typed straight into: the sections that are still provisional. */
-function ListField({ field, rows, onChange }: { field: FormField; rows: Row[]; onChange: (rows: Row[]) => void }) {
-  const columns = field.columns ?? [];
-  const update = (i: number, key: string, v: string) => onChange(rows.map((r, j) => (j === i ? { ...r, [key]: v } : r)));
+/**
+ * Reads entries from a spreadsheet instead of typing them: an Excel or CSV file with one row
+ * for each entry. The server checks every row as it checks a typed one, and adds none of them
+ * if any is wrong. The template lists the client's own products, ready for the figures.
+ */
+function UploadEntries({ field, section, ctx, blocked, onImported }: {
+  field: FormField; section: string; ctx: Ctx; blocked: boolean; onImported: (rows: Record<string, unknown>[]) => void;
+}) {
+  const toast = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const columns = field.upload!.columns;
+  const run = useMutation({
+    mutationFn: (csv: string) => api<{ added: number; unmatched: string[]; blank: number; rows: Record<string, unknown>[] }>(
+      `/v1/onboarding/submissions/${section}/import`, { csv, onboardingToken: ctx.token, auth: false }),
+    onSuccess: (r) => {
+      toast(`${r.added} ${r.added === 1 ? 'record' : 'records'} added from your file${r.unmatched.length ? `. ${r.unmatched.length} ${r.unmatched.length === 1 ? 'product is' : 'products are'} not in your list and will be checked by your consultant` : ''}`);
+      onImported(r.rows);
+    },
+  });
+  const bad: { row: number; problem: string }[] | undefined = run.error instanceof ApiError ? run.error.body?.rows : undefined;
+  const template = useMemo(() => {
+    const quote = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const products = ctx.options('recipes').map((o) => o.name);
+    const lines = products.length ? products.map((name) => `${periodAgo(1)},${quote(name)},,`) : [field.upload!.example];
+    return `data:text/csv;charset=utf-8,${encodeURIComponent([columns.join(','), ...lines].join('\r\n') + '\r\n')}`;
+  }, [ctx, columns, field.upload]);
   return (
-    <div className="stack-sm">
-      <div className="row-between">
-        <h3 style={{ fontSize: 'var(--text-md)' }}>{field.label}{field.required && <span className="muted small"> (at least one row, or a file attached to this section)</span>}</h3>
-        <span className="muted small">{rows.length} {rows.length === 1 ? 'row' : 'rows'}</span>
+    <div className="stack-sm" style={{ borderTop: '1px solid var(--line)', paddingTop: 16 }}>
+      <h3 style={{ fontSize: 'var(--text-md)' }}>Or upload a spreadsheet</h3>
+      <p className="muted small" style={{ maxWidth: '68ch' }}>
+        An Excel (.xlsx) or CSV file with one row for each product and month, under the column names <code>{columns.join(', ')}</code>. The period is the month, written like {periodAgo(1)}.
+        Rows are added to the list above. If any row has a problem, nothing is added and you are told which.
+      </p>
+      <input ref={fileRef} type="file" hidden accept={IMPORT_ACCEPT}
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setFileError(null);
+          run.reset();
+          try { run.mutate(await fileToCsv(file)); } catch (err) { setFileError(errorMessage(err)); }
+        }} />
+      <div className="row">
+        <Button variant="secondary" size="small" busy={run.isPending} disabled={blocked} onClick={() => fileRef.current?.click()}>Upload a spreadsheet</Button>
+        <a className="btn ghost small" href={template} download="sales-template.csv">Download a template</a>
       </div>
-      {field.hint && <p className="muted small">{field.hint}</p>}
-      <div className="table-wrap panel">
-        <table className="table">
-          <thead>
-            <tr>
-              {columns.map((c) => (
-                <th key={c.key} className={c.type === 'number' ? 'num' : undefined}>{labelOf(c)}</th>
-              ))}
-              <th aria-label="Row actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i}>
-                {columns.map((c) => (
-                  <td key={c.key}>
-                    {c.type === 'number' ? (
-                      <NumberInput aria-label={`${c.label}, row ${i + 1}`} value={cellOf(r, c.key)} onChange={(v) => update(i, c.key, v)} />
-                    ) : (
-                      <Input
-                        aria-label={`${c.label}, row ${i + 1}`}
-                        type={c.type === 'month' ? 'month' : 'text'}
-                        placeholder={c.hint}
-                        value={cellOf(r, c.key)}
-                        onChange={(e) => update(i, c.key, e.target.value)}
-                      />
-                    )}
-                  </td>
-                ))}
-                <td>
-                  <Button variant="ghost" size="small" aria-label={`Remove row ${i + 1}`} onClick={() => onChange(rows.length > 1 ? rows.filter((_, j) => j !== i) : [emptyRow(columns)])}>
-                    Remove
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div>
-        <Button variant="secondary" size="small" onClick={() => onChange([...rows, emptyRow(columns)])}>Add row</Button>
-      </div>
+      {blocked && <span className="muted small">Add or cancel the record you have started before uploading a file.</span>}
+      {fileError && <Banner tone="error">{fileError}</Banner>}
+      {run.error && (
+        <Banner tone="error">
+          {errorMessage(run.error)}
+          {bad && <ul>{bad.slice(0, 20).map((r) => <li key={r.row}>Row {r.row}: {r.problem}</li>)}{bad.length > 20 && <li>and {bad.length - 20} more</li>}</ul>}
+        </Banner>
+      )}
     </div>
   );
 }

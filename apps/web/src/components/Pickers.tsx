@@ -4,10 +4,13 @@ export type Choice = { value: string; label: string };
 
 /**
  * A dropdown the client can type into: the list narrows to what matches. Only a choice from the
- * list can be picked. Arrow keys move, Enter picks, Escape closes.
+ * list can be picked. Arrow keys move, Enter picks, Escape closes. `always` is one more choice
+ * that stays at the end whatever is typed (a way out when the list does not have it); picking it
+ * passes on what was typed.
  */
-export function Combobox({ options, value, onChange, label, placeholder = 'Type to search, or pick from the list', disabled, invalid }: {
-  options: Choice[]; value: string; onChange: (value: string) => void; label: string; placeholder?: string; disabled?: boolean; invalid?: boolean;
+export function Combobox({ options, value, onChange, label, placeholder = 'Type to search, or pick from the list', disabled, invalid, always }: {
+  options: Choice[]; value: string; onChange: (value: string, typed: string) => void; label: string; placeholder?: string; disabled?: boolean; invalid?: boolean;
+  always?: Choice;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -16,9 +19,10 @@ export function Combobox({ options, value, onChange, label, placeholder = 'Type 
   const listRef = useRef<HTMLUListElement>(null);
   const selected = options.find((o) => o.value === value);
   const q = query.trim().toLowerCase();
-  const shown = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  const matching = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  const shown = always ? [...matching, always] : matching;
   const close = () => { setOpen(false); setQuery(''); };
-  const pick = (o: Choice) => { onChange(o.value); close(); };
+  const pick = (o: Choice) => { onChange(o.value, query.trim()); close(); };
   const show = () => {
     if (open) return;
     setOpen(true);
@@ -47,16 +51,13 @@ export function Combobox({ options, value, onChange, label, placeholder = 'Type 
       />
       {open && (
         <ul id={listId} role="listbox" ref={listRef} className="combo-list" tabIndex={-1}>
-          {shown.length === 0 ? (
-            <li className="combo-empty">Nothing matches “{query.trim()}”</li>
-          ) : (
-            shown.map((o, i) => (
-              <li key={o.value} role="option" aria-selected={o.value === value} data-active={i === active}
-                onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); pick(o); }}>
-                {o.label}
-              </li>
-            ))
-          )}
+          {matching.length === 0 && q && <li className="combo-empty">Nothing matches “{query.trim()}”</li>}
+          {shown.map((o, i) => (
+            <li key={o.value} role="option" aria-selected={o.value === value} data-active={i === active} data-always={o === always || undefined}
+              onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); pick(o); }}>
+              {o.label}
+            </li>
+          ))}
         </ul>
       )}
     </div>

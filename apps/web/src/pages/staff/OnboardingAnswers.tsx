@@ -1,11 +1,11 @@
-import { humanize } from '../../lib/format';
-import { Banner } from '../../components/ui';
+import { humanize, isPeriod } from '../../lib/format';
+import { Banner, Status } from '../../components/ui';
 
 // The onboarding form as the API defines it (apps/api/src/lib/onboarding-forms.ts): answers are
 // shown to staff under the same labels the client saw.
 type Choice = { value: string; label: string };
 type Col = { key: string; label: string; type?: string; options?: Choice[]; other?: boolean; source?: string; columns?: Col[] };
-type FormField = { key: string; label: string; type: string; options?: Choice[]; other?: boolean; otherOptions?: Choice[]; columns?: Col[] };
+type FormField = { key: string; label: string; type: string; options?: Choice[]; other?: boolean; otherOptions?: Choice[]; columns?: Col[]; basis?: 'actual' | 'projected' };
 export type OnboardingForm = { section: string; title: string; fields: FormField[] };
 export type ReviewNote = { item: string; note: string };
 
@@ -13,6 +13,9 @@ const OTHER = 'Other';
 const str = (v: unknown) => (v == null ? '' : String(v));
 const fromKey = (k: string) => humanize(k.replace(/([A-Z])/g, '_$1').toLowerCase());
 const labelIn = (options: Choice[] | undefined, v: string) => options?.find((o) => o.value === v)?.label ?? v;
+const monthName = (period: string) => new Date(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+/** What a product pick holds in place of a record's id when the client typed a product that is not in their list. */
+const UNLISTED = 'unlisted';
 
 /** A choice as the client meant it: the label of what was picked, or their own words after "Other". */
 function choice(def: { options?: Choice[]; other?: boolean; otherOptions?: Choice[] }, row: Record<string, unknown>, key: string): string {
@@ -31,6 +34,9 @@ function cell(c: Col, row: Record<string, unknown>) {
     if (!lines.length) return '';
     return <ul className="plain-list">{lines.map((l, i) => <li key={i}>{(c.columns ?? []).map((s) => (s.type === 'select' ? choice(s, l ?? {}, s.key) : str(l?.[s.key]))).filter(Boolean).join(' · ')}</li>)}</ul>;
   }
+  if (c.type === 'month') { const v = str(row[c.key]); return isPeriod(v) ? monthName(v) : v; }
+  // A product the client typed because it was not in their list: for internal review.
+  if (c.source && str(row[`${c.key}Id`]) === UNLISTED) return <>{str(row[c.key])} <Status value="pending" label="Not in their list" /></>;
   return c.type === 'select' ? choice(c, row, c.key) : str(row[c.key]);
 }
 
@@ -73,7 +79,11 @@ export function Answers({ form, payload }: { form: OnboardingForm | undefined; p
         const legacy = [...new Set(rows.flatMap((r) => Object.keys(r ?? {})))].filter((k) => k !== 'id' && !cols.some((c) => c.key === k || `${c.key}Other` === k || `${c.key}Id` === k) && rows.some((r) => str(r?.[k]) !== ''));
         return (
           <div key={f.key} className="stack-sm">
-            <strong className="small">{f.label} ({rows.length})</strong>
+            <strong className="small">
+              {f.label} ({rows.length}){' '}
+              {/* Actual and projected figures are never shown under one heading. */}
+              {f.basis && <Status value={f.basis === 'projected' ? 'pending' : 'active'} label={f.basis === 'projected' ? 'Projected' : 'Actual'} />}
+            </strong>
             {rows.length === 0 ? <span className="muted small">None listed</span> : (
               <div className="table-wrap panel">
                 <table className="table">

@@ -32,6 +32,13 @@ const periodText = (r: Rate) => (r.method === 'projected' && !r.assessment_perio
 // Counted on year and month, so the default never skips a month at the end of a long one.
 const monthsBack = periodAgo;
 
+/** What the client expects, from onboarding. Kept apart from the expenses and revenue that were actually recorded. */
+type Projections = {
+  figures: { id: string; period: string; monthly_revenue: string; monthly_expenses: string; assumptions: string | null }[];
+  expenses: { id: string; description: string; category: string | null; amount: string; frequency: string; monthly_amount: string | null; period: string; notes: string | null }[];
+  expensesMonthlyTotal: string; expensesNotConverted: number;
+};
+
 type LabourWarning = { message: string; recipes: { id: string; name: string }[] };
 type ExpenseSaved = { overheadRateInputsChanged?: boolean; labourWarning?: LabourWarning | null };
 
@@ -53,6 +60,7 @@ export function OverheadView({ scope }: { scope: Scope }) {
   const expenses = useQuery({ queryKey: ['expenses', base], queryFn: () => api<{ items: Expense[] }>(`${base}/expenses`) });
   const revenue = useQuery({ queryKey: ['revenue', base], queryFn: () => api<{ items: Revenue[] }>(`${base}/revenue`) });
   const rates = useQuery({ queryKey: ['overhead-rates', base], queryFn: () => api<{ items: Rate[] }>(`${base}/overhead-rates`) });
+  const projections = useQuery({ queryKey: ['projections', base], queryFn: () => api<Projections>(`${base}/projections`), enabled: scope.kind === 'staff' });
 
   const [adding, setAdding] = useState(false);
   // Spec 2.3.4: a staff cost saved as overhead while recipes carry direct labour.
@@ -94,6 +102,16 @@ export function OverheadView({ scope }: { scope: Scope }) {
 
   if (scope.kind !== 'staff') return <Banner tone="info">Overhead is managed by your consultant.</Banner>;
 
+  /** Puts the client's projected figures into the projected-rate form. Nothing is calculated until the consultant asks. */
+  const fillProjection = (overhead: string, revenue: string | null, basis: string) => {
+    setMethod('projected');
+    setCalc(null);
+    setProjOverhead(trimZeros(overhead));
+    if (revenue !== null) setProjRevenue(trimZeros(revenue));
+    setAssumptions(basis);
+    toast('Projected figures filled in above. Check them, then calculate the rate.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   const approved = rates.data?.items.filter((r) => r.approved).sort((a, b) => (b.approved_at ?? '').localeCompare(a.approved_at ?? ''))[0];
   const byPeriod = groupByPeriod(expenses.data?.items ?? []);
 
@@ -205,8 +223,12 @@ export function OverheadView({ scope }: { scope: Scope }) {
         </div>
       </Panel>
 
+      {projections.data && (projections.data.figures.length > 0 || projections.data.expenses.length > 0) && (
+        <ProjectedPanel p={projections.data} onUse={fillProjection} />
+      )}
+
       <div className="grid-2" style={{ alignItems: 'start' }}>
-        <Panel title="Expenses" actions={<Button onClick={() => setAdding(true)}>Add expense</Button>} flush>
+        <Panel title="Actual expenses" actions={<Button onClick={() => setAdding(true)}>Add expense</Button>} flush>
           <ErrorBanner error={expenses.error} />
           {labourWarning && (
             <div className="panel-body">
@@ -259,6 +281,71 @@ export function OverheadView({ scope }: { scope: Scope }) {
   );
 }
 
+/**
+ * The client's projections from onboarding, always labelled as projections. They can fill the
+ * projected-rate form; they are never part of the actual expenses and revenue listed below.
+ */
+function ProjectedPanel({ p, onUse }: { p: Projections; onUse: (overhead: string, revenue: string | null, basis: string) => void }) {
+  return (
+    <Panel title={<div className="row"><h3>Projected figures from the client</h3><Status value="pending" label="Projected" /></div>} flush>
+      <div className="panel-body">
+        <p className="small muted" style={{ maxWidth: '72ch' }}>
+          What the client expects, as they gave it during onboarding. These are not records: they are kept apart from the actual expenses and revenue below and are never added to them. Use them only for a projected overhead rate.
+        </p>
+      </div>
+      {p.figures.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Relevant period</th><th className="num">Projected monthly revenue</th><th className="num">Projected monthly operating expenses</th><th>Notes / assumptions</th><th /></tr></thead>
+            <tbody>
+              {p.figures.map((f) => (
+                <tr key={f.id}>
+                  <td>{monthLabel(f.period)}</td>
+                  <td className="num">{naira(f.monthly_revenue)}</td>
+                  <td className="num">{naira(f.monthly_expenses)}</td>
+                  <td className="small">{f.assumptions ?? <span className="muted">—</span>}</td>
+                  <td className="num">
+                    <Button variant="secondary" size="small"
+                      onClick={() => onUse(f.monthly_expenses, f.monthly_revenue, `Client’s projection for ${monthLabel(f.period)}, given at onboarding.${f.assumptions ? ` ${f.assumptions}` : ''}`)}>
+                      Use for a projected rate
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {p.expenses.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Projected expense</th><th>Relevant period</th><th className="num">Amount as given</th><th className="num">A month</th></tr></thead>
+            <tbody>
+              {p.expenses.map((e) => (
+                <tr key={e.id}>
+                  <td>{e.description}{e.category && e.category !== e.description && <div className="small muted">{e.category}</div>}{e.notes && <div className="small muted">{e.notes}</div>}</td>
+                  <td>{monthLabel(e.period)}</td>
+                  <td className="num">{naira(e.amount)}<div className="small muted">{e.frequency.toLowerCase()}</div></td>
+                  <td className="num">{e.monthly_amount === null ? <span className="muted">Not converted</span> : naira(e.monthly_amount)}</td>
+                </tr>
+              ))}
+              <tr>
+                <td colSpan={3}><strong>Projected expenses a month</strong>{p.expensesNotConverted > 0 && <span className="small muted"> (leaves out {p.expensesNotConverted} that could not be converted)</span>}</td>
+                <td className="num"><strong>{naira(p.expensesMonthlyTotal)}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="panel-body">
+            <Button variant="secondary" size="small" onClick={() => onUse(p.expensesMonthlyTotal, null, 'Projected overhead is the total of the client’s projected operating expenses, given at onboarding.')}>
+              Use this total as projected overhead
+            </Button>
+          </div>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 function groupByPeriod(items: Expense[]): [string, Expense[]][] {
   const m = new Map<string, Expense[]>();
   for (const e of items) m.set(e.period, [...(m.get(e.period) ?? []), e]);
@@ -271,7 +358,7 @@ function PeriodRows({ period, rows, onEdit, onRetire }: { period: string; rows: 
       <tr><td colSpan={4} style={{ background: 'var(--surface-2)' }}><strong>{monthLabel(period)}</strong></td></tr>
       {rows.map((e) => (
         <tr key={e.id}>
-          <td>{e.description}{e.category && <div className="small muted">{e.category}</div>}</td>
+          <td>{e.description}{e.category && e.category !== e.description && <div className="small muted">{e.category}</div>}</td>
           <td className="small">
             <Status value={e.classification === 'overhead' ? 'none' : 'info'} label={e.classification === 'overhead' ? 'Overhead' : 'Direct'} />{' '}
             <span className="muted">{e.cost_behaviour === 'unclassified' ? 'Fixed or variable not set' : humanize(e.cost_behaviour)}</span>

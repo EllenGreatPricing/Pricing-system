@@ -345,15 +345,15 @@ describe('F2: the activation gate counts the full list of sections', () => {
   let biz: Awaited<ReturnType<typeof onboarding>>;
 
   it('an unstarted section and a draft both block activation, and the review lists every section', async () => {
-    biz = await onboarding('Start-up Grill', 'startup@client.test', FOUR.slice(0, 6), ['operating_costs']);
+    biz = await onboarding('Start-up Grill', 'startup@client.test', [...FOUR.slice(0, 6), 'projected_figures'], ['operating_costs']);
     expect((await biz.sections()).map((s) => [s.section, s.status])).toEqual([
       ['business_profile', 'validated'], ['ingredients', 'validated'], ['ingredient_yield', 'validated'], ['packaging', 'validated'], ['recipes', 'validated'],
-      ['direct_costs', 'validated'], ['operating_costs', 'pending'], ['sales_history', 'not_started'],
+      ['direct_costs', 'validated'], ['operating_costs', 'pending'], ['sales_history', 'not_started'], ['projected_figures', 'validated'],
     ]);
     const act = await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE });
     expect(act.status).toBe(409);
     expect(act.body.code).toBe('ONBOARDING_INCOMPLETE');
-    expect(act.body.message).toContain('Operating costs, Sales history');
+    expect(act.body.message).toContain('Operating expenses, Product sales information');
     expect(act.body.fields).toBeUndefined();
     expect(act.body.details).toEqual({ sections: { operating_costs: 'pending', sales_history: 'not_started' } });
   });
@@ -394,7 +394,7 @@ describe('F2: the activation gate counts the full list of sections', () => {
 
 describe('F4: activation and the licence', () => {
   it('is refused with a clear message when there is no licence, and creates one when the SuperAdmin gives dates', async () => {
-    const biz = await onboarding('Licence Cafe', 'licence@client.test', [...FOUR, 'sales_history']);
+    const biz = await onboarding('Licence Cafe', 'licence@client.test', [...FOUR, 'sales_history', 'projected_figures']);
     const admin = await h.createStaff('admin', 'ws-admin@staff.test', { canManageWorkspaces: true, canAssignConsultants: true });
     await h.call('PUT', `${biz.url}/assignment`, { token: h.superToken, body: { consultantId: null, adminIds: [admin.id] } });
 
@@ -415,7 +415,7 @@ describe('F4: activation and the licence', () => {
   });
 
   it('an Admin activates once the SuperAdmin has set the licence', async () => {
-    const biz = await onboarding('Licensed Bakery', 'bakery@client.test', [...FOUR, 'sales_history']);
+    const biz = await onboarding('Licensed Bakery', 'bakery@client.test', [...FOUR, 'sales_history', 'projected_figures']);
     const admin = await h.staffLogin('ws-admin@staff.test');
     const adminId = (await h.call('GET', '/v1/staff', { token: h.superToken })).body.items.find((s: any) => s.email === 'ws-admin@staff.test').id;
     await h.call('PUT', `${biz.url}/assignment`, { token: h.superToken, body: { consultantId: null, adminIds: [adminId] } });

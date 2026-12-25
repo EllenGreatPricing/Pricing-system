@@ -773,6 +773,16 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     }),
   );
 
+  // What the client expects, from onboarding: projected monthly figures and projected expenses.
+  // Read on their own and labelled as projections; no total here includes an actual expense.
+  scoped(app, 'GET', '/projections', { client: false }, async (req) =>
+    req.tx(async (q) => {
+      const figures = (await q.query('SELECT * FROM projected_figures WHERE business_id = $1 ORDER BY period', [req.businessId])).rows;
+      const expenses = (await q.query('SELECT * FROM projected_expenses WHERE business_id = $1 ORDER BY period, description', [req.businessId])).rows;
+      const monthly = expenses.reduce((sum, e) => sum.plus(e.monthly_amount ?? 0), new D(0));
+      return { basis: 'projected' as const, figures, expenses, expensesMonthlyTotal: monthly.toFixed(4), expensesNotConverted: expenses.filter((e) => e.monthly_amount === null).length };
+    }));
+
   const rateNotes = {
     assumptions: z.string().max(2000).nullable().optional(),
     effectiveFrom: isoDate.nullable().optional(),

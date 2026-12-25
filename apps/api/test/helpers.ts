@@ -21,8 +21,9 @@ export const ANSWERS: Record<string, Record<string, unknown>> = {
   // A recipe picks its ingredients from the client's own list, so that list is sent first.
   recipes: { recipes: [{ name: 'Test dish', category: 'Main Meals', ingredients: [{ ingredient: 'Test ingredient', qty: '1', unit: 'Kilogram (kg)' }], batchQty: 'one pot', outputQty: '10', outputUnit: 'Portion', saleableQty: '10', sellingPrice: '1000', priceFor: 'One portion' }] },
   direct_costs: { none: 'yes', costs: [] },
-  operating_costs: { expenses: [{ description: 'Rent', monthlyAmount: '100000' }] },
-  sales_history: { monthlyRevenue: [{ month: '2026-10', revenue: '500000' }] },
+  operating_costs: { expenses: [{ category: 'Rent', description: 'Shop rent', amount: '100000', frequency: 'Monthly', period: '2026-10' }], projected: [] },
+  sales_history: { productSales: [{ product: 'Test dish', qtySold: '50', revenue: '50000', period: '2026-10' }] },
+  projected_figures: { figures: [] },
 };
 export const answers = (section: string, extra: Record<string, unknown> = {}) => ({ ...ANSWERS[section], ...extra });
 

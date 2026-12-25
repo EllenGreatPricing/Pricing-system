@@ -10,9 +10,11 @@ import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
 import { D, convertUnit, costPerStandardUnit } from '@egf/engine';
 import {
-  ONBOARDING_FORMS, REGIONS, SECTIONS, SOURCES, amount, buildRefs, entryProblem, planDirectCost, planIngredient, planPackaging, planProfile, planRecipe, planYield,
-  profileCurrency, profilePrefill, reviewNotes, submissionProblems, type MasterRecord, type RefSource,
+  ONBOARDING_FORMS, REGIONS, SECTIONS, SOURCES, UNLISTED, amount, buildRefs, entryProblem, monthName, planDirectCost, planExpenses, planIngredient, planPackaging, planProfile,
+  planProjection, planRecipe, planSale, planYield, profileCurrency, profilePrefill, resolveRef, reviewNotes, submissionProblems, type MasterRecord, type RefSource,
 } from '../lib/onboarding-forms';
+import { parseCsv } from '../lib/csv';
+import { flagRatesFor } from '../services/overhead';
 import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
 import type { Queryable } from '../db/types';
@@ -198,6 +200,71 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
   });
 
   /**
+   * Sales records read from a spreadsheet, so a client with months of figures does not type them
+   * one by one. Each row becomes one more entry in the list, checked exactly as a typed one is. A
+   * product is matched to the client's own products by name; one that matches nothing is kept
+   * under the name given and flagged for internal review. If any row is wrong, nothing is added.
+   */
+  const UPLOAD_COLUMNS: Record<string, string[]> = {
+    period: ['period', 'reporting period', 'reporting_period', 'month'],
+    product: ['product', 'product name', 'product_name'],
+    qtySold: ['quantity_sold', 'quantity sold', 'qty_sold', 'quantity'],
+    revenue: ['revenue', 'total sales revenue', 'total_sales_revenue', 'sales revenue'],
+  };
+  route(app, 'POST', '/v1/onboarding/submissions/:section/import', ONB, async (req, reply) => {
+    const { section } = parse(z.object({ section: z.enum(['sales_history']) }), req.params);
+    if (typeof req.body !== 'string') throw badRequest('Send the file as text/csv');
+    const { header, rows } = parseCsv(req.body);
+    const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
+    const field = form.fields.find((f) => f.upload)!;
+    const absent = Object.entries(UPLOAD_COLUMNS).filter(([, names]) => !names.some((n) => header.includes(n))).map(([, names]) => names[0]);
+    if (absent.length) throw badRequest(`The file needs a first row naming its columns: ${field.upload!.columns.join(', ')}. Missing: ${absent.join(', ')}.`, { file: 'Missing columns' });
+    if (rows.length === 0 || rows.length > 2000) throw badRequest('The file needs between 1 and 2,000 rows under its heading row', { file: 'No rows' });
+    const cell = (r: Record<string, string>, key: string) => UPLOAD_COLUMNS[key]!.map((n) => r[n]).find((v) => v !== undefined && v !== '') ?? '';
+    const result = await req.tx(async (q) => {
+      const subs = (await q.query('SELECT id, section, status, payload FROM submissions WHERE business_id = $1 FOR UPDATE', [req.businessId])).rows;
+      const existing = subs.find((s) => s.section === section);
+      if (existing?.status === 'validated' || existing?.status === 'waived') {
+        throw conflict(`Your ${form.title.toLowerCase()} has already been checked by your consultant, so nothing can be added to it here.`, 'ALREADY_VALIDATED');
+      }
+      const refs = await loadRefs(q, req.businessId!, answersOf(subs));
+      const payload = (existing?.payload ?? {}) as Record<string, unknown>;
+      const current = Array.isArray(payload[field.key]) ? (payload[field.key] as Record<string, unknown>[]) : [];
+      const added: Record<string, string>[] = [];
+      const errors: { row: number; problem: string }[] = [];
+      let blank = 0;
+      rows.forEach((r, i) => {
+        const product = cell(r, 'product');
+        const qtySold = cell(r, 'qtySold');
+        const revenue = cell(r, 'revenue');
+        // A row of the template that was never filled in: a product with no figures.
+        if (!qtySold && !revenue) { blank++; return; }
+        const known = resolveRef(refs.recipes, '', product);
+        // A date in the period column (2026-11-01) means its month.
+        const row = { product: known?.name ?? product, productId: known?.value ?? UNLISTED, qtySold: amount(qtySold) ?? qtySold, revenue: amount(revenue) ?? revenue, period: cell(r, 'period').slice(0, 7) };
+        const problem = entryProblem(section, row, [...current, ...added], refs);
+        if (problem) errors.push({ row: i + 2, problem });
+        else added.push(row);
+      });
+      if (errors.length) return { errors };
+      if (!added.length) throw badRequest('No row in the file has a quantity sold or a revenue figure, so there was nothing to add', { file: 'No figures' });
+      const next = JSON.stringify({ ...payload, none: '', [field.key]: [...current, ...added] });
+      if (next.length > 500_000) throw badRequest('This list is too large', { file: 'Too large' });
+      const saved = existing
+        ? (await q.query('UPDATE submissions SET payload = $2 WHERE id = $1 RETURNING id', [existing.id, next])).rows[0]
+        : (await q.query(`INSERT INTO submissions (business_id, section, payload, status) VALUES ($1, $2, $3, 'pending') RETURNING id`, [req.businessId, section, next])).rows[0];
+      if (!existing) await setEngagementWithin(q, req.businessId!, 'information_pending', ['new_client', 'onboarding_initiated', 'information_pending']);
+      const unmatched = [...new Set(added.filter((r) => r.productId === UNLISTED).map((r) => r.product))];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.import', entity: 'submissions', entityId: saved.id, after: { section, added: added.length, unmatched: unmatched.length } });
+      return { added: added.length, unmatched, blank, rows: [...current, ...added] };
+    });
+    if ('errors' in result) {
+      return reply.code(400).send({ code: 'IMPORT_INVALID', message: `${result.errors!.length} ${result.errors!.length === 1 ? 'row has a problem' : 'rows have problems'}, so nothing was added. Correct the file and upload it again.`, rows: result.errors });
+    }
+    return reply.code(201).send(result);
+  });
+
+  /**
    * One upload path for the onboarding link, the client portal (fix list L16) and staff (U9):
    * size, type and contents are checked the same way, and the team is told.
    */
@@ -361,10 +428,10 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       let subs = (await q.query(`SELECT id, section, payload FROM submissions WHERE business_id = $1 AND status = 'validated' AND imported_at IS NULL FOR UPDATE`, [bid])).rows;
       const skipped: { section: string; item: string; reason: string }[] = [];
       // A section that attaches to another waits for it: yield for the ingredient list, recipes for
-      // the ingredient and packaging lists, direct costs for the products they belong to.
+      // the ingredient and packaging lists, direct costs and sales for the products they belong to.
       const all = (await q.query('SELECT section, status, payload, imported_at FROM submissions WHERE business_id = $1', [bid])).rows;
       const titleOf = (section: string) => ONBOARDING_FORMS.find((f) => f.section === section)?.title ?? section;
-      const WAITS: [string, string[]][] = [['ingredient_yield', ['ingredients']], ['recipes', ['ingredients', 'packaging']], ['direct_costs', ['recipes']]];
+      const WAITS: [string, string[]][] = [['ingredient_yield', ['ingredients']], ['recipes', ['ingredients', 'packaging']], ['direct_costs', ['recipes']], ['sales_history', ['recipes']]];
       for (const [section, needs] of WAITS) {
         if (!subs.some((s) => s.section === section)) continue;
         const missing = needs.filter((n) => {
@@ -382,7 +449,10 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
       const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
       const month = (v: unknown) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(text(v)) ? text(v) : null);
-      const created = { profile: 0, ingredients: 0, yields: 0, yieldFlags: 0, packaging: 0, products: 0, recipeLines: 0, packagingLines: 0, directCosts: 0, expenses: 0, revenueMonths: 0, salesLines: 0 };
+      const created = {
+        profile: 0, ingredients: 0, yields: 0, yieldFlags: 0, packaging: 0, products: 0, recipeLines: 0, packagingLines: 0, directCosts: 0,
+        expenses: 0, projectedExpenses: 0, revenueMonths: 0, salesLines: 0, salesUnmatched: 0, projections: 0,
+      };
       /** The entry's id, kept on the record made from it (migration 025). */
       const ref = (row: Record<string, unknown>) => text(row.id) || null;
       /**
@@ -533,53 +603,81 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         created.directCosts++;
       }
 
-      // Monthly revenue: never overwrites a month staff have already entered.
-      const months: string[] = [];
+      // Total revenue by month, as the provisional form asked for it. The specified form asks for
+      // sales by product only, so this reads answers saved before it. Never overwrites a month
+      // staff have already entered.
       for (const row of list(payload('sales_history')?.monthlyRevenue)) {
         const m = month(row.month);
         const revenue = amount(row.revenue);
         if (!m || revenue === null) { if (text(row.month) || text(row.revenue)) skipped.push({ section: 'sales_history', item: text(row.month) || 'Revenue row', reason: 'Month or revenue is not readable' }); continue; }
-        months.push(m);
         const ins = await q.query(`INSERT INTO revenue_periods (business_id, period, revenue, created_by) VALUES ($1, $2, $3, $4) ON CONFLICT (business_id, period) DO NOTHING RETURNING id`, [bid, m, revenue, actor]);
         if (ins.rows.length) created.revenueMonths++;
         else skipped.push({ section: 'sales_history', item: m, reason: 'Revenue is already recorded for this month' });
       }
-      // Sales by product: carried into Sales once, matched to a product by name. A line already
+
+      // Product sales: actual figures, into Sales, each tied to the product the client picked (by
+      // its id, then its name). A product that is none of theirs still goes in, as "Not matched",
+      // which keeps it out of the product analysis until the team has looked at it. A line already
       // recorded for the same product and month is left alone (no double counting).
       for (const row of list(payload('sales_history')?.productSales)) {
-        const product = text(row.product);
-        if (!product) continue;
-        const m = month(row.month);
-        const qty = amount(row.qtySold);
-        const revenue = amount(row.revenue);
-        const skip = (reason: string) => skipped.push({ section: 'sales_history', item: `${product}${m ? ` (${m})` : ''}`, reason });
-        if (!m) { skip('Month is missing or not readable'); continue; }
-        if (qty === null) { skip('Units sold are missing or not a number'); continue; }
-        if (revenue === null) { skip('Units sold were given without revenue; enter this line under Sales'); continue; }
-        if ((await q.query(`SELECT 1 FROM sales_summaries WHERE business_id = $1 AND period = $2 AND lower(product_name) = lower($3) AND voided_at IS NULL`, [bid, m, product])).rows.length) {
+        const sale = planSale(row);
+        if (!sale.product) continue;
+        const skip = (reason: string) => skipped.push({ section: 'sales_history', item: `${sale.product}${sale.period ? ` (${monthName(sale.period)})` : ''}`, reason });
+        if (sale.problem) { skip(`${sale.problem}. Enter this line on the Sales tab`); continue; }
+        const recipe = await linked('recipes', sale.productId, sale.product);
+        const productName = (recipe?.name as string | undefined) ?? sale.product;
+        if ((await q.query(`SELECT 1 FROM sales_summaries WHERE business_id = $1 AND period = $2 AND lower(product_name) = lower($3) AND voided_at IS NULL`, [bid, sale.period, productName])).rows.length) {
           skip('Sales are already recorded for this product and month'); continue;
         }
-        await insertSale(q, bid, actor, { period: m, productName: product.slice(0, 200), qtySold: qty, revenue });
+        await insertSale(q, bid, actor, { period: sale.period!, productName, qtySold: sale.qtySold!, revenue: sale.revenue!, ...(recipe ? { productId: recipe.id as string } : {}) });
         created.salesLines++;
+        if (!recipe) {
+          created.salesUnmatched++;
+          skip('Not one of the products in the workspace. For internal review: the line is on the Sales tab as “Not matched”. Match it to a product there, or add the product.');
+        }
       }
 
-      // Operating costs: a monthly figure, recorded for each month that has revenue. Classification is the consultant's call.
-      if (payload('operating_costs')) {
-        const target = months.length ? [...new Set(months)] : (await q.query<{ p: string }>(`SELECT to_char(now(), 'YYYY-MM') AS p`)).rows.map((r) => r.p);
-        for (const row of list(payload('operating_costs')?.expenses)) {
-          const description = text(row.description);
-          if (!description) continue;
-          const monthly = amount(row.monthlyAmount);
-          if (monthly === null) { skipped.push({ section: 'operating_costs', item: description, reason: 'Amount is missing or not a number' }); continue; }
-          for (const m of target) {
-            await q.query(
-              `INSERT INTO expenses (business_id, description, category, amount, monthly_amount, period, classification, cost_behaviour, notes, created_by)
-               VALUES ($1, $2, $3, $4, $4, $5, 'overhead', 'unclassified', 'From onboarding', $6)`,
-              [bid, description.slice(0, 200), text(row.category).slice(0, 100) || null, monthly, m, actor],
-            );
-            created.expenses++;
-          }
+      // Operating expenses the business has actually had: onto the Overhead tab, with the amount
+      // and payment frequency the client gave and the comparable monthly figure beside them.
+      // Whether each is fixed or variable is left unset: that is the team's decision.
+      const told = new Set<string>();
+      for (const e of planExpenses(payload('operating_costs')?.expenses)) {
+        const skip = (reason: string) => skipped.push({ section: 'operating_costs', item: `${e.name}${e.period ? ` (${monthName(e.period)})` : ''}`, reason });
+        if (!e.amount || !e.period || !e.frequency || !e.monthlyAmount) { skip(`${e.problem}. Enter it on the Overhead tab with the frequency that fits`); continue; }
+        await q.query(
+          `INSERT INTO expenses (business_id, description, category, amount, monthly_amount, period, frequency, classification, cost_behaviour, notes, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'overhead', 'unclassified', $8, $9)`,
+          [bid, e.name, e.category, e.amount, e.monthlyAmount, e.period, e.frequency, `From onboarding: paid ${e.frequencyLabel.toLowerCase()}.${e.notes ? ` Client note: ${e.notes}` : ''}`.slice(0, 2000), actor]);
+        await flagRatesFor(q, bid, [e.period], e.frequency);
+        created.expenses++;
+        if (e.repeated && e.frequency !== 'monthly' && !told.has(e.name.toLowerCase())) {
+          told.add(e.name.toLowerCase());
+          skip('Given for more than one month with a recurring frequency, so the later months count the entries together. Retire the earlier ones if the later one replaces them.');
         }
+      }
+      // Expenses the client only expects: into the projected expenses, never the expenses above.
+      for (const e of planExpenses(payload('operating_costs')?.projected)) {
+        const skip = (reason: string) => skipped.push({ section: 'operating_costs', item: `${e.name}${e.period ? ` (${monthName(e.period)})` : ''}, projected`, reason });
+        if (!e.amount || !e.period) { skip(e.problem!); continue; }
+        await q.query(
+          `INSERT INTO projected_expenses (business_id, description, category, amount, frequency, monthly_amount, period, notes, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [bid, e.name, e.category, e.amount, e.frequencyLabel.slice(0, 100) || 'Not given', e.monthlyAmount, e.period, e.notes || null, actor]);
+        created.projectedExpenses++;
+        if (!e.monthlyAmount) skip(`${e.problem}. It is kept with the projected expenses, without a monthly figure`);
+      }
+
+      // Projected business figures: a table of their own, for a projected overhead rate. Nothing
+      // here touches revenue by month, sales or expenses, which hold what actually happened.
+      for (const row of list(payload('projected_figures')?.figures)) {
+        const p = planProjection(row);
+        if (!p.period && !p.revenue && !p.expenses) continue;
+        const skip = (reason: string) => skipped.push({ section: 'projected_figures', item: p.period ? monthName(p.period) : 'Projection', reason });
+        if (p.problem) { skip(p.problem); continue; }
+        const ins = await q.query(
+          `INSERT INTO projected_figures (business_id, period, monthly_revenue, monthly_expenses, assumptions, created_by) VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (business_id, period) DO NOTHING RETURNING id`, [bid, p.period, p.revenue, p.expenses, p.notes || null, actor]);
+        if (ins.rows.length) created.projections++;
+        else skip('Projected figures are already recorded for this month');
       }
 
       await q.query('UPDATE submissions SET imported_at = now() WHERE id = ANY($1::uuid[])', [subs.map((s) => s.id)]);

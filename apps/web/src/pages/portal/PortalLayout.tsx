@@ -41,6 +41,7 @@ export function PortalLayout() {
       context={b?.business_name}
       account={{ name: b?.client_name ?? 'Your account', detail: b?.business_name ?? '' }}
       sections={[{ items: NAV }]}
+      search={NAV.map((i) => ({ to: i.to, label: i.label, hint: 'Page' }))}
       notice={paused && b ? <PausedNotice workspace={b.workspace_status} licence={b.licence_status} starts={b.licence_starts_on} expires={b.licence_expires_on} /> : undefined}
       onSignOut={signOut}
     >

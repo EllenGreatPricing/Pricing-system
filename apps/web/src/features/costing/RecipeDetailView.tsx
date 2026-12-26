@@ -513,7 +513,7 @@ function PriceComparison({ a, evaluated }: { a: NonNullable<Pricing['price_asses
     ['Price', (x) => <strong>{naira(x.price)}</strong>],
     ['Overhead', (x) => naira(x.overhead)],
     ['Total cost', (x) => naira(x.totalCost)],
-    ['Profit', (x) => (x.profit.startsWith('-') ? <span style={{ color: 'var(--bad)' }}>−{naira(x.profit.slice(1))}</span> : naira(x.profit))],
+    ['Profit', (x) => (x.profit.startsWith('-') ? <span style={{ color: 'var(--loss)' }}>−{naira(x.profit.slice(1))}</span> : naira(x.profit))],
     ['Margin', (x) => pct(x.marginPct)],
     ['Food cost', (x) => pct(x.foodCostPct)],
     ['Packaging cost', (x) => pct(x.packagingCostPct)],

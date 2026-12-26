@@ -1,10 +1,11 @@
 import { useState, type FormEvent, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Bell, History, Inbox, Settings, ShieldCheck, Users } from 'lucide-react';
 import { api } from '../../lib/api';
 import { date } from '../../lib/format';
 import { can, useMe, type StaffMe } from '../../lib/scope';
-import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, PageBand, Panel, Status, Textarea, useToast } from '../../components/ui';
+import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, ModuleCards, PageBand, Panel, Status, Textarea, useToast, type Module } from '../../components/ui';
 import { businessesKey, useBusinesses } from './StaffLayout';
 import { errorMessage } from '../../lib/api';
 
@@ -23,12 +24,24 @@ export function Businesses() {
   // The band counts every business, whatever is typed in the search box.
   const all = useBusinesses('');
   const mayCreate = me.data ? can.editBusiness(me.data) : false;
+  // The same places the rail offers, by the same rights (StaffLayout), as cards to start from.
+  const m = me.data;
+  const modules: Module[] = m ? [
+    ...(can.has(m, 'requests.view') ? [{ to: '/staff/requests', label: 'Requests', text: 'Food costing requests from the website', icon: Inbox, tone: 'blue' as const }] : []),
+    ...(can.manageTeam(m) ? [{ to: '/staff/team', label: 'Team', text: 'Staff accounts and what each person does', icon: Users, tone: 'green' as const }] : []),
+    ...(can.superAdmin(m) ? [{ to: '/staff/roles', label: 'User access and permissions', text: 'What each role may see and change', icon: ShieldCheck, tone: 'purple' as const }] : []),
+    { to: '/staff/notifications', label: 'Notifications', text: 'What has happened and needs you', icon: Bell, tone: 'orange' as const },
+    ...(can.has(m, 'audit.view') ? [{ to: '/staff/audit', label: 'Activity log', text: 'Who changed what, and when', icon: History, tone: 'teal' as const }] : []),
+    ...(can.superAdmin(m) ? [{ to: '/staff/settings', label: 'Settings', text: 'Business IDs, currency and system defaults', icon: Settings, tone: 'indigo' as const }] : []),
+  ] : [];
+  const firstName = m?.full_name.trim().split(/\s+/)[0];
+  const assigned = m?.role === 'consultant' ? 'The businesses assigned to you.' : 'Every client business you can work on.';
 
   return (
     <div className="stack">
       <PageBand
-        title="Businesses"
-        sub={me.data?.role === 'consultant' ? 'The businesses assigned to you.' : 'Every client business you can work on.'}
+        title={firstName ? `Welcome, ${firstName}!` : 'Businesses'}
+        sub={modules.length > 1 ? 'Select a module to get started, or open a business below.' : assigned}
         actions={mayCreate && <Button onClick={() => setCreating(true)}>Add business</Button>}
         evenFigures
         figures={
@@ -45,6 +58,16 @@ export function Businesses() {
             : undefined
         }
       />
+
+      {modules.length > 1 && (
+        <>
+          <ModuleCards items={modules} />
+          <div style={{ marginTop: 12 }}>
+            <h2>Businesses</h2>
+            <p className="muted">{assigned}</p>
+          </div>
+        </>
+      )}
 
       <Panel
         title={<Input type="search" placeholder="Search by business, client or Business ID" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 360 }} aria-label="Search businesses" />}

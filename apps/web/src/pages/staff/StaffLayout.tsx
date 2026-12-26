@@ -7,7 +7,7 @@ import { api, endSession, useSessionKind } from '../../lib/api';
 import { roleLabel } from '../../lib/format';
 import { can, useMe, type StaffMe } from '../../lib/scope';
 import { ErrorBanner, Loading } from '../../components/ui';
-import { AppShell, type NavSection } from '../../components/AppShell';
+import { AppShell, type NavSection, type SearchItem } from '../../components/AppShell';
 
 export type BusinessRow = {
   id: string;
@@ -79,6 +79,11 @@ export function StaffLayout() {
       items: list.data.items.slice(0, 10).map((b) => ({ to: `/staff/businesses/${b.id}`, label: b.business_name })),
     });
   }
+  // The top-bar search looks through the pages this person can open and the businesses they can see.
+  const search: SearchItem[] = [
+    ...sections[0]!.items.map((i) => ({ to: i.to, label: i.label.replace(/ \(\d+\)$/, ''), hint: 'Page' })),
+    ...(list.data?.items ?? []).map((b) => ({ to: `/staff/businesses/${b.id}`, label: b.business_name, hint: [b.business_code, b.client_name].filter(Boolean).join(' · ') })),
+  ];
   const current = businessId ? list.data?.items.find((b) => b.id === businessId)?.business_name : undefined;
 
   return (
@@ -88,6 +93,9 @@ export function StaffLayout() {
       context={current}
       account={{ name: me.data.full_name, detail: roleLabel(me.data.role) }}
       sections={sections}
+      search={search}
+      searchLabel="Search businesses and pages"
+      alerts={{ to: '/staff/notifications', unread: unread.data ?? 0 }}
       onSignOut={signOut}
     >
       <Outlet />

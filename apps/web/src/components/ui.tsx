@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation } from 'react-router';
-import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { errorMessage } from '../lib/api';
 import { humanize } from '../lib/format';
 
@@ -204,6 +204,26 @@ export function Figures({ items, nowrap }: { items: { label: string; value: Reac
   );
 }
 
+// ── Module cards ──────────────────────────────────────────────────────
+export type ModuleTone = 'blue' | 'green' | 'purple' | 'orange' | 'teal' | 'indigo' | 'rose' | 'slate';
+export type Module = { to: string; label: string; text: string; icon: ComponentType<{ 'aria-hidden'?: boolean }>; tone: ModuleTone };
+
+/** A grid of tinted cards, one per place to go: an icon disc, the name, a line about it and an arrow. */
+export function ModuleCards({ items, label = 'Modules' }: { items: Module[]; label?: string }) {
+  return (
+    <nav className="modules" aria-label={label}>
+      {items.map(({ to, label, text, icon: Icon, tone }) => (
+        <Link key={to} to={to} className={`module ${tone}`}>
+          <span className="module-icon"><Icon aria-hidden /></span>
+          <strong>{label}</strong>
+          <span className="module-text">{text}</span>
+          <span className="module-go" aria-hidden="true"><ArrowRight aria-hidden /></span>
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 // ── Page band ─────────────────────────────────────────────────────────
 export type BandFigure = { label: string; value: ReactNode; note?: ReactNode; tone?: 'loss' };
 type BandContent = {
@@ -256,7 +276,7 @@ function BandBody({ title, loss, sub, back, badges, actions, figures, evenFigure
   );
 }
 
-/** The forest band that opens every page: title, status, actions and the headline figures. */
+/** The head that opens every page: title, status, actions and the headline figures. */
 export function PageBand({ tabs, slotRef, ...content }: BandContent & { tabs?: { to: string; label: string; end?: boolean }[]; slotRef?: (el: HTMLElement | null) => void }) {
   return (
     <header className="band">

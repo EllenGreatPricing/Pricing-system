@@ -1,16 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ChevronRight } from 'lucide-react';
+import { BookOpenCheck, ChefHat, ChevronRight, FileText, FolderOpen, ShoppingBasket } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
 import { useMe, type ClientMe } from '../../lib/scope';
 import { date, humanize, monthLabel, naira } from '../../lib/format';
 import { reportTypeLabel } from '../../lib/reports';
 import { MiniBar } from '../../components/PriceBar';
-import { Banner, Button, Empty, ErrorBanner, Loading, PageBand, Panel, Status, type BandFigure, Select } from '../../components/ui';
+import { Banner, Button, Empty, ErrorBanner, Loading, ModuleCards, PageBand, Panel, Status, type BandFigure, type Module, Select } from '../../components/ui';
 
 export type MyReport = { id: string; series_id: string; type: string; title: string; period: string | null; version_no: number; released_at: string; latest: boolean };
 type ExportJob = { id: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string | null; url: string | null; files?: { table: string; rows: number; url: string }[] | null };
+
+/** The places an owner works in, as cards. The icons match the rail (PortalLayout). */
+const MODULES: Module[] = [
+  { to: '/portal/recipes', label: 'Dishes and prices', text: 'What each dish costs and what it should sell for', icon: ChefHat, tone: 'orange' },
+  { to: '/portal/ingredients', label: 'Ingredients', text: 'Update prices from your latest purchases', icon: ShoppingBasket, tone: 'purple' },
+  { to: '/portal/sales', label: 'Monthly sales', text: 'Add them so we can see what earns the most', icon: BookOpenCheck, tone: 'green' },
+  { to: '/portal/reports', label: 'Reports', text: 'Costing reports from your consultant', icon: FileText, tone: 'indigo' },
+  { to: '/portal/documents', label: 'Documents', text: 'Files you and your consultant have shared', icon: FolderOpen, tone: 'blue' },
+];
 
 export function PortalHome() {
   const me = useMe<ClientMe>();
@@ -44,8 +53,10 @@ export function PortalHome() {
           figures={figures}
         />
       ) : (
-        <PageBand title={b.business_name} sub="What each dish costs, what to charge, and what makes money." />
+        <PageBand title={`Welcome, ${b.client_name.trim().split(/\s+/)[0]}!`} sub={`${b.business_name}. Select a module to get started.`} />
       )}
+
+      <ModuleCards items={MODULES} />
 
       <Verdicts dishes={dishes} />
 
@@ -61,17 +72,6 @@ export function PortalHome() {
             <ReportList items={reports.data.items.slice(0, 5)} />
           )}
         </Panel>
-
-        <Panel title="Work on your numbers" flush>
-          <div className="list-rows">
-            <Link to="/portal/recipes" className="list-row"><span className="list-main"><strong>Dishes and prices</strong><span>What each dish costs and what it should sell for</span></span><ChevronRight aria-hidden /></Link>
-            <Link to="/portal/ingredients" className="list-row"><span className="list-main"><strong>Ingredient prices</strong><span>Update them from your latest purchases</span></span><ChevronRight aria-hidden /></Link>
-            <Link to="/portal/sales" className="list-row"><span className="list-main"><strong>Monthly sales</strong><span>Add them so we can see what earns the most</span></span><ChevronRight aria-hidden /></Link>
-          </div>
-        </Panel>
-      </div>
-
-      <div className="grid-2">
         <Panel title="Your account">
           <dl className="kv">
             <dt>Workspace</dt><dd><Status value={b.workspace_status} /></dd>

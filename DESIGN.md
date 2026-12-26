@@ -2,39 +2,39 @@
 name: Ellen Great Food Costing
 description: Costing and menu pricing console for Ellen Great Consulting's client food businesses.
 colors:
-  forest-950: "#052814"
-  forest-900: "#08361d"
-  forest-800: "#0b4425"
-  forest-700: "#0f5a30"
-  forest-600: "#15803d"
-  forest-400: "#86c79b"
+  forest-950: "#1b251f"
+  forest-900: "#2f4136"
+  forest-800: "#38503f"
+  forest-700: "#445c4b"
+  forest-600: "#587260"
+  forest-400: "#9cae99"
   ground: "#f8fafb"
   paper: "#ffffff"
   white: "#ffffff"
   cream: "#ffffff"
-  action: "#15803d"
-  action-deep: "#116632"
+  action: "#445c4b"
+  action-deep: "#2f4136"
   on-action: "#ffffff"
-  scrim: "color-mix(in srgb, #0f1b33 46%, transparent)"
-  shadow-ink: "color-mix(in srgb, #0f1b33 14%, transparent)"
-  shadow-ink-soft: "color-mix(in srgb, #0f1b33 6%, transparent)"
+  scrim: "color-mix(in srgb, #1b251f 46%, transparent)"
+  shadow-ink: "color-mix(in srgb, #1b251f 14%, transparent)"
+  shadow-ink-soft: "color-mix(in srgb, #1b251f 6%, transparent)"
   surface: "#ffffff"
-  surface-2: "color-mix(in srgb, #0f1b33 4%, transparent)"
-  surface-3: "color-mix(in srgb, #0f1b33 8%, transparent)"
-  line: "color-mix(in srgb, #0f1b33 11%, transparent)"
-  line-strong: "color-mix(in srgb, #0f1b33 22%, transparent)"
-  line-hover: "color-mix(in srgb, #0f1b33 40%, transparent)"
-  ink: "#0f1b33"
-  ink-2: "#364258"
-  ink-3: "#56617a"
-  link: "#116632"
-  on-forest: "#ffffff"
-  on-forest-2: "#d5e6da"
-  on-forest-3: "#a7c6b1"
-  forest-wash: "color-mix(in srgb, #ffffff 8%, transparent)"
-  forest-wash-strong: "color-mix(in srgb, #ffffff 14%, transparent)"
-  forest-rule: "color-mix(in srgb, #ffffff 22%, transparent)"
-  forest-well: "color-mix(in srgb, #052814 46%, transparent)"
+  surface-2: "color-mix(in srgb, #1b251f 4%, transparent)"
+  surface-3: "color-mix(in srgb, #1b251f 8%, transparent)"
+  line: "color-mix(in srgb, #1b251f 11%, transparent)"
+  line-strong: "color-mix(in srgb, #1b251f 22%, transparent)"
+  line-hover: "color-mix(in srgb, #1b251f 40%, transparent)"
+  ink: "#1b251f"
+  ink-2: "#36413a"
+  ink-3: "#434f47"
+  link: "#38503f"
+  on-forest: "#f7f5ee"
+  on-forest-2: "#d3dfd0"
+  on-forest-3: "#b7c8b5"
+  forest-wash: "color-mix(in srgb, #f7f5ee 8%, transparent)"
+  forest-wash-strong: "color-mix(in srgb, #f7f5ee 14%, transparent)"
+  forest-rule: "color-mix(in srgb, #f7f5ee 22%, transparent)"
+  forest-well: "color-mix(in srgb, #1b251f 46%, transparent)"
   profit: "#39704a"
   loss: "#9f1239"
   loss-wash: "#fbe9ec"
@@ -54,22 +54,22 @@ colors:
   ok-text: "#234a2f"
   alert: "#dc2626"
   flash: "color-mix(in srgb, #d2b26a 50%, transparent)"
-  focus: "#0f1b33"
-  focus-halo: "color-mix(in srgb, #15803d 22%, transparent)"
+  focus: "#1b251f"
+  focus-halo: "color-mix(in srgb, #587260 22%, transparent)"
   slate: "#58645d"
   gold: "#d2b26a"
   on-gold: "#2b2205"
   on-series: "#ffffff"
   tile-blue: "#2f6fde"
   tile-blue-wash: "#e4ecff"
-  tile-green: "#15803d"
-  tile-green-wash: "#def5e8"
+  tile-green: "#39704a"
+  tile-green-wash: "#e4efe2"
   tile-purple: "#7c3aad"
   tile-purple-wash: "#efe5fb"
   tile-orange: "#d97706"
   tile-orange-wash: "#fdecd0"
-  tile-teal: "#0f8a6c"
-  tile-teal-wash: "#dbf5ee"
+  tile-teal: "#587260"
+  tile-teal-wash: "#d6dfce"
   tile-indigo: "#3b4a9c"
   tile-indigo-wash: "#e5e8fb"
   tile-rose: "#be3455"
@@ -226,7 +226,7 @@ components:
 
 **Creative North Star: "Forest and White"**
 
-A full-height forest-green rail holds the navigation. Beside it, a white top bar carries the search, the alerts bell and the account, and white sheets sit on a near-white ground. Home pages open with a welcome and a grid of softly tinted module cards, each with a coloured icon disc and an arrow. Working pages stay quiet: white sheets, account-ruled tables, and green for the primary action and the current page.
+A full-height sage-green rail holds the navigation. Beside it, a white top bar carries the search, the alerts bell and the account, and white sheets sit on a near-white ground. Home pages open with a welcome and a grid of softly tinted module cards, each with a coloured icon disc and an arrow. Working pages stay quiet: white sheets, account-ruled tables, and green for the primary action and the current page.
 
 The type did not change with this theme: Newsreader for titles, Hanken Grotesk for everything else, at the same fixed sizes. The EG monogram is Ellen Great's own and is unchanged. The stylesheet (`apps/web/src/styles.css`) is the single source of these values.
 
@@ -234,10 +234,10 @@ The signature is the price statement: a build-up bar with the same figures benea
 
 ## Colors
 
-- **Forest** (forest-950 to forest-600): the rail, the phone top bar and dock, the sign-in panel, toasts and pressed options. The rail runs from forest-800 at the top to forest-950 at the foot.
-- **Action green** (action, action-deep on hover): primary buttons, the current tab underline and the caret. The current page in the rail is a brighter green block.
+- **Forest** (forest-950 to forest-600): the rail, the phone top bar and dock, the sign-in panel, toasts and pressed options. These are the original sage greens. The rail runs from forest-800 at the top to forest-900 at the foot.
+- **Action green** (action, action-deep on hover): primary buttons, the current tab underline and the caret. The current page in the rail is a lighter sage block (forest-600).
 - **Ground and paper**: a near-white page ground (ground) under white sheets (paper).
-- **Ink** (ink, ink-2, ink-3): navy text in three strengths, all passing 4.5:1 on white and on the ground.
+- **Ink** (ink, ink-2, ink-3): deep sage text in three strengths, the original text colours, all passing 4.5:1 on white and on the ground.
 - **Tiles** (tile-*): a disc colour and a wash for each module card. Tiles are for module cards only and carry no meaning. The icon matches the rail's icon for the same page.
 - **Meaning**: loss carmine, warning brown, info blue and OK green, each with a wash, a border and a text colour. Alert red is the unread count on the bell only.
 
@@ -292,7 +292,7 @@ Spacing sits on a 4px scale. Content stacks in 16px gaps; sheets have 20px paddi
 
 ## Elevation & Depth
 
-Surfaces are solid; nothing is frosted. Sheets have a hairline border and the soft Pane shadow. Dialogs, dropdowns, the account menu, the dock and toasts use the deeper Overlay shadow. Primary buttons carry a green Action shadow. A figures strip inside a sheet is a ruled strip, never a sheet within a sheet.
+Surfaces are solid; nothing is frosted. Sheets have a hairline border and the soft Pane shadow. Dialogs, dropdowns, the account menu, the dock and toasts use the deeper Overlay shadow. Primary buttons carry a sage Action shadow. A figures strip inside a sheet is a ruled strip, never a sheet within a sheet.
 
 ## Shapes
 

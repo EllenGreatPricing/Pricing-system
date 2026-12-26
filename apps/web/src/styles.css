@@ -6,13 +6,13 @@
    Type is unchanged from the earlier theme: Newsreader for titles, Hanken Grotesk for the rest. */
 
 :root {
-  /* Forest, the brand colour: the rail, the sign-in panel, pressed options */
-  --forest-950: #052814;
-  --forest-900: #08361d;
-  --forest-800: #0b4425;
-  --forest-700: #0f5a30;
-  --forest-600: #15803d;
-  --forest-400: #86c79b;
+  /* The original sage greens, the brand colour: the rail, the sign-in panel, pressed options */
+  --forest-950: #1b251f;
+  --forest-900: #2f4136;
+  --forest-800: #38503f;
+  --forest-700: #445c4b;
+  --forest-600: #587260;
+  --forest-400: #9cae99;
   --ground: #f8fafb;
 
   /* White */
@@ -21,13 +21,13 @@
   --cream: #ffffff; /* the EG mark on forest */
 
   /* Action: primary buttons, the current tab, the current page in the rail */
-  --action: #15803d;
-  --action-deep: #116632;
+  --action: #445c4b;
+  --action-deep: #2f4136;
   --on-action: #ffffff;
 
   /* Sheets and overlays */
-  --rail-fill: linear-gradient(180deg, var(--forest-800) 0%, var(--forest-900) 38%, var(--forest-950) 100%);
-  --rail-current: linear-gradient(180deg, #17803f, #126b35);
+  --rail-fill: linear-gradient(180deg, var(--forest-800), var(--forest-900));
+  --rail-current: var(--forest-600);
   --scrim: color-mix(in srgb, var(--ink) 46%, transparent);
   --shadow-ink: color-mix(in srgb, var(--ink) 14%, transparent);
   --shadow-ink-soft: color-mix(in srgb, var(--ink) 6%, transparent);
@@ -45,13 +45,13 @@
   --line-hover: color-mix(in srgb, var(--ink) 40%, transparent);
 
   /* Text */
-  --ink: #0f1b33;
-  --ink-2: #364258;
-  --ink-3: #56617a;
-  --link: #116632;
-  --on-forest: #ffffff;
-  --on-forest-2: #d5e6da;
-  --on-forest-3: #a7c6b1;
+  --ink: #1b251f;
+  --ink-2: #36413a;
+  --ink-3: #434f47;
+  --link: #38503f;
+  --on-forest: #f7f5ee;
+  --on-forest-2: #d3dfd0;
+  --on-forest-3: #b7c8b5;
   --forest-wash: color-mix(in srgb, var(--on-forest) 8%, transparent);
   --forest-wash-strong: color-mix(in srgb, var(--on-forest) 14%, transparent);
   --forest-rule: color-mix(in srgb, var(--on-forest) 22%, transparent);
@@ -77,7 +77,7 @@
   --ok-text: #234a2f;
   --alert: #dc2626; /* the unread count on the bell */
   --flash: color-mix(in srgb, var(--gold) 50%, transparent);
-  --focus: #0f1b33;
+  --focus: #1b251f;
   --focus-halo: color-mix(in srgb, var(--forest-600) 22%, transparent);
 
   /* Price build-up series */
@@ -88,10 +88,10 @@
 
   /* Module cards: a wash, and the colour of the icon disc. White on each disc passes 3:1. */
   --tile-blue: #2f6fde;      --tile-blue-wash: #e4ecff;
-  --tile-green: #15803d;     --tile-green-wash: #def5e8;
+  --tile-green: #39704a;     --tile-green-wash: #e4efe2;
   --tile-purple: #7c3aad;    --tile-purple-wash: #efe5fb;
   --tile-orange: #d97706;    --tile-orange-wash: #fdecd0;
-  --tile-teal: #0f8a6c;      --tile-teal-wash: #dbf5ee;
+  --tile-teal: #587260;      --tile-teal-wash: #d6dfce;
   --tile-indigo: #3b4a9c;    --tile-indigo-wash: #e5e8fb;
   --tile-rose: #be3455;      --tile-rose-wash: #fde5eb;
   --tile-slate: #475569;     --tile-slate-wash: #e9eef4;
@@ -126,7 +126,7 @@
   --tabbar: 60px;
   --px: 32px;
   --control: 38px;
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2356617a' stroke-width='1.6' viewBox='0 0 16 16'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23434f47' stroke-width='1.6' viewBox='0 0 16 16'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
   /* A leaf and a long arc, drawn faintly at the foot of the rail. */
   --rail-leaf: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='248' height='260' viewBox='0 0 248 260' fill='none'%3E%3Cpath d='M-6 150C-2 96 28 62 82 54c2 54-26 92-88 96Z' fill='%23fff' fill-opacity='.07'/%3E%3Cpath d='M-6 150C22 118 48 88 82 54' stroke='%23fff' stroke-opacity='.1' stroke-width='1.5'/%3E%3Cpath d='M-20 226C60 150 170 150 268 250' stroke='%23fff' stroke-opacity='.08' stroke-width='1.5'/%3E%3C/svg%3E");
 }

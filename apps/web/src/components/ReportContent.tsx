@@ -1,4 +1,4 @@
-import { date, dateTime, humanize, monthLabel, naira, pct, plain, rateAsPct } from '../lib/format';
+import { counted, date, dateTime, humanize, monthLabel, naira, pct, plain, rateAsPct } from '../lib/format';
 import { costingSections, reportTypeLabel, type CostingSections } from '../lib/reports';
 import { Banner, Status } from './ui';
 import { PriceBar } from './PriceBar';
@@ -12,6 +12,8 @@ type Recipe = {
   expected_output: string;
   expected_saleable_output: string;
   output_unit: string | null;
+  /** What the production output is measured in. Reports frozen earlier have only output_unit, for both. */
+  production_unit?: string | null;
   portion_size: string | null;
   version_no: number;
   ingredient_cost: string | null;
@@ -392,6 +394,7 @@ function CompetitorBlock({ c }: { c: NonNullable<Recipe['competitors']> }) {
 
 function RecipeSection({ r, sec }: { r: Recipe; sec: CostingSections }) {
   const unit = r.output_unit ?? 'unit';
+  const made = r.production_unit ?? unit;
   const priced = sec.pricing || sec.profitability;
   return (
     <section className="panel report-recipe" id={`recipe-${r.id}`}>
@@ -399,7 +402,7 @@ function RecipeSection({ r, sec }: { r: Recipe; sec: CostingSections }) {
         <div>
           <h3>{r.name}</h3>
           <p className="muted small">
-            {[r.category, r.portion_size && `Portion ${r.portion_size}`, `Makes ${plain(r.expected_output)} ${String(r.expected_output).replace(/\.0+$/, "") === "1" || unit.endsWith("s") ? unit : unit + "s"}, ${plain(r.expected_saleable_output)} saleable`].filter(Boolean).join('. ')}
+            {[r.category, r.portion_size && `Portion ${r.portion_size}`, `Makes ${counted(r.expected_output, made)}, ${made === unit ? plain(r.expected_saleable_output) : counted(r.expected_saleable_output, unit)} saleable`].filter(Boolean).join('. ')}
           </p>
         </div>
         <div className="row">
@@ -467,7 +470,7 @@ function RecipeSection({ r, sec }: { r: Recipe; sec: CostingSections }) {
               <dt>Direct labour</dt><dd>{naira(r.labour_cost)}</dd>
               <dt>Other direct costs</dt><dd>{naira(r.other_cost)}</dd>
               <dt>Batch direct cost</dt><dd>{naira(r.batch_direct_cost)}</dd>
-              <dt>Expected output</dt><dd>{plain(r.expected_output)} {unit}</dd>
+              <dt>Expected output</dt><dd>{plain(r.expected_output)} {made}</dd>
               <dt>Expected saleable output</dt><dd>{plain(r.expected_saleable_output)} {unit}</dd>
               <dt>Direct cost per saleable unit</dt><dd>{naira(r.direct_cost_per_unit)}</dd>
             </dl>

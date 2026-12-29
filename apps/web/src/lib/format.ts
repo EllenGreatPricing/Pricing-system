@@ -81,6 +81,12 @@ export function naira(v: string | number | null | undefined, dp = 2): string {
   return `${neg ? '−' : ''}${currencySymbol}${group(i!)}${f ? '.' + f : ''}`;
 }
 
+/** A cost per unit: two decimals, and more only where they say something (₦2,600.00, ₦0.875, ₦0.0026). */
+export function unitCost(v: string | number | null | undefined): string {
+  const small = /^-?0\.00/.test(roundStr(v, 6) ?? '');
+  return naira(v, small ? 6 : 4).replace(/(\.\d\d\d*?)0+$/, '$1');
+}
+
 export function plain(v: string | number | null | undefined, dp = 2): string {
   const r = roundStr(v, dp);
   if (r === null) return '—';
@@ -225,3 +231,12 @@ export const unitLabel = (u: string | null | undefined) => (!u ? '' : /^(l|litre
 /** The names people see for the internal roles. The Operator role is stored as 'consultant'. */
 const ROLE_LABELS: Record<string, string> = { super_admin: 'Super Admin', admin: 'Admin', consultant: 'Operator' };
 export const roleLabel = (role: string | null | undefined) => (role ? ROLE_LABELS[role] ?? humanize(role) : '—');
+
+const MEASURE_UNIT = /^(kg|g|mg|l|ml|cl|oz|lb|tsp|tbsp)$/i;
+/** A quantity with its unit, in the plural where it is a count: "20 kg", "38 portions", "1 plate". */
+export function counted(qty: string | null | undefined, unit: string | null | undefined, dp = 3): string {
+  if (qty === null || qty === undefined) return '—';
+  if (!unit) return plain(qty, dp);
+  const same = MEASURE_UNIT.test(unit) || Number(qty) === 1 || unit.endsWith('s');
+  return `${plain(qty, dp)} ${same ? unitLabel(unit) : unit.endsWith('ch') || unit.endsWith('x') ? `${unit}es` : `${unit}s`}`;
+}

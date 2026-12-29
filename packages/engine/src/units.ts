@@ -65,30 +65,47 @@ export function validateCustomUnit(custom: CustomUnit): Result<true> {
   });
 }
 
-/** A built-in unit, or the ingredient's own unit resolved to its content. `times` is how many of `def` one `unit` holds. */
-function lookup(unit: string, field: string, custom?: CustomUnit | null): { def: { dim: Dimension; toBase: string }; times: Dec } {
+/**
+ * The units that belong to one ingredient. Several when it is packed in levels: 1 carton = 20 l
+ * and 1 container = 5 l. An entry named "pc" says what one piece weighs or holds (1 pc = 50 g):
+ * the only way a count is ever turned into a weight or a volume.
+ */
+export type OwnUnits = CustomUnit | readonly CustomUnit[] | null;
+const listOf = (own?: OwnUnits): readonly CustomUnit[] => (!own ? [] : Array.isArray(own) ? own : [own as CustomUnit]);
+
+type Side = { dim: Dimension; base: Dec };
+
+/** A built-in unit, or one of the ingredient's own units resolved to its content, in the dimension's base unit. */
+function lookup(unit: string, field: string, own?: OwnUnits): Side {
   const c = canonical(unit);
-  if (c) return { def: UNITS[c]!, times: new D(1) };
-  if (custom && typeof unit === 'string' && sameName(unit, custom.name)) {
+  if (c) return { dim: UNITS[c]!.dim, base: new D(UNITS[c]!.toBase) };
+  const custom = typeof unit === 'string' ? listOf(own).find((u) => sameName(unit, u.name)) : undefined;
+  if (custom) {
     const content = canonical(custom.unit);
     if (!content) abort('UNKNOWN_UNIT', `Unknown unit "${custom.unit}"`, field);
-    return { def: UNITS[content]!, times: num(custom.qty, 'customUnit.qty', { min: 'positive' }) };
+    return { dim: UNITS[content]!.dim, base: new D(UNITS[content]!.toBase).times(num(custom.qty, 'customUnit.qty', { min: 'positive' })) };
   }
   return abort('UNKNOWN_UNIT', `Unknown unit "${unit}"`, field);
 }
 
+/** A count as the weight or volume those pieces come to, where the ingredient says what one piece holds. */
+function throughPiece(side: Side, own?: OwnUnits): Side {
+  const piece = side.dim === 'count' ? listOf(own).find((u) => canonical(u.name) === 'pc') : undefined;
+  if (!piece) return side;
+  const one = lookup(piece.unit, 'piece');
+  return { dim: one.dim, base: side.base.times(num(piece.qty, 'piece.qty', { min: 'positive' })).times(one.base) };
+}
+
 /** Ratio (mul ÷ div) such that qty_in_from × mul ÷ div = qty_in_to. Kept as a pair so we multiply before dividing. */
-function factor(from: string, to: string, density?: Num, custom?: CustomUnit | null): { mul: Dec; div: Dec } {
-  const fl = lookup(from, 'from', custom);
-  const tl = lookup(to, 'to', custom);
-  const f = fl.def;
-  const t = tl.def;
-  const fromBase = new D(f.toBase).times(fl.times);
-  const toBase = new D(t.toBase).times(tl.times);
-  if (f.dim === t.dim) return { mul: fromBase, div: toBase };
-  const massVolume = (a: Dimension, b: Dimension) =>
-    (a === 'weight' && b === 'volume') || (a === 'volume' && b === 'weight');
-  if (!massVolume(f.dim, t.dim)) {
+function factor(from: string, to: string, density?: Num, own?: OwnUnits): { mul: Dec; div: Dec } {
+  let f = lookup(from, 'from', own);
+  let t = lookup(to, 'to', own);
+  if (f.dim !== t.dim) {
+    f = throughPiece(f, own);
+    t = throughPiece(t, own);
+  }
+  if (f.dim === t.dim) return { mul: f.base, div: t.base };
+  if (f.dim === 'count' || t.dim === 'count') {
     abort('INCOMPATIBLE_UNITS', `Cannot convert ${f.dim} (${from}) to ${t.dim} (${to})`);
   }
   if (density === undefined || density === null) {
@@ -96,24 +113,22 @@ function factor(from: string, to: string, density?: Num, custom?: CustomUnit | n
   }
   const rho = num(density, 'density', { min: 'positive' });
   // weight(g) = volume(ml) × rho
-  return f.dim === 'volume'
-    ? { mul: fromBase.times(rho), div: toBase }
-    : { mul: fromBase, div: rho.times(toBase) };
+  return f.dim === 'volume' ? { mul: f.base.times(rho), div: t.base } : { mul: f.base, div: rho.times(t.base) };
 }
 
-export function convertUnit(qty: Num, from: string, to: string, densityGPerMl?: Num, custom?: CustomUnit | null): Result<Dec> {
+export function convertUnit(qty: Num, from: string, to: string, densityGPerMl?: Num, own?: OwnUnits): Result<Dec> {
   return guard(() => {
     const q = num(qty, 'qty');
-    const f = factor(from, to, densityGPerMl, custom);
+    const f = factor(from, to, densityGPerMl, own);
     return ok(q.times(f.mul).div(f.div));
   });
 }
 
 /** Convert a cost per `from` unit into a cost per `to` unit (₦2,600 per L → ₦2.60 per ml). */
-export function convertUnitCost(costPerFromUnit: Num, from: string, to: string, densityGPerMl?: Num, custom?: CustomUnit | null): Result<Dec> {
+export function convertUnitCost(costPerFromUnit: Num, from: string, to: string, densityGPerMl?: Num, own?: OwnUnits): Result<Dec> {
   return guard(() => {
     const c = num(costPerFromUnit, 'cost', { min: 'zero' });
-    const f = factor(from, to, densityGPerMl, custom);
+    const f = factor(from, to, densityGPerMl, own);
     return ok(c.times(f.div).div(f.mul));
   });
 }

@@ -40,8 +40,10 @@ const PortalReports = lazy(() => import('./pages/portal/PortalReports').then((m)
 const PortalReportView = lazy(() => import('./pages/portal/PortalReportView').then((m) => ({ default: m.PortalReportView })));
 const PortalDocuments = lazy(() => import('./pages/portal/PortalDocuments').then((m) => ({ default: m.PortalDocuments })));
 const PortalSales = lazy(() => import('./pages/portal/PortalSales').then((m) => ({ default: m.PortalSales })));
+const IngredientDetailView = lazy(() => import('./features/costing/IngredientDetailView').then((m) => ({ default: m.IngredientDetailView })));
 const IngredientsView = lazy(() => import('./features/costing/IngredientsView').then((m) => ({ default: m.IngredientsView })));
 const RecipesView = lazy(() => import('./features/costing/RecipesView').then((m) => ({ default: m.RecipesView })));
+const RecipeCosting = lazy(() => import('./features/costing/RecipeCosting').then((m) => ({ default: m.RecipeCosting })));
 const RecipeDetailView = lazy(() => import('./features/costing/RecipeDetailView').then((m) => ({ default: m.RecipeDetailView })));
 const OverheadView = lazy(() => import('./features/costing/OverheadView').then((m) => ({ default: m.OverheadView })));
 const SalesView = lazy(() => import('./features/costing/SalesView').then((m) => ({ default: m.SalesView })));
@@ -185,7 +187,10 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteErr
           { index: true, element: <Overview />, handle: t('Overview') },
           { path: 'onboarding', element: <OnboardingReview />, handle: t('Onboarding') },
           { path: 'ingredients', element: <Staff view={(s) => <IngredientsView scope={s} />} />, handle: t('Ingredients') },
+          { path: 'ingredients/:ingredientId', element: <Staff view={(s, p) => <IngredientDetailView scope={s} ingredientId={p.ingredientId!} />} />, handle: t('Ingredient') },
           { path: 'recipes', element: <Staff view={(s) => <RecipesView scope={s} />} />, handle: t('Recipes & pricing') },
+          { path: 'recipes/new', element: <Staff view={(s) => <RecipeCosting scope={s} recipeId={null} />} />, handle: t('New recipe') },
+          { path: 'recipes/:recipeId/costing', element: <Staff view={(s, p) => <RecipeCosting key={p.recipeId} scope={s} recipeId={p.recipeId!} />} />, handle: t('Recipe costing') },
           { path: 'recipes/:recipeId', element: <Staff view={(s, p) => <RecipeDetailView scope={s} recipeId={p.recipeId!} />} />, handle: t('Recipe') },
           { path: 'overhead', element: <Staff view={(s) => <OverheadView scope={s} />} />, handle: t('Overhead') },
           { path: 'sales', element: <Staff view={(s) => <SalesView scope={s} />} />, handle: t('Sales') },
@@ -201,7 +206,9 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteErr
     children: [
       { index: true, element: <PortalHome />, handle: t('Home') },
       { path: 'ingredients', element: <Client title="Ingredients" sub="What you buy and what each unit costs. Update prices from your latest purchases." view={(s) => <IngredientsView scope={s} />} />, handle: t('Ingredients') },
+      { path: 'ingredients/:ingredientId', element: <Client view={(s, p) => <IngredientDetailView scope={s} ingredientId={p.ingredientId!} />} />, handle: t('Ingredient') },
       { path: 'recipes', element: <Client title="Dishes and prices" sub="What each dish costs and what it should sell for." view={(s) => <RecipesView scope={s} />} />, handle: t('Dishes and prices') },
+      { path: 'recipes/:recipeId/costing', element: <Client view={(s, p) => <RecipeCosting key={p.recipeId} scope={s} recipeId={p.recipeId!} />} />, handle: t('Dish costing') },
       { path: 'recipes/:recipeId', element: <Client view={(s, p) => <RecipeDetailView scope={s} recipeId={p.recipeId!} />} />, handle: t('Dish') },
       { path: 'sales', element: <PortalSales />, handle: t('Sales') },
       { path: 'documents', element: <PortalDocuments />, handle: t('Documents') },

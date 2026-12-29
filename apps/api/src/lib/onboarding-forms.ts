@@ -109,7 +109,7 @@ const CURRENCIES: Choice[] = [
   { value: 'KES', label: 'Kenyan Shilling (KES)' }, { value: 'CAD', label: 'Canadian Dollar (CAD)' },
   { value: 'AUD', label: 'Australian Dollar (AUD)' }, { value: OTHER, label: OTHER },
 ];
-const INGREDIENT_CATEGORIES = [
+export const INGREDIENT_CATEGORIES = [
   'Meat and Poultry', 'Fish and Seafood', 'Vegetables', 'Fruits', 'Grains and Cereals', 'Flour and Baking Ingredients',
   'Dairy and Eggs', 'Oils and Fats', 'Seasonings and Spices', 'Sauces and Condiments', 'Beverages', OTHER,
 ];
@@ -124,7 +124,7 @@ const PACKAGING_CATEGORIES = [
   'Foil Containers', 'Pizza Boxes', 'Sachets', 'Sealing Materials', OTHER,
 ];
 const PACKAGING_UNITS = ['Piece', 'Pack', 'Carton', 'Roll', 'Bag', 'Bundle', 'Box', OTHER];
-const PRODUCT_CATEGORIES = [
+export const PRODUCT_CATEGORIES = [
   'Main Meals', 'Rice Dishes', 'Soups and Stews', 'Pasta and Noodles', 'Snacks and Small Chops', 'Pastries and Baked Products',
   'Sandwiches and Wraps', 'Pizza', 'Burgers', 'Beverages', 'Desserts', OTHER,
 ];
@@ -751,9 +751,28 @@ export type RecipeLinePlan = { id: string; name: string; qty: string; unit: stri
 export type RecipePackagingPlan = { id: string; name: string; qty: string; per: 'product' | 'batch' };
 export type RecipeInput = {
   name: string; category: string | null; expectedOutput: string; expectedSaleableOutput: string; outputUnit: string; portionSize: string | null;
+  /** The batch as a size and a unit, and the portion as a measure, where the client's words give one. */
+  batchSize: string; batchUnit: string; portionQty: string | null; portionUnit: string | null;
   /** The current selling price of one unit of saleable output, or null when none was given. */
   currentPrice: string | null; notes: string;
 };
+
+const COUNT_WORDS: Record<string, string> = { a: '1', an: '1', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', ten: '10', half: '0.5' };
+const MEASURE = /^\s*(\d{1,9}(?:\.\d{1,6})?)\s*(kg|g|ml|cl|l)\b/i;
+/** "500g of rice" → 500 g. Only a weight or a volume at the start of the words is read. */
+export function measureIn(words: string): { qty: string; unit: string } | null {
+  const m = MEASURE.exec(words);
+  return m && Number(m[1]) > 0 ? { qty: m[1]!, unit: m[2]!.toLowerCase() } : null;
+}
+/** "5kg of dough" → 5 kg, "one pot" → 1 pot. Null when it does not open with a quantity. */
+export function batchIn(words: string): { qty: string; unit: string } | null {
+  const measured = measureIn(words);
+  if (measured) return measured;
+  const m = /^\s*(\d{1,9}(?:\.\d{1,6})?|[a-z]+)\s+([a-z][a-z -]*)/i.exec(words);
+  const qty = m && (/^\d/.test(m[1]!) ? m[1]! : COUNT_WORDS[m[1]!.toLowerCase()]);
+  const unit = m?.[2]!.replace(/\s+of\s.*$/i, '').trim().toLowerCase();
+  return qty && Number(qty) > 0 && unit && unit.length <= 30 ? { qty, unit } : null;
+}
 
 /**
  * One entry of the recipe list as a product record with its lines, or why it cannot become one.
@@ -797,6 +816,9 @@ export function planRecipe(row: Answers): { id: string; name: string; input?: Re
     attention.push(`Also sold as ${others.map((p) => `${p.option} at ${p.price}`).join(', ')}. These prices are kept in the product’s notes; a size with a different cost needs a product of its own.`);
   }
 
+  // The client's own words stay in the notes; without a size in them, the batch is what it produces.
+  const batch = batchIn(text(row.batchQty)) ?? { qty: output, unit: outputUnit };
+  const portion = measureIn(text(row.portionSize));
   const lines = rowsOf(row.ingredients).filter((l) => text(l.ingredient)).map((l) => {
     const label = chosen(l, 'unit');
     return { id: text(l.ingredientId), name: text(l.ingredient), qty: amount(l.qty) ?? '', unitLabel: label,
@@ -809,7 +831,8 @@ export function planRecipe(row: Answers): { id: string; name: string; input?: Re
     id, name, lines, packaging, attention,
     input: {
       name: name.slice(0, 200), category: chosen(row, 'category').slice(0, 100) || null, expectedOutput: output, expectedSaleableOutput: saleable, outputUnit,
-      portionSize: text(row.portionSize).slice(0, 100) || null, currentPrice, notes: notes.join(' ').slice(0, 2000),
+      portionSize: text(row.portionSize).slice(0, 100) || null, batchSize: batch.qty, batchUnit: batch.unit,
+      portionQty: portion?.qty ?? null, portionUnit: portion?.unit ?? null, currentPrice, notes: notes.join(' ').slice(0, 2000),
     },
   };
 }

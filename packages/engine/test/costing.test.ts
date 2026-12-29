@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  batchScaleFactor,
   costPerSaleableUnit,
   ingredientCost,
+  mostSaleable,
   scaleRecipe,
+  theoreticalPortions,
   totalDirectCost,
   usableUnitCost,
   yieldMetrics,
@@ -91,5 +94,30 @@ describe('totalDirectCost (spec 2.3)', () => {
       other: [],
     });
     expect(errCode(r)).toBe('DUPLICATE_LABOUR');
+  });
+});
+
+describe('batch size, output and portions (recipe costing, phase 2)', () => {
+  const rice = { qty: 20, unit: 'kg' };
+  it('scales up and down from the original batch size', () => {
+    expect(v(batchScaleFactor(10, 25)).toString()).toBe('2.5');
+    expect(v(batchScaleFactor(10, 4)).toString()).toBe('0.4');
+    expect(errCode(batchScaleFactor(0, 4))).toBe('DIVIDE_BY_ZERO');
+    expect(batchScaleFactor(10, 0).ok).toBe(false);
+  });
+  it('20 kg at 500 g a portion is 40 portions in theory', () => {
+    expect(v(theoreticalPortions(rice, { qty: 500, unit: 'g' })).toString()).toBe('40');
+    expect(errCode(theoreticalPortions(rice, { qty: 250, unit: 'ml' }))).toBe('INCOMPATIBLE_UNITS');
+    expect(theoreticalPortions(rice, { qty: 0, unit: 'g' }).ok).toBe(false);
+  });
+  it('knows the most a batch could sell, in the unit it is sold in', () => {
+    const most = (...a: Parameters<typeof mostSaleable>) => mostSaleable(...a)?.toString() ?? null;
+    expect(most(rice, 'portion', { qty: 500, unit: 'g' })).toBe('40');
+    expect(most(rice, 'g')).toBe('20000');
+    expect(most({ qty: 30, unit: 'piece' }, 'piece', { qty: 2, unit: 'pc' })).toBe('30');
+    expect(most({ qty: 5, unit: 'Trays' }, 'trays')).toBe('5');
+    // Nothing links trays to slices, or kilograms to plates without a portion size.
+    expect(most({ qty: 2, unit: 'tray' }, 'slice')).toBeNull();
+    expect(most(rice, 'plate')).toBeNull();
   });
 });

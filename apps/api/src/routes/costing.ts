@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, RouteHandlerMethod } from 'fastify';
-import { D, ENGINE_VERSION, type Dec, type ExpenseFrequency, competitorStats, convertUnit, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, scaleRecipe, unitDimension, validateCustomUnit } from '@egf/engine';
+import { D, ENGINE_VERSION, batchScaleFactor, type Dec, type ExpenseFrequency, competitorStats, costPerStandardUnit, monthlyEquivalent, overheadRecoveryRate, priceComparison, unitDimension, validateCustomUnit } from '@egf/engine';
 import type { AppDeps } from '../app';
 import { route as guardRoute, type Access } from '../guard';
 import type { ClientRight } from '../lib/rights';
@@ -11,8 +11,11 @@ import { parseCsv } from '../lib/csv';
 import { patchRow } from '../lib/rows';
 import { decimal, isoDate, nonNegative, paging, parse, period, positive, rowVersion, uuid } from '../lib/validate';
 import { expenseAppliesSql } from '../services/analysis';
-import { recalculate } from '../services/recalculate';
+import { costDirectItems, costLines, recalculate } from '../services/recalculate';
+import { costingSheet, outputProblem } from '../services/costing-sheet';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../errors';
+import { canMeasure, checkPiece, ownUnitsOf, packUnitsOf, purchaseColumns, purchaseFromPacks, recordCosting, sameUnit, tidyCategory, yieldTestFrom, type Purchase } from '../lib/ingredient-costing';
+import { PRODUCT_CATEGORIES } from '../lib/onboarding-forms';
 import { flagRatesFor, rateInputsDrifted } from '../services/overhead';
 import { labourCheck, looksLikeLabour, recipesWithLabour } from '../services/labour';
 
@@ -21,9 +24,8 @@ const unit = z.string().min(1).max(20).refine((u) => unitDimension(u) !== null, 
 /** A built-in unit or the ingredient's own pack unit; which one is checked against the ingredient. */
 const anyUnit = z.string().trim().min(1).max(20);
 const customUnitName = z.string().trim().regex(/^[A-Za-z][A-Za-z0-9 -]{0,19}$/, 'Use a short name such as tin, bag or carton');
-export const customUnitOf = (i: { custom_unit?: string | null; custom_unit_qty?: unknown; custom_unit_content?: string | null }) =>
+const customUnitOf = (i: { custom_unit?: string | null; custom_unit_qty?: unknown; custom_unit_content?: string | null }) =>
   i.custom_unit ? { name: i.custom_unit, qty: i.custom_unit_qty as string, unit: i.custom_unit_content as string } : null;
-const sameUnit = (a: string, b: string | null | undefined) => !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 const rate = decimal.refine((v) => Number(v) >= 0 && Number(v) < 1, 'Use a fraction between 0 and 1 (0.2 = 20%)');
 const isClient = (req: FastifyRequest) => req.actor.kind === 'client';
 /** Lists show live records; `?retired=true` shows the retired ones instead, for restoring. */
@@ -64,7 +66,7 @@ const COSTING_METHODS = ['standard', 'yield_adjusted', 'direct_usable'] as const
 const yieldPercent = decimal.refine((v) => Number(v) > 0 && Number(v) <= 100, 'Yield must be above 0 and no more than 100');
 const ingredientFields = {
   name: z.string().min(1).max(200),
-  category: z.string().max(100).nullable().optional(),
+  category: z.string().max(100).transform(tidyCategory).nullable().optional(),
   purchaseQty: nonNegative.nullable().optional(),
   purchaseUnit: anyUnit,
   // Spec 2.1.3: the ingredient's own pack unit (tin, bag, carton...) and what one of it holds.
@@ -78,7 +80,13 @@ const ingredientFields = {
   usableQty: positive.nullable().optional(),
   yieldPct: yieldPercent.nullable().optional(),
   yieldMethod: z.enum(['measured', 'estimated']).nullable().optional(),
+  // What one piece weighs or holds, for this ingredient only: nothing else turns a count into a weight.
+  pieceQty: positive.nullable().optional(),
+  pieceUnit: unit.nullable().optional(),
   densityGPerMl: positive.nullable().optional(),
+  // A weighed yield: usable out of original, in one unit.
+  yieldTest: z.object({ originalQty: positive, usableQty: positive, unit })
+    .refine((y) => new D(y.usableQty).lte(y.originalQty), { message: 'Usable quantity cannot exceed the original quantity', path: ['usableQty'] }).nullable().optional(),
   costingMethod: z.enum(COSTING_METHODS).optional(),
   priceDate: isoDate.nullable().optional(),
   supplier: z.string().max(200).nullable().optional(),
@@ -86,19 +94,28 @@ const ingredientFields = {
   // Onboarding: the client could not give a yield, so the team still has to decide one. Only ever cleared here.
   yieldReview: z.null().optional(),
 };
-const inferMethod = (r: { usable_qty?: unknown; yield_pct?: unknown }) =>
-  r.usable_qty !== null && r.usable_qty !== undefined ? 'direct_usable' : r.yield_pct !== null && r.yield_pct !== undefined ? 'yield_adjusted' : 'standard';
+const inferMethod = (r: { usable_qty?: unknown; yield_usable_qty?: unknown; yield_pct?: unknown }) =>
+  (r.usable_qty ?? r.yield_usable_qty ?? null) !== null ? 'direct_usable' : r.yield_pct !== null && r.yield_pct !== undefined ? 'yield_adjusted' : 'standard';
 const ingredientCreate = z.object(ingredientFields);
+/** The purchase as it was made: 1 carton holding 4 containers of 5 litres. Replaces the pack fields above. */
+const purchase = z.object({
+  qty: positive, unit: anyUnit, contains: z.array(z.object({ qty: positive, unit: anyUnit })).max(5).default([]),
+});
+const ingredientCreateByPurchase = ingredientCreate.omit({ purchaseQty: true, purchaseUnit: true, packCount: true, qtyPerPack: true }).extend({ purchase });
+const ingredientPatch = ingredientCreate.partial().extend({ purchase: purchase.optional(), rowVersion });
+const parseCreate = (body: unknown) => (body && typeof body === 'object' && 'purchase' in body ? parse(ingredientCreateByPurchase, body) : parse(ingredientCreate, body));
 const COLUMN: Record<string, string> = {
   name: 'name', category: 'category', purchaseQty: 'purchase_qty', purchaseUnit: 'purchase_unit', packCount: 'pack_count',
   qtyPerPack: 'qty_per_pack', standardUnit: 'standard_unit', price: 'price', usableQty: 'usable_qty', yieldPct: 'yield_pct',
   yieldMethod: 'yield_method', densityGPerMl: 'density_g_per_ml', costingMethod: 'costing_method', priceDate: 'price_date',
   supplier: 'supplier', notes: 'notes', yieldReview: 'yield_review',
-  customUnit: 'custom_unit', customUnitQty: 'custom_unit_qty', customUnitContent: 'custom_unit_content',
+  customUnit: 'custom_unit', customUnitQty: 'custom_unit_qty', customUnitContent: 'custom_unit_content', pieceQty: 'piece_qty', pieceUnit: 'piece_unit',
 };
+const INGREDIENT_COLUMNS = [...Object.values(COLUMN), 'bought_unit', 'pack_levels', 'yield_original_qty', 'yield_usable_qty', 'yield_unit'];
 
 /** Checks an ingredient's units as they will be stored: the pack unit is complete and usable, and every unit is known. */
-function checkIngredientUnits(i: { purchase_unit: string; standard_unit: string; custom_unit?: string | null; custom_unit_qty?: unknown; custom_unit_content?: string | null }) {
+function checkIngredientUnits(i: { purchase_unit: string; standard_unit: string; custom_unit?: string | null; custom_unit_qty?: unknown; custom_unit_content?: string | null; piece_qty?: unknown; piece_unit?: string | null }) {
+  checkPiece(i);
   const parts = [i.custom_unit, i.custom_unit_qty, i.custom_unit_content].filter((v) => v !== null && v !== undefined);
   if (parts.length !== 0 && parts.length !== 3) {
     throw badRequest('A pack unit needs a name, a quantity and a unit', { customUnit: 'Give the name, how much one holds, and the unit' });
@@ -117,83 +134,221 @@ const CLIENT_INGREDIENT_FIELDS = ['price', 'price_date', 'supplier', 'pack_count
 const toColumns = (o: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(o).filter(([k, v]) => COLUMN[k] && v !== undefined).map(([k, v]) => [COLUMN[k]!, v]));
 
-export async function insertIngredient(q: Queryable, businessId: string, actor: string | null, body: z.input<typeof ingredientCreate>) {
+type IngredientCreate = z.input<typeof ingredientCreate> | z.input<typeof ingredientCreateByPurchase>;
+type Recalculated = Awaited<ReturnType<typeof recalculate>>;
+
+/** The live ingredient already holding this name (spacing and capitals aside), if there is one. */
+async function sameNamed(q: Queryable, businessId: string, name: string, exceptId: string | null = null) {
+  return (await q.query<{ id: string; name: string }>(
+    `SELECT id, name FROM ingredients WHERE business_id = $1 AND archived_at IS NULL AND id IS DISTINCT FROM $3::uuid
+       AND regexp_replace(lower(trim(name)), '\\s+', ' ', 'g') = regexp_replace(lower(trim($2::text)), '\\s+', ' ', 'g') LIMIT 1`, [businessId, name, exceptId])).rows[0] ?? null;
+}
+const duplicateName = (d: { id: string; name: string }) => new AppError(409, 'DUPLICATE_NAME',
+  `${d.name} is already in this ingredient list. Update that record instead of adding a second one.`, { name: 'Already in the list' }, { ingredientId: d.id });
+
+/** Adds an ingredient, costs it, and opens its price history. */
+export async function insertIngredient(q: Queryable, businessId: string, actor: string | null, body: IngredientCreate): Promise<{ row: any; recalculated: Recalculated }> {
   const base = toColumns(body);
-  checkIngredientUnits({ purchase_unit: body.purchaseUnit, standard_unit: body.standardUnit, custom_unit: body.customUnit, custom_unit_qty: body.customUnitQty, custom_unit_content: body.customUnitContent });
-  const cols = { ...base, costing_method: body.costingMethod ?? inferMethod(base), business_id: businessId, created_by: actor };
+  Object.assign(base, 'purchase' in body && body.purchase ? purchaseColumns(body.purchase as Purchase) : purchaseFromPacks(base));
+  Object.assign(base, yieldColumns(body));
+  const costingMethod = body.costingMethod ?? (base.costing_method as string | undefined) ?? inferMethod(base);
+  const cols: Record<string, unknown> = { ...base, costing_method: costingMethod, business_id: businessId, created_by: actor };
+  checkIngredientUnits(cols as Parameters<typeof checkIngredientUnits>[0]);
   const keys = Object.keys(cols);
-  const row = (
-    await q.query(`INSERT INTO ingredients (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, Object.values(cols))
-  ).rows[0];
-  await q.query('INSERT INTO ingredient_prices (business_id, ingredient_id, price, effective_from, created_by) VALUES ($1, $2, $3, COALESCE($4::date, current_date), $5)', [
-    businessId, row.id, row.price, row.price_date, actor,
-  ]);
-  return row;
+  const id = (
+    await q.query<{ id: string }>(`INSERT INTO ingredients (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`,
+      Object.values(cols).map((v) => (Array.isArray(v) ? JSON.stringify(v) : v)))
+  ).rows[0]!.id;
+  const recalculated = await recalculate(q, businessId, { entity: 'ingredient', id });
+  await recordCosting(q, id, actor, body.priceDate ?? null);
+  return { row: (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0], recalculated };
 }
 
-export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
+/** A weighed yield as columns: usable out of original. Null clears one; leaving it out changes nothing. */
+function yieldColumns(body: { yieldTest?: { originalQty: unknown; usableQty: unknown; unit: string } | null; yieldMethod?: string | null }): Record<string, unknown> {
+  if (body.yieldTest === undefined) return {};
+  if (body.yieldTest === null) return { yield_original_qty: null, yield_usable_qty: null, yield_unit: null };
+  return {
+    yield_original_qty: body.yieldTest.originalQty, yield_usable_qty: body.yieldTest.usableQty, yield_unit: body.yieldTest.unit,
+    yield_method: body.yieldMethod ?? 'measured', costing_method: 'direct_usable', usable_qty: null, yield_pct: null, yield_review: null,
+  };
+}
+
+type IngredientPatch = z.infer<typeof ingredientPatch>;
+
+/** Changes an ingredient, recalculates every recipe that uses it, and adds to its price history. */
+async function updateIngredient(q: Queryable, req: FastifyRequest, id: string, body: IngredientPatch, today: string) {
+  const actor = req.auditActor().actorId;
+  const changes = toColumns(body);
+  const cur = (await q.query('SELECT * FROM ingredients WHERE id = $1 FOR UPDATE', [id])).rows[0];
+  if (!cur) throw notFound('Ingredient');
+  refuseRetired(cur);
+  if (isClient(req)) {
+    const blocked = Object.keys(changes).filter((c) => !CLIENT_INGREDIENT_FIELDS.includes(c));
+    if (body.yieldTest !== undefined) blocked.push('yield');
+    // A client records new prices, quantities and pack sizes; which packs it comes in stays with the consultant.
+    const names = (unit: string, levels: { unit: string }[]) => JSON.stringify([unit, ...levels.map((l) => l.unit)].map((u) => u.trim().toLowerCase()));
+    if (body.purchase && names(body.purchase.unit, body.purchase.contains) !== names(cur.bought_unit, cur.pack_levels)) blocked.push('purchase unit');
+    if (blocked.length) throw forbidden(`You can't change these fields: ${blocked.join(', ')}`);
+  }
+  if (body.name !== undefined && body.name.trim().toLowerCase() !== cur.name.trim().toLowerCase()) {
+    const twin = await sameNamed(q, cur.business_id, body.name, id);
+    if (twin) throw duplicateName(twin);
+  }
+
+  // The purchase, written either way, always ends in the same set of columns.
+  const packs = ['pack_count', 'qty_per_pack', 'purchase_unit', 'custom_unit', 'custom_unit_qty', 'custom_unit_content'];
+  const differs = (c: string) => c in changes && !sameValue(changes[c], cur[c]);
+  if (body.purchase) {
+    const bought = purchaseColumns(body.purchase);
+    // No longer bought by the pack: the pack's own name goes with it, unless another is given.
+    const packed = packUnitsOf({ bought_unit: cur.bought_unit, pack_levels: cur.pack_levels }).some((u) => sameUnit(u.name, cur.custom_unit));
+    if (!('custom_unit' in bought) && !('custom_unit' in changes) && packed) Object.assign(changes, { custom_unit: null, custom_unit_qty: null, custom_unit_content: null });
+    Object.assign(changes, bought);
+  } else if (packs.some(differs)) {
+    const merged = { ...cur, ...changes };
+    checkIngredientUnits(merged);
+    Object.assign(changes, purchaseFromPacks(merged));
+  } else {
+    delete changes.purchase_qty; // Worked out from the purchase; on its own it says nothing.
+  }
+
+  // Recording a yield settles the question onboarding left open.
+  if (changes.yield_pct != null || changes.usable_qty != null) changes.yield_review = null;
+  // A yield given as a figure replaces one that was weighed, and the other way round.
+  if (body.yieldTest === undefined && ('usable_qty' in changes || 'yield_pct' in changes)) Object.assign(changes, yieldColumns({ yieldTest: null }));
+  // Clearing a weighed yield clears the percentage that was worked out from it.
+  if (body.yieldTest === null && cur.yield_original_qty !== null && changes.yield_pct === undefined) changes.yield_pct = null;
+  Object.assign(changes, yieldColumns(body));
+  const yieldEdited = body.yieldTest !== undefined || 'usable_qty' in changes || 'yield_pct' in changes;
+  // A usable quantity recorded against the old purchase carries over as a proportion of it.
+  const purchaseMoved = ['pack_count', 'qty_per_pack', 'purchase_unit', 'standard_unit', 'density_g_per_ml', 'piece_qty', 'piece_unit'].some(differs)
+    || ('pack_levels' in changes && JSON.stringify(changes.pack_levels) !== JSON.stringify(cur.pack_levels));
+  if (purchaseMoved && !yieldEdited && cur.usable_qty !== null && cur.purchased_std_qty !== null) {
+    // Under yield-adjusted costing the percentage already is that proportion.
+    Object.assign(changes, cur.costing_method === 'yield_adjusted' ? { usable_qty: null } : yieldTestFrom(cur));
+  }
+  if (body.costingMethod !== undefined) changes.costing_method = body.costingMethod;
+  else if (yieldEdited) changes.costing_method = inferMethod({ ...cur, ...changes });
+  checkIngredientUnits({ ...cur, ...changes });
+  // A new price or purchase that comes without a date was made today, not on the last purchase's date.
+  if ((differs('price') || purchaseMoved) && changes.price_date === undefined) changes.price_date = today;
+
+  const { before, after } = await patchRow(q, 'ingredients', id, body.rowVersion, changes, INGREDIENT_COLUMNS);
+  const kept = ownUnitsOf(after).map((u) => u.name.toLowerCase());
+  const gone = ownUnitsOf(before).map((u) => u.name.toLowerCase()).filter((n) => n !== 'pc' && !kept.includes(n));
+  if (gone.length) {
+    const used = (await q.query<{ name: string; unit: string }>(
+      `SELECT DISTINCT r.name, l.unit FROM recipe_lines l JOIN recipes r ON r.id = l.recipe_id WHERE l.ingredient_id = $1 AND lower(l.unit) = ANY($2::text[]) ORDER BY 1 LIMIT 5`,
+      [id, gone])).rows;
+    if (used.length) throw conflict(`Recipes still measure this ingredient in "${used[0]!.unit}": ${[...new Set(used.map((u) => u.name))].join(', ')}. Change those lines first.`, 'UNIT_IN_USE');
+  }
+  const recalculated = await recalculate(q, cur.business_id, { entity: 'ingredient', id });
+  await recordCosting(q, id, actor, differs('price') || purchaseMoved ? (changes.price_date as string) : today, before);
+  await audit(q, { ...req.auditActor(), businessId: cur.business_id, action: 'ingredient.update', entity: 'ingredients', entityId: id, before, after });
+  return { ingredient: (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0], recalculated };
+}
+/** The same value once numbers are read as numbers: "10" and "10.000000". */
+const sameValue = (a: unknown, b: unknown) => {
+  if (a === null || a === undefined || b === null || b === undefined) return (a ?? null) === (b ?? null);
+  const n = /^-?\d+(\.\d+)?$/;
+  return n.test(String(a)) && n.test(String(b)) ? new D(String(a)).eq(String(b)) : String(a) === String(b);
+};
+
+/** The live recipes that use an ingredient, a row per line: what a change to it recalculates. */
+const LINKED_RECIPES = `SELECT r.id, r.name, r.status, r.changed_since_approval, r.stale, r.calc_errors, r.direct_cost_per_unit, r.output_unit,
+    l.qty, l.unit, l.line_cost, (SELECT max(v.version_no) FROM versions v WHERE v.entity = 'recipes' AND v.entity_id = r.id) AS approved_version
+  FROM recipe_lines l JOIN recipes r ON r.id = l.recipe_id WHERE l.ingredient_id = $1 AND r.archived_at IS NULL ORDER BY lower(r.name), l.created_at`;
+
+export function costingRoutes(app: FastifyInstance, deps: AppDeps) {
+  /** Today's date where the business is, as YYYY-MM-DD. */
+  const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: deps.config.APP_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   retireRoutes(app);
   packagingRoutes(app);
   scoped(app, 'GET', '/ingredients', { client: true }, async (req) => {
-    const f = parse(z.object({ limit: z.coerce.number().int().min(1).max(5000).default(5000), offset: z.coerce.number().int().min(0).default(0), search: z.string().max(100).optional(), retired }), req.query);
+    const f = parse(z.object({ limit: z.coerce.number().int().min(1).max(5000).default(5000), offset: z.coerce.number().int().min(0).default(0), search: z.string().max(100).optional(), category: z.string().max(100).optional(), retired }), req.query);
     return req.tx(async (q) => {
       const like = f.search ? `%${f.search}%` : null;
-      const items = (await q.query('SELECT * FROM ingredients WHERE business_id = $1 AND ($4::text IS NULL OR name ILIKE $4) AND (archived_at IS NOT NULL) = $5 ORDER BY lower(name) LIMIT $2 OFFSET $3', [req.businessId, f.limit, f.offset, like, f.retired])).rows;
-      const total = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM ingredients WHERE business_id = $1 AND ($2::text IS NULL OR name ILIKE $2) AND (archived_at IS NOT NULL) = $3', [req.businessId, like, f.retired])).rows[0]!.n;
+      const items = (await q.query(
+        `SELECT i.*, (SELECT max(p.created_at) FROM ingredient_prices p WHERE p.ingredient_id = i.id) AS last_costed_at
+         FROM ingredients i WHERE i.business_id = $1 AND ($4::text IS NULL OR i.name ILIKE $4) AND (i.archived_at IS NOT NULL) = $5
+           AND ($6::text IS NULL OR lower(i.category) = lower($6)) ORDER BY lower(i.name) LIMIT $2 OFFSET $3`,
+        [req.businessId, f.limit, f.offset, like, f.retired, f.category ?? null])).rows;
+      const total = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM ingredients WHERE business_id = $1 AND ($2::text IS NULL OR name ILIKE $2) AND (archived_at IS NOT NULL) = $3 AND ($4::text IS NULL OR lower(category) = lower($4))', [req.businessId, like, f.retired, f.category ?? null])).rows[0]!.n;
       return { items, total, limit: f.limit, offset: f.offset };
     });
   });
 
   scoped(app, 'POST', '/ingredients', { client: 'client.ingredients' }, async (req, reply) => {
-    const body = parse(ingredientCreate, req.body);
+    const body = parseCreate(req.body);
     const result = await req.tx(async (q) => {
-      const row = await insertIngredient(q, req.businessId!, req.auditActor().actorId, body);
-      const recalculated = await recalculate(q, req.businessId!, { entity: 'ingredient', id: row.id });
+      const twin = await sameNamed(q, req.businessId!, body.name);
+      if (twin) throw duplicateName(twin);
+      const { row, recalculated } = await insertIngredient(q, req.businessId!, req.auditActor().actorId, body);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'ingredient.create', entity: 'ingredients', entityId: row.id, after: row });
-      return { ingredient: (await q.query('SELECT * FROM ingredients WHERE id = $1', [row.id])).rows[0], recalculated };
+      return { ingredient: row, recalculated };
     });
     return reply.code(201).send(result);
   });
 
-  route(app, 'PATCH', '/v1/ingredients/:id', entity('ingredients', 'client.ingredients'), async (req) => {
-    const id = (req.params as { id: string }).id;
-    const body = parse(ingredientCreate.partial().extend({ rowVersion }), req.body);
-    const changes = toColumns(body);
-    // Recording a yield settles the question onboarding left open.
-    if (changes.yield_pct != null || changes.usable_qty != null) changes.yield_review = null;
-    if (isClient(req)) {
-      const blocked = Object.keys(changes).filter((c) => !CLIENT_INGREDIENT_FIELDS.includes(c));
-      if (blocked.length) throw forbidden(`You can't change these fields: ${blocked.join(', ')}`);
+  /**
+   * What an ingredient would cost, and what that would do to the recipes using it, before it is
+   * saved. The change is made exactly as a save makes it and then rolled back, so the figures
+   * are the API's own and nothing is kept (no price history, no audit entry).
+   */
+  class PreviewIngredient { constructor(public result: unknown) {} }
+  scoped(app, 'POST', '/ingredients/preview', { client: true, read: true }, async (req) => {
+    const { id, ...raw } = parse(z.object({ id: uuid.optional() }).passthrough(), req.body);
+    try {
+      await req.tx(async (q) => {
+        const costs = async () => (id ? (await q.query(LINKED_RECIPES, [id])).rows : []);
+        const before = await costs();
+        let row: any;
+        if (id) {
+          const cur = (await q.query('SELECT row_version FROM ingredients WHERE id = $1 AND business_id = $2', [id, req.businessId])).rows[0];
+          if (!cur) throw notFound('Ingredient');
+          row = (await updateIngredient(q, req, id, parse(ingredientPatch, { ...raw, rowVersion: cur.row_version }), today())).ingredient;
+        } else {
+          row = (await insertIngredient(q, req.businessId!, req.auditActor().actorId, parseCreate({ ...raw, name: 'preview' }))).row;
+        }
+        const after = await costs();
+        const keep = ['purchased_std_qty', 'standard_unit', 'cost_per_standard_unit', 'usable_std_qty', 'yield_pct', 'loss_pct', 'usable_unit_cost', 'calc_errors'];
+        throw new PreviewIngredient({
+          ingredient: Object.fromEntries(keep.map((k) => [k, row[k]])),
+          recipes: [...new Map(after.map((r) => [r.id, r])).values()].map((r) => ({
+            id: r.id, name: r.name, status: r.status, outputUnit: r.output_unit,
+            before: before.find((x) => x.id === r.id)?.direct_cost_per_unit ?? null, after: r.direct_cost_per_unit, errors: r.calc_errors,
+          })),
+        });
+      });
+    } catch (e) {
+      if (e instanceof PreviewIngredient) return e.result;
+      throw e;
     }
+    throw new Error('preview did not finish');
+  });
+
+  // The whole costing of one ingredient: the record, the recipes that depend on it and its price history.
+  route(app, 'GET', '/v1/ingredients/:id', entity('ingredients'), async (req) => {
+    const id = (req.params as { id: string }).id;
     return req.tx(async (q) => {
-      const { before, after } = await patchRow(q, 'ingredients', id, body.rowVersion, changes, Object.values(COLUMN));
-      refuseRetired(before);
-      checkIngredientUnits(after);
-      if (before.custom_unit && !sameUnit(before.custom_unit, after.custom_unit)) {
-        const used = (await q.query<{ name: string }>(
-          `SELECT DISTINCT r.name FROM recipe_lines l JOIN recipes r ON r.id = l.recipe_id WHERE l.ingredient_id = $1 AND lower(l.unit) = lower($2) ORDER BY 1 LIMIT 5`,
-          [id, before.custom_unit])).rows;
-        if (used.length) throw conflict(`Recipes still measure this ingredient in "${before.custom_unit}": ${used.map((u) => u.name).join(', ')}. Change those lines first.`, 'UNIT_IN_USE');
-      }
-      if (body.costingMethod === undefined && ('usable_qty' in changes || 'yield_pct' in changes) && inferMethod(after) !== after.costing_method) {
-        await q.query('UPDATE ingredients SET costing_method = $2 WHERE id = $1', [id, inferMethod(after)]);
-      }
-      if (before.price !== after.price) {
-        // Price history (spec 2.1.10).
-        await q.query('INSERT INTO ingredient_prices (business_id, ingredient_id, price, effective_from, created_by) VALUES ($1, $2, $3, COALESCE($4::date, current_date), $5)', [
-          req.businessId, id, after.price, after.price_date, req.auditActor().actorId,
-        ]);
-      }
-      const recalculated = await recalculate(q, req.businessId!, { entity: 'ingredient', id });
-      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'ingredient.update', entity: 'ingredients', entityId: id, before, after });
-      return { ingredient: (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0], recalculated };
+      const ingredient = (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0];
+      if (!ingredient) throw notFound('Ingredient');
+      return { ingredient, recipes: (await q.query(LINKED_RECIPES, [id])).rows, history: await priceHistory(q, id) };
     });
   });
 
+  route(app, 'PATCH', '/v1/ingredients/:id', entity('ingredients', 'client.ingredients'), async (req) => {
+    const body = parse(ingredientPatch, req.body);
+    return req.tx((q) => updateIngredient(q, req, (req.params as { id: string }).id, body, today()));
+  });
+
+  const priceHistory = async (q: Queryable, id: string) => (await q.query(
+    `SELECT id, price, effective_from, created_at, purchase_qty, bought_unit, pack_levels, purchased_std_qty, yield_pct, yield_method, unit_cost, standard_unit,
+            previous_price, previous_unit_cost, previous_standard_unit
+     FROM ingredient_prices WHERE ingredient_id = $1 ORDER BY created_at DESC, effective_from DESC`, [id])).rows;
   route(app, 'GET', '/v1/ingredients/:id/prices', entity('ingredients'), async (req) =>
-    req.tx(async (q) => ({
-      items: (await q.query('SELECT price, effective_from, created_at FROM ingredient_prices WHERE ingredient_id = $1 ORDER BY effective_from DESC, created_at DESC', [(req.params as { id: string }).id])).rows,
-    })),
+    req.tx(async (q) => ({ items: await priceHistory(q, (req.params as { id: string }).id) })),
   );
 
   // CSV import: all rows valid, or nothing is written. (Excel: export the sheet as CSV.)
@@ -203,6 +358,10 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     if (rows.length === 0) throw badRequest('The file has no rows');
     if (rows.length > 2000) throw badRequest('Import at most 2,000 rows at a time');
     const errors: { row: number; fields: Record<string, string> }[] = [];
+    // One record per ingredient: a name already in the list, or twice in the file, is refused.
+    const plainName = (n: string) => n.trim().toLowerCase().replace(/\s+/g, ' ');
+    const taken = new Map((await req.tx((q) => q.query<{ name: string }>('SELECT name FROM ingredients WHERE business_id = $1 AND archived_at IS NULL', [req.businessId]))).rows
+      .map((x) => [plainName(x.name), 'Already in the ingredient list. Update that record instead']));
     const parsed = rows.map((r, i) => {
       const blank = (v?: string) => (v === undefined || v === '' ? undefined : v);
       const res = ingredientCreate.safeParse({
@@ -221,6 +380,11 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
           return null;
         }
       }
+      if (res.success) {
+        const name = plainName(res.data.name);
+        if (taken.has(name)) errors.push({ row: i + 2, fields: { name: taken.get(name)! } });
+        taken.set(name, `Also on row ${i + 2}`);
+      }
       if (!res.success) errors.push({ row: i + 2, fields: Object.fromEntries(res.error.issues.map((x) => [x.path.join('.'), x.message])) });
       return res.success ? res.data : null;
     });
@@ -228,8 +392,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const result = await req.tx(async (q) => {
       const recalculated = [];
       for (const body of parsed) {
-        const row = await insertIngredient(q, req.businessId!, req.auditActor().actorId, body!);
-        recalculated.push(...(await recalculate(q, req.businessId!, { entity: 'ingredient', id: row.id })));
+        recalculated.push(...(await insertIngredient(q, req.businessId!, req.auditActor().actorId, body!)).recalculated);
       }
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'ingredient.import', entity: 'ingredients', after: { count: parsed.length } });
       return { imported: parsed.length, recalculated };
@@ -263,46 +426,90 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     packagingItemId: uuid.nullable().optional(),
   }).refine((i) => i.packagingItemId || i.unitCost !== undefined || (i.purchaseQty && i.purchasePrice), { message: 'Enter a unit cost, or the quantity bought and the price paid', path: ['unitCost'] })
     .refine((i) => !i.packagingItemId || i.kind === 'packaging', { message: 'Only packaging lines can use a packaging item', path: ['packagingItemId'] });
+  const unitName = z.string().trim().min(1).max(30);
   const recipeFields = {
     name: z.string().min(1).max(200),
-    category: z.string().max(100).nullable().optional(),
-    batchSize: positive.nullable().optional(),
+    // A set category in its own spelling, or whatever the consultant wrote for "Other".
+    category: z.string().max(100).transform((v) => PRODUCT_CATEGORIES.find((c) => c.toLowerCase() === v.trim().toLowerCase()) ?? v.trim()).nullable().optional(),
+    // The batch the recipe is written for, what it produces, and what can be sold of it: three quantities, each in its own unit.
+    batchSize: positive.optional(),
+    batchUnit: unitName.nullable().optional(),
+    productionUnit: unitName.optional(),
+    // The batch now being planned, in batchUnit. It scales quantities and batch cost and leaves the recipe alone.
+    productionBatchSize: positive.nullable().optional(),
+    portionQty: positive.nullable().optional(),
+    portionUnit: unit.nullable().optional(),
+    // Kept on the pricing record, where onboarding puts it and where the suggested price never touches it.
+    currentPrice: positive.nullable().optional(),
     description: z.string().max(2000).nullable().optional(),
     preparation: z.string().max(10000).nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
     expectedOutput: positive,
     expectedSaleableOutput: positive,
-    outputUnit: z.string().max(30).optional(),
+    outputUnit: unitName.optional(),
     portionSize: z.string().max(100).nullable().optional(),
     lines: z.array(lineSchema).max(200),
     directCosts: z.array(costItem).max(100).default([]),
   };
-  const recipeCreate = z.object(recipeFields).refine((r) => Number(r.expectedSaleableOutput) <= Number(r.expectedOutput), {
-    message: 'Saleable output cannot exceed produced output', path: ['expectedSaleableOutput'],
-  });
+  const recipeCreate = z.object(recipeFields);
   const R_COLUMN: Record<string, string> = {
     name: 'name', category: 'category', batchSize: 'batch_size', expectedOutput: 'expected_output',
     expectedSaleableOutput: 'expected_saleable_output', outputUnit: 'output_unit', portionSize: 'portion_size',
-    description: 'description', preparation: 'preparation', notes: 'notes',
+    description: 'description', preparation: 'preparation', notes: 'notes', batchUnit: 'batch_unit', productionUnit: 'production_unit',
+    productionBatchSize: 'production_batch_size', portionQty: 'portion_qty', portionUnit: 'portion_unit',
+  };
+  /** Changing only these leaves an approved costing as it is: they do not move what a unit costs. */
+  const PLANNING = ['currentPrice', 'productionBatchSize'];
+
+  function checkOutputs(row: Record<string, any>) {
+    const problem = outputProblem(row);
+    if (problem) throw badRequest(problem, { expectedSaleableOutput: 'Too high' });
+  }
+
+  /** A recipe exists once in a business: a second one under the same name is refused, not added. */
+  async function refuseSameName(q: Queryable, businessId: string, name: string, exceptId: string | null = null) {
+    const d = (await q.query<{ id: string; name: string }>(
+      `SELECT id, name FROM recipes WHERE business_id = $1 AND archived_at IS NULL AND id IS DISTINCT FROM $3::uuid
+         AND regexp_replace(lower(trim(name)), '\\s+', ' ', 'g') = regexp_replace(lower(trim($2::text)), '\\s+', ' ', 'g') LIMIT 1`, [businessId, name, exceptId])).rows[0];
+    if (d) throw new AppError(409, 'DUPLICATE_NAME', `A recipe called "${d.name}" already exists. Open that one, or choose another name.`, { name: 'Already in use' }, { recipeId: d.id });
+  }
+
+  /** Today's selling price, on the pricing record. The suggested price is worked out beside it and never replaces it. */
+  async function setCurrentPrice(q: Queryable, req: FastifyRequest, recipeId: string, price: string | null) {
+    const before = (await q.query('SELECT id, current_price FROM pricing WHERE recipe_id = $1', [recipeId])).rows[0] ?? null;
+    if (before ? (before.current_price === null ? price === null : price !== null && new D(before.current_price).eq(price)) : price === null) return;
+    const actor = req.auditActor().actorId;
+    const after = (await q.query(
+      `INSERT INTO pricing (business_id, recipe_id, current_price, created_by) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (recipe_id) DO UPDATE SET current_price = EXCLUDED.current_price, created_by = COALESCE(pricing.created_by, EXCLUDED.created_by)
+       RETURNING id, current_price`, [req.businessId, recipeId, price, actor])).rows[0];
+    await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'pricing.update', entity: 'pricing', entityId: after.id, before, after });
+  }
+  /** Setting a price is a right of its own for a client, apart from editing the dish. */
+  const refusePrice = (req: FastifyRequest, b: { currentPrice?: string | null }) => {
+    if (b.currentPrice !== undefined && req.actor.kind === 'client' && !req.actor.rights.has('client.pricing')) throw forbidden("You can't change selling prices");
   };
 
-  async function writeLines(q: Queryable, recipeId: string, lines: z.infer<typeof lineSchema>[], items: z.infer<typeof costItem>[], actor: string | null, businessId: string) {
+  async function writeLines(q: Queryable, recipeId: string, lines: z.infer<typeof lineSchema>[], actor: string | null, businessId: string) {
     const ids = [...new Set(lines.map((l) => l.ingredientId))];
     // Foreign keys bypass RLS, so check explicitly that every ingredient is this tenant's.
-    const found = (await q.query<{ id: string; name: string; custom_unit: string | null }>('SELECT id, name, custom_unit FROM ingredients WHERE id = ANY($1::uuid[]) AND business_id = $2 AND archived_at IS NULL', [ids, businessId])).rows;
+    const found = (await q.query('SELECT * FROM ingredients WHERE id = ANY($1::uuid[]) AND business_id = $2 AND archived_at IS NULL', [ids, businessId])).rows;
     if (found.length !== ids.length) throw badRequest('One or more ingredients were not found or have been retired', { lines: 'Unknown or retired ingredient' });
     for (const l of lines) {
       const ing = found.find((f) => f.id === l.ingredientId)!;
       // A line may use a built-in unit or that ingredient's own pack unit (spec 2.1.3).
-      if (unitDimension(l.unit) === null && !sameUnit(l.unit, ing.custom_unit)) {
+      if (unitDimension(l.unit) === null && !packUnitsOf(ing).some((u) => sameUnit(l.unit, u.name))) {
         throw badRequest(`"${l.unit}" is not a unit ${ing.name} can be measured in`, { lines: `Unknown unit "${l.unit}" for ${ing.name}` });
       }
     }
     await q.query('DELETE FROM recipe_lines WHERE recipe_id = $1', [recipeId]);
-    await q.query('DELETE FROM direct_cost_items WHERE recipe_id = $1', [recipeId]);
-    for (const l of lines) {
-      await q.query('INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [businessId, recipeId, l.ingredientId, l.qty, l.unit, actor]);
+    for (const [position, l] of lines.entries()) {
+      await q.query('INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by, position) VALUES ($1, $2, $3, $4, $5, $6, $7)', [businessId, recipeId, l.ingredientId, l.qty, l.unit, actor, position]);
     }
+  }
+
+  async function writeCosts(q: Queryable, recipeId: string, items: z.infer<typeof costItem>[], actor: string | null, businessId: string) {
+    await q.query('DELETE FROM direct_cost_items WHERE recipe_id = $1', [recipeId]);
     const packIds = [...new Set(items.map((i) => i.packagingItemId).filter((x): x is string => !!x))];
     const packs = packIds.length
       ? (await q.query<{ id: string; cost_per_unit: string }>('SELECT id, cost_per_unit FROM packaging_items WHERE id = ANY($1::uuid[]) AND business_id = $2 AND archived_at IS NULL', [packIds, businessId])).rows
@@ -339,15 +546,17 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const actor = req.auditActor().actorId;
     const copy = (
       await q.query(
-        `INSERT INTO recipes (business_id, name, category, description, preparation, notes, batch_size, expected_output, expected_saleable_output, output_unit, portion_size, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+        `INSERT INTO recipes (business_id, name, category, description, preparation, notes, batch_size, expected_output, expected_saleable_output, output_unit, portion_size, created_by,
+           batch_unit, production_unit, portion_qty, portion_unit)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
         [req.businessId, name, src.category, src.description, src.preparation, src.notes, times(src.batch_size),
-         times(src.expected_output), times(src.expected_saleable_output), src.output_unit, src.portion_size, actor],
+         times(src.expected_output), times(src.expected_saleable_output), src.output_unit, src.portion_size, actor,
+         src.batch_unit, src.production_unit, src.portion_qty, src.portion_unit],
       )
     ).rows[0];
     await q.query(
-      `INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by)
-       SELECT business_id, $2, ingredient_id, qty * $4::numeric, unit, $3 FROM recipe_lines WHERE recipe_id = $1`,
+      `INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by, position)
+       SELECT business_id, $2, ingredient_id, qty * $4::numeric, unit, $3, position FROM recipe_lines WHERE recipe_id = $1`,
       [src.id, copy.id, actor, factor.toString()],
     );
     await q.query(
@@ -370,7 +579,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   async function loadRecipe(q: Queryable, id: string) {
     const recipe = (await q.query('SELECT * FROM recipes WHERE id = $1', [id])).rows[0];
     if (!recipe) throw notFound('Recipe');
-    const lines = (await q.query(`SELECT l.*, i.name AS ingredient_name FROM recipe_lines l JOIN ingredients i ON i.id = l.ingredient_id WHERE l.recipe_id = $1 ORDER BY i.name`, [id])).rows;
+    const lines = (await q.query(`SELECT l.*, i.name AS ingredient_name, i.usable_unit_cost AS ingredient_unit_cost, i.standard_unit AS ingredient_unit FROM recipe_lines l JOIN ingredients i ON i.id = l.ingredient_id WHERE l.recipe_id = $1 ORDER BY l.position NULLS LAST, i.name, l.id`, [id])).rows;
     const directCosts = (await q.query('SELECT * FROM direct_cost_items WHERE recipe_id = $1 ORDER BY kind, description', [id])).rows;
     const pricing = (await q.query('SELECT * FROM pricing WHERE recipe_id = $1', [id])).rows[0] ?? null;
     return { ...recipe, lines, directCosts, pricing, overheadRate: await rateInUse(q, recipe.business_id) };
@@ -384,7 +593,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       // Pricing joined in so list screens don't need one request per recipe.
       items: (
         await q.query(
-          `SELECT r.*, CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object(
+          `SELECT r.*, b.business_name, (SELECT count(*)::int FROM recipe_lines l WHERE l.recipe_id = r.id) AS ingredient_count, CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object(
              'id', p.id, 'row_version', p.row_version, 'stale', p.stale, 'calc_errors', p.calc_errors,
              'evaluated_price_type', p.evaluated_price_type, 'profitability_status', p.profitability_status,
              -- money and rates as text, like every other endpoint (JSON numbers would lose exactness)
@@ -398,7 +607,7 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
              'current_profit', p.current_profit::text, 'current_margin_pct', p.current_margin_pct::text,
              'current_status', p.current_status, 'price_assessments', p.price_assessments,
              'overhead_per_batch', p.overhead_per_batch::text, 'total_cost_per_batch', p.total_cost_per_batch::text) END AS pricing
-           FROM recipes r LEFT JOIN pricing p ON p.recipe_id = r.id
+           FROM recipes r JOIN businesses b ON b.id = r.business_id LEFT JOIN pricing p ON p.recipe_id = r.id
            WHERE r.business_id = $1 AND (r.archived_at IS NOT NULL) = $2 ORDER BY lower(r.name)`,
           [req.businessId, f.retired],
         )
@@ -410,10 +619,14 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
   scoped(app, 'POST', '/recipes', { client: false }, async (req, reply) => {
     const body = parse(recipeCreate, req.body);
     const result = await req.tx(async (q) => {
-      const cols = { ...toRecipeColumns(body), business_id: req.businessId, created_by: req.auditActor().actorId };
+      await refuseSameName(q, req.businessId!, body.name);
+      const cols: Record<string, unknown> = { ...newRecipeColumns(body), business_id: req.businessId, created_by: req.auditActor().actorId };
       const keys = Object.keys(cols);
       const r = (await q.query(`INSERT INTO recipes (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`, Object.values(cols))).rows[0];
-      await writeLines(q, r.id, body.lines, body.directCosts, req.auditActor().actorId, req.businessId!);
+      checkOutputs(cols);
+      await writeLines(q, r.id, body.lines, req.auditActor().actorId, req.businessId!);
+      await writeCosts(q, r.id, body.directCosts, req.auditActor().actorId, req.businessId!);
+      if (body.currentPrice) await setCurrentPrice(q, req, r.id, body.currentPrice);
       const recalculated = await recalculate(q, req.businessId!, { entity: 'recipe', id: r.id });
       const recipe = await loadRecipe(q, r.id);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.create', entity: 'recipes', entityId: r.id, after: recipe });
@@ -428,8 +641,11 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
    */
   class PreviewDone { constructor(public result: unknown) {} }
   const previewSchema = z.object({
-    expectedOutput: positive,
-    expectedSaleableOutput: positive,
+    // Left out while they are still to be entered: the ingredient lines are costed without them.
+    expectedOutput: positive.optional(),
+    expectedSaleableOutput: positive.optional(),
+    batchSize: recipeFields.batchSize, batchUnit: recipeFields.batchUnit, productionUnit: recipeFields.productionUnit, outputUnit: recipeFields.outputUnit,
+    productionBatchSize: recipeFields.productionBatchSize, portionQty: recipeFields.portionQty, portionUnit: recipeFields.portionUnit, currentPrice: recipeFields.currentPrice,
     lines: z.array(lineSchema).max(200),
     directCosts: z.array(costItem).max(100).default([]),
   });
@@ -437,29 +653,26 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const body = parse(previewSchema, req.body);
     try {
       await req.tx(async (q) => {
-        const r = (await q.query(
-          `INSERT INTO recipes (business_id, name, expected_output, expected_saleable_output, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-          [req.businessId, `preview ${randomUUID()}`, body.expectedOutput, body.expectedSaleableOutput, req.auditActor().actorId],
-        )).rows[0];
-        await writeLines(q, r.id, body.lines, body.directCosts, req.auditActor().actorId, req.businessId!);
+        const actor = req.auditActor().actorId;
+        const cols: Record<string, unknown> = {
+          ...newRecipeColumns({ ...body, expectedOutput: body.expectedOutput ?? '1', expectedSaleableOutput: body.expectedSaleableOutput ?? '1' }),
+          name: `preview ${randomUUID()}`, business_id: req.businessId, created_by: actor,
+        };
+        const keys = Object.keys(cols);
+        const r = (await q.query(`INSERT INTO recipes (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`, Object.values(cols))).rows[0];
+        await writeLines(q, r.id, body.lines, actor, req.businessId!);
+        await writeCosts(q, r.id, body.directCosts, actor, req.businessId!);
+        if (body.currentPrice) await q.query('INSERT INTO pricing (business_id, recipe_id, current_price) VALUES ($1, $2, $3)', [req.businessId, r.id, body.currentPrice]);
         await recalculate(q, req.businessId!, { entity: 'recipe', id: r.id });
+        const sheet = await costingSheet(q, r.id, { known: { output: body.expectedOutput !== undefined, saleable: body.expectedSaleableOutput !== undefined } });
         const rec = (await q.query(`SELECT batch_direct_cost, direct_cost_per_unit, calc_errors FROM recipes WHERE id = $1`, [r.id])).rows[0];
-        const saved = (await q.query<{ ingredient_id: string; qty: string; unit: string; line_cost: string | null }>(
-          'SELECT ingredient_id, qty::text, unit, line_cost::text FROM recipe_lines WHERE recipe_id = $1', [r.id])).rows;
         const packIds = body.directCosts.map((c) => c.packagingItemId).filter((x): x is string => !!x);
         const packs = packIds.length
           ? (await q.query<{ id: string; cost_per_unit: string }>('SELECT id, cost_per_unit::text FROM packaging_items WHERE id = ANY($1::uuid[])', [packIds])).rows
           : [];
-        // Lines come back unordered: give each input line the first unused saved line that matches it.
-        const used = new Set<number>();
-        const lineCosts = body.lines.map((l) => {
-          const i = saved.findIndex((s, k) => !used.has(k) && s.ingredient_id === l.ingredientId && new D(s.qty).eq(l.qty) && s.unit === l.unit);
-          if (i < 0) return null;
-          used.add(i);
-          return saved[i]!.line_cost;
-        });
         throw new PreviewDone({
-          lineCosts,
+          sheet,
+          lineCosts: sheet.ingredients.map((l) => l.cost),
           // Quantity × the unit cost a save stores for the line (see writeLines).
           directCosts: body.directCosts.map((c) => {
             const pack = packs.find((p) => p.id === c.packagingItemId);
@@ -479,6 +692,25 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     }
     throw new Error('preview did not finish');
   });
+  /** A new recipe's columns. What is not given follows the output, as it always has: one unit throughout, and the output as the batch. */
+  function newRecipeColumns(o: Record<string, unknown>): Record<string, unknown> {
+    const c = recipeColumns(o);
+    c.output_unit ??= 'portion';
+    c.production_unit ??= c.output_unit;
+    if (c.batch_size === undefined) Object.assign(c, { batch_size: c.expected_output, batch_unit: c.production_unit });
+    return c;
+  }
+  /** The columns for what was sent, with the portion's words kept in step with its measure. */
+  function recipeColumns(o: Record<string, unknown>): Record<string, unknown> {
+    const c = toRecipeColumns(o);
+    if ((c.portion_qty === undefined) !== (c.portion_unit === undefined) || (c.portion_qty === null) !== (c.portion_unit === null)) {
+      throw badRequest('Give the portion size as a quantity and a unit', { portionQty: 'Give the quantity and the unit' });
+    }
+    if (c.portion_qty !== undefined && c.portion_size === undefined) {
+      c.portion_size = c.portion_qty === null ? null : `${new D(c.portion_qty as string)} ${c.portion_unit === 'l' ? 'L' : c.portion_unit}`;
+    }
+    return c;
+  }
   const toRecipeColumns = (o: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(o).filter(([k, v]) => R_COLUMN[k] && v !== undefined).map(([k, v]) => [R_COLUMN[k]!, v]));
 
@@ -492,26 +724,25 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
       return { ...r, labourCheck: check };
     }));
 
+  /** The product costing sheet: what the recipe costs now, and beside it the version last approved (staff). */
+  route(app, 'GET', '/v1/recipes/:id/costing-sheet', entity('recipes'), async (req) =>
+    req.tx((q) => costingSheet(q, (req.params as { id: string }).id, { approved: !isClient(req) })));
+
   route(app, 'PATCH', '/v1/recipes/:id', entity('recipes', 'client.recipes'), async (req) => {
     const id = (req.params as { id: string }).id;
-    const body = parse(z.object(recipeFields).partial().extend({ rowVersion }), req.body);
+    const body = parse(z.object(recipeFields).partial().extend({ directCosts: z.array(costItem).max(100).optional(), rowVersion }), req.body);
+    refusePrice(req, body);
     return req.tx(async (q) => {
-      const { before, after } = await patchRow(q, 'recipes', id, body.rowVersion, toRecipeColumns(body), Object.values(R_COLUMN));
+      const actor = req.auditActor().actorId;
+      const { before, after } = await patchRow(q, 'recipes', id, body.rowVersion, recipeColumns(body), Object.values(R_COLUMN));
       refuseRetired(before);
-      if (Number(after.expected_saleable_output) > Number(after.expected_output)) {
-        throw badRequest('Saleable output cannot exceed produced output', { expectedSaleableOutput: 'Too high' });
-      }
-      if (body.lines || body.directCosts) {
-        const current = await loadRecipe(q, id);
-        await writeLines(
-          q, id,
-          body.lines ?? current.lines.map((l: any) => ({ ingredientId: l.ingredient_id, qty: l.qty, unit: l.unit })),
-          body.directCosts ?? current.directCosts.map((d: any) => ({ kind: d.kind, description: d.description, qty: d.qty, unitCost: d.unit_cost, packagingItemId: d.packaging_item_id, purchaseQty: d.purchase_qty, purchasePrice: d.purchase_price })),
-          req.auditActor().actorId, req.businessId!,
-        );
-      }
+      if (body.name !== undefined && body.name !== before.name) await refuseSameName(q, req.businessId!, body.name, id);
+      if (['expectedOutput', 'expectedSaleableOutput', 'productionUnit', 'outputUnit', 'portionQty'].some((k) => k in body)) checkOutputs(after);
+      if (body.lines) await writeLines(q, id, body.lines, actor, req.businessId!);
+      if (body.directCosts) await writeCosts(q, id, body.directCosts, actor, req.businessId!);
+      if (body.currentPrice !== undefined) await setCurrentPrice(q, req, id, body.currentPrice);
       // Editing an approved recipe starts a new draft version; the approved one stays in `versions`.
-      if (after.status === 'approved') {
+      if (after.status === 'approved' && Object.keys(body).some((k) => k !== 'rowVersion' && !PLANNING.includes(k))) {
         await q.query(`UPDATE recipes SET status = 'draft', version_no = version_no + 1, changed_since_approval = false WHERE id = $1`, [id]);
       }
       const recalculated = await recalculate(q, req.businessId!, { entity: 'recipe', id });
@@ -523,37 +754,37 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
 
   // Spec 2.2.6. The preview never changes the saved recipe; saving makes a new recipe at the
   // new size (below), so an approved costing is never rewritten by scaling.
-  const scaleBody = z.object({ newOutput: decimal.refine((v) => Number(v) > 0, 'Must be above 0') });
+  // New batch size ÷ original batch size, or the same thing asked for by what the batch produces.
+  const scaleFields = { newBatchSize: positive.optional(), newOutput: positive.optional() };
+  const oneSize = (b: { newBatchSize?: string; newOutput?: string }) => (b.newBatchSize === undefined) !== (b.newOutput === undefined);
+  const ONE_SIZE = { message: 'Give the new batch size', path: ['newBatchSize'] };
+  function scaleBy(r: Record<string, any>, b: { newBatchSize?: string; newOutput?: string }): Dec {
+    const f = b.newBatchSize !== undefined ? batchScaleFactor(r.batch_size ?? r.expected_output, b.newBatchSize) : batchScaleFactor(r.expected_output, b.newOutput!);
+    if (!f.ok) throw badRequest(f.errors.map((e) => e.message).join('; '));
+    return f.value;
+  }
   route(app, 'POST', '/v1/recipes/:id/scale', { ...entity('recipes'), clientGate: 'read', ...READ_ONLY }, async (req) => {
     const id = (req.params as { id: string }).id;
-    const { newOutput } = parse(scaleBody, req.body);
+    const body = parse(z.object(scaleFields).refine(oneSize, ONE_SIZE), req.body);
     return req.tx(async (q) => {
       const r = await loadRecipe(q, id);
-      const res = scaleRecipe(r.lines.map((l: any) => ({ id: l.id, qty: l.qty })), r.expected_output, newOutput);
-      if (!res.ok) throw badRequest(res.errors.map((e) => e.message).join('; '));
-      const factor = res.value.factor;
-      const lines = res.value.lines.map((l) => {
-        const orig = r.lines.find((x: any) => x.id === l.id);
-        return { ingredientId: orig.ingredient_id, ingredient: orig.ingredient_name, unit: orig.unit, qty: l.qty.toFixed(6), lineCost: orig.line_cost === null ? null : factor.times(orig.line_cost).toFixed(4) };
-      });
-      const directCosts = r.directCosts.map((d: any) => ({ kind: d.kind, description: d.description, qty: factor.times(d.qty).toFixed(6) }));
+      const factor = scaleBy(r, body);
+      const lines = await costLines(q, id);
+      const items = await costDirectItems(q, id);
       // Totals only when the recipe is fully costed: a total that leaves a line out would read as cheaper than it is.
-      // Every quantity moves by the same factor, so each total is the saved one times the factor.
-      const complete = !r.stale && !r.calc_errors && r.batch_direct_cost !== null && lines.every((l) => l.lineCost !== null);
-      const times = (v: unknown) => (complete && v !== null ? factor.times(String(v)).toFixed(4) : null);
+      const complete = !r.stale && !r.calc_errors && r.batch_direct_cost !== null && lines.every((l) => l.cost !== null);
+      const total = (v: Dec[]) => (complete ? v.reduce((t, x) => t.plus(x), new D(0)).times(factor).toFixed(4) : null);
+      const kind = (k: string) => items.filter((i) => i.kind === k).map((i) => i.amount);
+      const ingredients = lines.flatMap((l) => (l.cost ? [l.cost] : []));
       return {
         factor: factor.toString(),
-        originalOutput: r.expected_output,
-        newOutput,
-        saleableOutput: factor.times(r.expected_saleable_output).toFixed(6),
-        outputUnit: r.output_unit,
-        lines,
-        directCosts,
-        ingredientCost: times(r.ingredient_cost),
-        packagingCost: times(r.packaging_cost),
-        labourCost: times(r.labour_cost),
-        otherCost: times(r.other_cost),
-        batchDirectCost: times(r.batch_direct_cost),
+        originalBatchSize: r.batch_size, newBatchSize: factor.times(r.batch_size ?? r.expected_output).toFixed(6), batchUnit: r.batch_unit,
+        originalOutput: r.expected_output, newOutput: body.newOutput ?? factor.times(r.expected_output).toFixed(6), productionUnit: r.production_unit,
+        saleableOutput: factor.times(r.expected_saleable_output).toFixed(6), outputUnit: r.output_unit,
+        lines: lines.map((l) => ({ ingredientId: l.ingredientId, ingredient: l.name, unit: l.unit, qty: factor.times(l.qty).toFixed(6), lineCost: l.cost === null ? null : l.cost.times(factor).toFixed(4) })),
+        directCosts: items.map((d) => ({ kind: d.kind, description: d.description, qty: factor.times(d.qty).toFixed(6) })),
+        ingredientCost: total(ingredients), packagingCost: total(kind('packaging')), labourCost: total(kind('labour')), otherCost: total(kind('other')),
+        batchDirectCost: total([...ingredients, ...items.map((i) => i.amount)]),
         // Per unit it is the same as the saved recipe.
         directCostPerUnit: complete ? r.direct_cost_per_unit : null,
         incomplete: complete ? null : 'Some lines have no cost yet, so the batch total cannot be shown. Fix the recipe’s cost first.',
@@ -563,17 +794,16 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
 
   route(app, 'POST', '/v1/recipes/:id/scale/save', entity('recipes', false), async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    const b = parse(scaleBody.extend({ name: z.string().trim().min(1).max(200).optional() }), req.body);
+    const b = parse(z.object({ ...scaleFields, name: z.string().trim().min(1).max(200).optional() }).refine(oneSize, ONE_SIZE), req.body);
     const result = await req.tx(async (q) => {
       const src = await loadRecipe(q, id);
-      const factor = new D(b.newOutput).div(new D(src.expected_output));
-      const name = b.name ?? `${src.name} (batch of ${new D(b.newOutput).toString()} ${src.output_unit ?? ''})`.replace(/\s+\)/, ')').slice(0, 200);
-      if ((await q.query('SELECT 1 FROM recipes WHERE business_id = $1 AND lower(name) = lower($2) AND archived_at IS NULL', [req.businessId, name])).rows.length) {
-        throw conflict(`A recipe called "${name}" already exists. Choose another name.`, 'DUPLICATE_NAME');
-      }
+      const factor = scaleBy(src, b);
+      const size = b.newBatchSize !== undefined ? `${new D(b.newBatchSize)} ${src.batch_unit ?? ''}` : `${new D(b.newOutput!)} ${src.production_unit}`;
+      const name = b.name ?? `${src.name} (batch of ${size.trim()})`.slice(0, 200);
+      await refuseSameName(q, req.businessId!, name);
       const recipe = await copyRecipe(q, req, src, name, factor);
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.scale_save', entity: 'recipes', entityId: recipe.recipe.id,
-        after: { from: id, name, factor: factor.toString(), newOutput: b.newOutput } });
+        after: { from: id, name, factor: factor.toString(), newBatchSize: b.newBatchSize, newOutput: b.newOutput } });
       return recipe;
     });
     return reply.code(201).send(result);
@@ -629,7 +859,11 @@ export function costingRoutes(app: FastifyInstance, _deps: AppDeps) {
     const { name } = parse(z.object({ name: z.string().min(1).max(200).optional() }), req.body);
     const result = await req.tx(async (q) => {
       const src = await loadRecipe(q, id);
-      const out = await copyRecipe(q, req, src, name ?? `${src.name} (copy)`.slice(0, 200), new D(1));
+      if (name) await refuseSameName(q, req.businessId!, name);
+      const taken = new Set((await q.query<{ name: string }>('SELECT lower(name) AS name FROM recipes WHERE business_id = $1 AND archived_at IS NULL', [req.businessId])).rows.map((r) => r.name));
+      let copyName = `${src.name.slice(0, 180)} (copy)`;
+      for (let n = 2; taken.has(copyName.toLowerCase()); n++) copyName = `${src.name.slice(0, 180)} (copy ${n})`;
+      const out = await copyRecipe(q, req, src, name ?? copyName, new D(1));
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'recipe.duplicate', entity: 'recipes', entityId: out.recipe.id, after: { from: id, name: out.recipe.name } });
       return out;
     });
@@ -1154,7 +1388,7 @@ function retireRoutes(app: FastifyInstance) {
       const lines = (await q.query<{ id: string; recipe_id: string; unit: string; recipe: string }>(
         `SELECT l.id, l.recipe_id, l.unit, r.name AS recipe FROM recipe_lines l JOIN recipes r ON r.id = l.recipe_id WHERE l.ingredient_id = $1`, [source.id])).rows;
       // Every moved line must still make sense against the kept ingredient's units.
-      const unusable = lines.filter((l) => !convertUnit(1, l.unit, target.standard_unit, target.density_g_per_ml ?? undefined, customUnitOf(target)).ok);
+      const unusable = lines.filter((l) => !canMeasure(target, l.unit));
       if (unusable.length) {
         throw new AppError(409, 'INCOMPATIBLE_UNITS', `${target.name} cannot be measured in the unit some recipes use for ${source.name}. Change those lines first.`,
           { recipes: [...new Set(unusable.map((l) => `${l.recipe} (${l.unit})`))].slice(0, 10).join(', ') });

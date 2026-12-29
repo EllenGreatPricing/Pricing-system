@@ -1,4 +1,5 @@
 import { D, type Dec, type Num, type Result, abort, guard, num, ok, sum } from './result';
+import { convertUnit, unitDimension } from './units';
 
 /** §2.1.5 Price ÷ (packs × qty per pack). */
 export function costPerStandardUnit(price: Num, packs: Num, qtyPerPack: Num): Result<Dec> {
@@ -54,6 +55,40 @@ export function scaleRecipe(
       lines: lines.map((l) => ({ id: l.id, qty: num(l.qty, `lines.${l.id}.qty`, { min: 'zero' }).times(factor) })),
     });
   });
+}
+
+/** Batch scaling factor = new production batch size ÷ original recipe batch size, both in the recipe's batch unit. */
+export function batchScaleFactor(originalBatch: Num, newBatch: Num): Result<Dec> {
+  return guard(() => ok(num(newBatch, 'newBatch', { min: 'positive' }).div(num(originalBatch, 'originalBatch', { min: 'positive' }))));
+}
+
+export type Measure = { qty: Num; unit: string };
+
+/** Portions a batch would give if nothing were lost: 20 kg at 500 g a portion is 40. Refused where the two units do not convert. */
+export function theoreticalPortions(output: Measure, portion: Measure): Result<Dec> {
+  return guard(() => {
+    const size = num(portion.qty, 'portion', { min: 'positive' });
+    const made = convertUnit(num(output.qty, 'output', { min: 'positive' }), output.unit, portion.unit);
+    return made.ok ? ok(made.value.div(size)) : made;
+  });
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const isMeasure = (u: string) => unitDimension(u) === 'weight' || unitDimension(u) === 'volume';
+
+/**
+ * The most a batch could give for sale, in the unit it is sold in: the production output itself
+ * where both are counted alike, or the portions it divides into. Null where nothing links the
+ * two units (2 trays, sold as slices), so there is nothing to check a saleable figure against.
+ */
+export function mostSaleable(output: Measure, saleableUnit: string, portion?: Measure | null): Dec | null {
+  if (sameName(output.unit, saleableUnit)) return new D(String(output.qty));
+  if (portion && !isMeasure(saleableUnit)) {
+    const p = theoreticalPortions(output, portion);
+    if (p.ok) return p.value;
+  }
+  const same = convertUnit(output.qty, output.unit, saleableUnit);
+  return same.ok ? same.value : null;
 }
 
 /** §2.2.8 Uses saleable output, not produced output. */

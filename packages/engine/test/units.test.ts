@@ -87,3 +87,25 @@ describe('pack and custom units (spec 2.1.3)', () => {
     expect(validateCustomUnit({ name: 'tin', qty: 0, unit: 'g' }).ok).toBe(false);
   });
 });
+
+describe('packaging levels and pieces (ingredient costing, phase 2)', () => {
+  // 1 carton holds 4 containers of 5 litres.
+  const levels = [{ name: 'carton', qty: 20, unit: 'l' }, { name: 'container', qty: 5, unit: 'l' }];
+  it('converts from any level of the packaging', () => {
+    expect(v(convertUnit(1, 'carton', 'ml', undefined, levels)).toString()).toBe('20000');
+    expect(v(convertUnit(2, 'Container', 'l', undefined, levels)).toString()).toBe('10');
+    expect(v(convertUnit(1, 'carton', 'container', undefined, levels)).toString()).toBe('4');
+    expect(v(convertUnitCost(52000, 'carton', 'l', undefined, levels)).toString()).toBe('2600');
+  });
+  it('turns a count into a weight only when the ingredient says what a piece weighs', () => {
+    const egg = [{ name: 'pc', qty: 50, unit: 'g' }, { name: 'crate', qty: 30, unit: 'pc' }];
+    expect(v(convertUnit(3, 'pc', 'g', undefined, egg)).toString()).toBe('150');
+    expect(v(convertUnit(1, 'crate', 'kg', undefined, egg)).toString()).toBe('1.5');
+    expect(v(convertUnit(1, 'dozen', 'g', undefined, egg)).toString()).toBe('600');
+    expect(v(convertUnit(1, 'kg', 'pc', undefined, egg)).toString()).toBe('20');
+    // Still nothing between a piece and a volume without a density as well.
+    expect(errCode(convertUnit(1, 'pc', 'ml', undefined, egg))).toBe('INCOMPATIBLE_UNITS');
+    expect(v(convertUnit(1, 'pc', 'ml', '0.5', egg)).toString()).toBe('100');
+    expect(errCode(convertUnit(1, 'pc', 'g', undefined, levels))).toBe('INCOMPATIBLE_UNITS');
+  });
+});

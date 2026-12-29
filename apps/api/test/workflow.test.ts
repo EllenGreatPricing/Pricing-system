@@ -62,12 +62,17 @@ describe('ingredients (spec 2.1)', () => {
     const r1 = await h.call('POST', `${B()}/ingredients/import`, { token: consultant.token, payload: bad, headers: { 'content-type': 'text/csv' } });
     expect(r1.status).toBe(400);
     expect(r1.body.rows[0].row).toBe(3);
-    const good = 'name,purchase_unit,qty_per_pack,standard_unit,price\nRice,kg,50,g,90000\nrice ,kg,25,g,46000\n';
+    // One record per ingredient: the same name twice is a row error, not a second record.
+    const twice = 'name,purchase_unit,qty_per_pack,standard_unit,price\nRice,kg,50,g,90000\nrice ,kg,25,g,46000\n';
+    const r3 = await h.call('POST', `${B()}/ingredients/import`, { token: consultant.token, payload: twice, headers: { 'content-type': 'text/csv' } });
+    expect(r3.status).toBe(400);
+    expect(r3.body.rows).toEqual([{ row: 3, fields: { name: 'Also on row 2' } }]);
+    const good = 'name,purchase_unit,qty_per_pack,standard_unit,price\nRice,kg,50,g,90000\nRice flour,kg,25,g,46000\n';
     const r2 = await h.call('POST', `${B()}/ingredients/import`, { token: consultant.token, payload: good, headers: { 'content-type': 'text/csv' } });
     expect(r2.status).toBe(201);
     expect(r2.body.imported).toBe(2);
     const dup = await h.call('GET', `${B()}/ingredients/duplicates`, { token: consultant.token });
-    expect(dup.body.groups.map((g: any) => g.normalized)).toEqual(['rice']);
+    expect(dup.body.groups).toEqual([]);
   });
 });
 

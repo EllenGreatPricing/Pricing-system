@@ -111,6 +111,8 @@ Test suites:
 | End-to-end audit (21 Dec 2026) | [journey.test.ts](apps/api/test/journey.test.ts) takes one client through the whole specification in order, with its worked figures: registration, onboarding, correction, activation, costing, overhead, pricing, rounding, competitors, the client's own price change, sales, contribution, break-even, menu engineering, dashboard, report approval and release, revision, suspension, archive, export and the audit trail |
 | Fix list of 11 Dec 2026 | Phases 0 to 6 done (see the commits on `fix-list`). Phase 7 waits on the decisions below |
 | Development task B (23 Dec 2026): food costing requests from the website, Paystack payment, automatic business creation, Business ID, review status | Built and tested against a stand-in for Paystack ([requests-and-payments.md](docs/requests-and-payments.md), [task-b.test.ts](apps/api/test/task-b.test.ts)). Not yet run against the live Paystack account or the deployed website: that needs `PAYSTACK_SECRET_KEY` and `INTAKE_SECRET` set here, and `FC_SYSTEM_URL` and `FC_INTAKE_SECRET` on the website |
+| Food costing and pricing engine, part 1: ingredient costing (27 Dec 2026) | Built and tested ([ingredient-costing.md](docs/ingredient-costing.md), [ingredient-costing.test.ts](apps/api/test/ingredient-costing.test.ts)). Needs migration 027 on the hosted database before it is deployed |
+| Food costing and pricing engine, part 2: recipe and batch costing (27 Dec 2026) | Built and tested ([recipe-costing.md](docs/recipe-costing.md), [recipe-costing.test.ts](apps/api/test/recipe-costing.test.ts)). Needs migrations 027 and 028, in that order, on the hosted database before it is deployed |
 
 ### Waiting on Ellen Great Consulting
 

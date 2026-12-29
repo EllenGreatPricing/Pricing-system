@@ -165,6 +165,7 @@ a:hover { color: var(--ink); }
 .row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
 .row-between { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.grid-2.wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 16px 16px; }
 .spacer { flex: 1; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -496,6 +497,63 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.5; }
 .chip button { border: 0; background: transparent; color: inherit; cursor: pointer; width: 24px; height: 24px; margin-right: -8px; border-radius: 50%; font: inherit; font-size: 16px; line-height: 1; }
 .chip button:hover { background: var(--ok-border); }
 /* A list inside a narrow column: tighter cells, and headings that may wrap. */
+/* Ingredients: the filter row above the list, the parts of the form, the packaging steps and the worked-out cost. */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.filters .input { flex: 1 1 200px; max-width: 300px; }
+.badge.wrap { white-space: normal; text-align: left; }
+.form-parts section { min-width: 0; }
+.form-parts h4 { margin: 0 0 12px; font-size: var(--text-md); font-weight: 650; }
+.form-parts section + section { border-top: 1px solid var(--line); padding-top: 16px; }
+.pack-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.pack-step > span { min-width: 150px; }
+.pack-step .input { flex: 0 1 170px; }
+.pack-step .input.num { flex-basis: 110px; }
+.cost-headline strong { font-size: var(--text-2xl); font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.cost-result .table-wrap { margin-top: 12px; }
+@media (max-width: 640px) { .filters { padding: 12px 16px; } .filters .input { max-width: none; } .pack-step > span { flex: 1 0 100%; } }
+
+/* Recipe costing: a quantity with its unit, the ingredient lines, and the bar that saves. */
+fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
+.measure { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(88px, 1fr); gap: 8px; }
+.grid-form.wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.line-problem { color: var(--loss); }
+.table.lines td.pick { min-width: 230px; }
+.table.lines .line-problem { margin-top: 4px; }
+.table.lines input.num { min-width: 96px; }
+.table.lines select.input { min-width: 92px; }
+.table tfoot tr.grand td { background: var(--surface-3); font-size: var(--text-lg); }
+@media (min-width: 1024px) { .table td.product { min-width: 170px; } }
+.table.direct-costs th, .table.direct-costs td { padding-left: 6px; padding-right: 6px; }
+.table.direct-costs select.input { min-width: 124px; }
+.table.direct-costs td:nth-child(2) { min-width: 180px; }
+.table.direct-costs input.num { min-width: 84px; }
+.kv.sheet-facts { max-width: 640px; }
+.savebar {
+  position: sticky; bottom: 16px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 20px;
+  background: var(--white); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-overlay);
+}
+.savebar-text { flex: 1 1 220px; min-width: 0; }
+.savebar-cost strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 1023px) { .savebar { bottom: calc(var(--tabbar) + 24px + env(safe-area-inset-bottom)); } }
+@media (max-width: 640px) {
+  .savebar { padding: 8px 12px; gap: 8px; }
+  .savebar-text { flex-basis: 100%; }
+  .savebar-cost { margin-right: auto; }
+  .savebar-cost .muted { display: block; }
+  .table.cards tfoot { display: block; }
+  .table.cards tfoot tr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+  .table.cards tfoot tr.grand { background: var(--surface-3); }
+  .table.cards tfoot tr td, .table.cards tfoot tr.grand td { background: none; padding: 0; width: auto; }
+  .table.cards tfoot td:empty { display: none; }
+}
+/* The ingredient dropdown must be able to open past the edge of its table. */
+.table-wrap.roomy { position: relative; }
+@media (min-width: 1240px) { .table-wrap.roomy { overflow: visible; } }
+.panel-body.flush:has(.roomy) { overflow: visible; }
+/* Where the table has to scroll sideways it makes room for the open list instead. */
+@media (max-width: 1239px) { .table-wrap.roomy:has(.combo-list) { padding-bottom: 240px; } }
+.roomy .table.cards.lines td.pick { overflow: visible; }
+
 .table.compact th, .table.compact td { padding: 10px 12px; }
 .table.compact th { white-space: normal; vertical-align: bottom; }
 .table.compact td.cell-actions { white-space: nowrap; }

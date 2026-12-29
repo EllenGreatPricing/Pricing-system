@@ -24,12 +24,14 @@ export const CLIENT_EXPORT: Record<string, { columns: string[]; where?: string }
   ingredients: {
     columns: ['id', 'name', 'category', 'purchase_qty', 'purchase_unit', 'pack_count', 'qty_per_pack', 'standard_unit', 'price', 'price_date',
       'usable_qty', 'yield_pct', 'loss_pct', 'yield_method', 'density_g_per_ml', 'costing_method', 'supplier', 'notes',
-      'custom_unit', 'custom_unit_qty', 'custom_unit_content', 'purchased_std_qty', 'cost_per_standard_unit', 'usable_unit_cost', 'created_at', 'updated_at'],
+      'custom_unit', 'custom_unit_qty', 'custom_unit_content', 'bought_unit', 'pack_levels', 'piece_qty', 'piece_unit',
+      'yield_original_qty', 'yield_usable_qty', 'yield_unit', 'usable_std_qty', 'purchased_std_qty', 'cost_per_standard_unit', 'usable_unit_cost', 'created_at', 'updated_at'],
   },
-  ingredient_prices: { columns: ['ingredient_id', 'price', 'effective_from', 'created_at'] },
+  ingredient_prices: { columns: ['ingredient_id', 'price', 'effective_from', 'created_at', 'purchase_qty', 'bought_unit', 'pack_levels', 'purchased_std_qty', 'yield_pct', 'yield_method',
+    'unit_cost', 'standard_unit', 'previous_price', 'previous_unit_cost', 'previous_standard_unit'] },
   recipes: {
-    columns: ['id', 'name', 'category', 'description', 'preparation', 'notes', 'batch_size', 'expected_output', 'expected_saleable_output', 'output_unit',
-      'portion_size', 'version_no', 'status', 'ingredient_cost', 'packaging_cost', 'labour_cost', 'other_cost', 'batch_direct_cost',
+    columns: ['id', 'name', 'category', 'description', 'preparation', 'notes', 'batch_size', 'batch_unit', 'expected_output', 'production_unit', 'expected_saleable_output', 'output_unit',
+      'portion_size', 'portion_qty', 'portion_unit', 'production_batch_size', 'version_no', 'status', 'ingredient_cost', 'packaging_cost', 'labour_cost', 'other_cost', 'batch_direct_cost',
       'direct_cost_per_unit', 'ingredient_cost_per_unit', 'packaging_cost_per_unit', 'changed_since_approval', 'created_at', 'updated_at'],
   },
   recipe_lines: { columns: ['id', 'recipe_id', 'ingredient_id', 'qty', 'unit', 'line_cost'] },

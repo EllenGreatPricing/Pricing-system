@@ -84,20 +84,20 @@ await call('POST', '/v1/auth/password/reset', { body: { token: tokenFor(CLIENT),
 // Ingredients.
 const ing: Record<string, string> = {};
 const add = async (key: string, body: object) => { ing[key] = (await call('POST', `${B}/ingredients`, { token: t, body })).ingredient.id; };
-await add('rice', { name: 'Long grain rice', category: 'Grains', purchaseUnit: 'kg', qtyPerPack: '50', standardUnit: 'g', price: '92000', supplier: 'Mile 12 market' });
-await add('oil', { name: 'Vegetable oil', category: 'Oils', purchaseUnit: 'l', qtyPerPack: '20', standardUnit: 'ml', price: '52000', supplier: 'Mile 12 market' });
-await add('chicken', { name: 'Chicken (whole)', category: 'Meat', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '6500', usableQty: '700', yieldMethod: 'measured' });
-await add('beef', { name: 'Beef (suya cut)', category: 'Meat', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '9000', usableQty: '800', yieldMethod: 'measured' });
-await add('goat', { name: 'Goat meat', category: 'Meat', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '10500', yieldPct: '75', yieldMethod: 'estimated' });
-await add('tomato', { name: 'Tomato paste', category: 'Canned', purchaseUnit: 'g', packCount: '50', qtyPerPack: '210', standardUnit: 'g', price: '36000' });
+await add('rice', { name: 'Long grain rice', category: 'Grains and Cereals', purchase: { qty: '1', unit: 'bag', contains: [{ qty: '50', unit: 'kg' }] }, standardUnit: 'g', price: '92000', supplier: 'Mile 12 market' });
+await add('oil', { name: 'Vegetable oil', category: 'Oils and Fats', purchase: { qty: '1', unit: 'carton', contains: [{ qty: '4', unit: 'container' }, { qty: '5', unit: 'l' }] }, standardUnit: 'l', price: '52000', supplier: 'Mile 12 market' });
+await add('chicken', { name: 'Chicken (whole)', category: 'Meat and Poultry', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '6500', usableQty: '700', yieldMethod: 'measured' });
+await add('beef', { name: 'Beef (suya cut)', category: 'Meat and Poultry', purchase: { qty: '10', unit: 'kg' }, standardUnit: 'g', price: '90000', yieldTest: { originalQty: '10', usableQty: '8', unit: 'kg' } });
+await add('goat', { name: 'Goat meat', category: 'Meat and Poultry', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '10500', yieldPct: '75', yieldMethod: 'estimated' });
+await add('tomato', { name: 'Tomato paste', category: 'Sauces and Condiments', purchase: { qty: '1', unit: 'carton', contains: [{ qty: '50', unit: 'tin' }, { qty: '210', unit: 'g' }] }, standardUnit: 'g', price: '36000' });
 await add('pepper', { name: 'Scotch bonnet pepper', category: 'Vegetables', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '3000', yieldPct: '90', yieldMethod: 'estimated' });
 await add('onion', { name: 'Onions', category: 'Vegetables', purchaseUnit: 'kg', qtyPerPack: '10', standardUnit: 'g', price: '15000', yieldPct: '85', yieldMethod: 'estimated' });
-await add('suya', { name: 'Suya spice (yaji)', category: 'Spices', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '8000' });
+await add('suya', { name: 'Suya spice (yaji)', category: 'Seasonings and Spices', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '8000' });
 
 // Recipes.
 const recipe = async (body: object) => (await call('POST', `${B}/recipes`, { token: t, body })).recipe.id as string;
 const jollof = await recipe({
-  name: 'Jollof rice with chicken', category: 'Mains', expectedOutput: '20', expectedSaleableOutput: '19', portionSize: '1 plate',
+  name: 'Jollof rice with chicken', category: 'Rice Dishes', batchSize: '3', batchUnit: 'kg', expectedOutput: '10', productionUnit: 'kg', expectedSaleableOutput: '19', portionQty: '500', portionUnit: 'g',
   lines: [
     { ingredientId: ing.rice, qty: '3', unit: 'kg' }, { ingredientId: ing.oil, qty: '600', unit: 'ml' }, { ingredientId: ing.tomato, qty: '840', unit: 'g' },
     { ingredientId: ing.pepper, qty: '300', unit: 'g' }, { ingredientId: ing.onion, qty: '800', unit: 'g' }, { ingredientId: ing.chicken, qty: '4', unit: 'kg' },
@@ -105,12 +105,12 @@ const jollof = await recipe({
   directCosts: [{ kind: 'packaging', description: 'Takeaway pack', qty: '20', unitCost: '150' }, { kind: 'labour', description: 'Cook time', qty: '3', unitCost: '2500' }, { kind: 'other', description: 'Gas', qty: '1', unitCost: '3000' }],
 });
 const suya = await recipe({
-  name: 'Suya platter', category: 'Grill', expectedOutput: '1', expectedSaleableOutput: '1', portionSize: '300 g',
+  name: 'Suya platter', category: 'Snacks and Small Chops', batchSize: '1', batchUnit: 'platter', expectedOutput: '1', productionUnit: 'platter', expectedSaleableOutput: '1', outputUnit: 'platter', portionQty: '300', portionUnit: 'g',
   lines: [{ ingredientId: ing.beef, qty: '300', unit: 'g' }, { ingredientId: ing.suya, qty: '25', unit: 'g' }, { ingredientId: ing.onion, qty: '60', unit: 'g' }],
   directCosts: [{ kind: 'packaging', description: 'Foil and paper', qty: '1', unitCost: '200' }, { kind: 'labour', description: 'Grill time', qty: '1', unitCost: '500' }, { kind: 'other', description: 'Charcoal', qty: '1', unitCost: '350' }],
 });
 const soup = await recipe({
-  name: 'Goat meat pepper soup', category: 'Soups', expectedOutput: '12', expectedSaleableOutput: '12', portionSize: '1 bowl',
+  name: 'Goat meat pepper soup', category: 'Soups and Stews', batchSize: '1', batchUnit: 'pot', expectedOutput: '12', productionUnit: 'bowl', expectedSaleableOutput: '12', outputUnit: 'bowl', portionSize: '1 bowl',
   lines: [{ ingredientId: ing.goat, qty: '2.5', unit: 'kg' }, { ingredientId: ing.pepper, qty: '200', unit: 'g' }, { ingredientId: ing.onion, qty: '400', unit: 'g' }],
   directCosts: [{ kind: 'labour', description: 'Cook time', qty: '2', unitCost: '2500' }, { kind: 'other', description: 'Gas', qty: '1', unitCost: '2000' }],
 });

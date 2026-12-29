@@ -15,7 +15,7 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   ).rows[0];
   const recipes = (
     await q.query(
-      `SELECT r.id, r.name, r.category, r.expected_output, r.expected_saleable_output, r.output_unit, r.portion_size,
+      `SELECT r.id, r.name, r.category, r.expected_output, r.expected_saleable_output, r.output_unit, r.production_unit, r.batch_size, r.batch_unit, r.portion_size,
               r.version_no, r.status, r.ingredient_cost, r.packaging_cost, r.labour_cost, r.other_cost,
               r.batch_direct_cost, r.direct_cost_per_unit, r.ingredient_cost_per_unit, r.stale, r.calc_errors,
               p.target_margin, p.suggested_price, p.rounded_price, p.current_price, p.proposed_price,
@@ -38,7 +38,7 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const lines = (
     await q.query(
       `SELECT l.recipe_id, i.name AS ingredient, l.qty, l.unit, l.line_cost
-       FROM recipe_lines l JOIN ingredients i ON i.id = l.ingredient_id WHERE l.business_id = $1 ORDER BY i.name`,
+       FROM recipe_lines l JOIN ingredients i ON i.id = l.ingredient_id WHERE l.business_id = $1 ORDER BY l.position NULLS LAST, i.name`,
       [businessId],
     )
   ).rows;
@@ -111,7 +111,7 @@ export async function buildCostingSnapshot(q: Queryable, businessId: string) {
   const ingredients = (
     await q.query(
       `SELECT name, category, purchase_unit, pack_count, qty_per_pack, standard_unit, price, price_date, purchased_std_qty,
-              cost_per_standard_unit, usable_qty, yield_pct, loss_pct, yield_method, usable_unit_cost, costing_method, supplier,
+              cost_per_standard_unit, COALESCE(usable_std_qty, usable_qty) AS usable_qty, yield_pct, loss_pct, yield_method, usable_unit_cost, costing_method, supplier,
               custom_unit, custom_unit_qty, custom_unit_content
        FROM ingredients WHERE business_id = $1 AND archived_at IS NULL ORDER BY lower(name)`,
       [businessId],

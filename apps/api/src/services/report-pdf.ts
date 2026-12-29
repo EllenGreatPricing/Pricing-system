@@ -386,10 +386,16 @@ function competitorBlock(r: any, f: Formatter): Node[] {
   return out;
 }
 
+/** "20 kg", "38 portions", "1 plate". */
+const measured = (f: Formatter, qty: unknown, unit: string) =>
+  `${f.plain(qty as string)} ${/^(kg|g|mg|l|ml|cl|oz|lb)$/i.test(unit) || String(qty).replace(/\.0+$/, '') === '1' || unit.endsWith('s') ? unit : `${unit}s`}`;
+
 function recipeSection(r: any, f: Formatter, sec: CostingSections): Node[] {
   const unit = r.output_unit ?? 'unit';
   const priced = sec.pricing || sec.profitability;
-  const makes = `Makes ${f.plain(r.expected_output)} ${String(r.expected_output).replace(/\.0+$/, '') === '1' || unit.endsWith('s') ? unit : unit + 's'}, ${f.plain(r.expected_saleable_output)} saleable`;
+  // Reports frozen before production output had a unit of its own counted both the same way.
+  const made = r.production_unit ?? unit;
+  const makes = `Makes ${measured(f, r.expected_output, made)}, ${made === unit ? f.plain(r.expected_saleable_output) : measured(f, r.expected_saleable_output, unit)} saleable`;
   const tags = [COSTING_TAG[r.costing_status], ...(priced ? [r.profitability_status ? RESULT[r.profitability_status] : 'Not priced',
     r.margin_status && r.profitability_status === 'profit' ? MARGIN[r.margin_status] : null] : [])].filter(Boolean).join(' · ');
   const out: Node[] = [
@@ -429,7 +435,7 @@ function recipeSection(r: any, f: Formatter, sec: CostingSections): Node[] {
   const costing: [string, Node][] = sec.costing ? [
     ['Ingredients per batch', f.money(r.ingredient_cost)], ['Packaging', f.money(r.packaging_cost)], ['Direct labour', f.money(r.labour_cost)],
     ['Other direct costs', f.money(r.other_cost)], ['Batch direct cost', f.money(r.batch_direct_cost)],
-    ['Expected output', `${f.plain(r.expected_output)} ${unit}`], ['Expected saleable output', `${f.plain(r.expected_saleable_output)} ${unit}`],
+    ['Expected output', `${f.plain(r.expected_output)} ${made}`], ['Expected saleable output', `${f.plain(r.expected_saleable_output)} ${unit}`],
     ['Direct cost per saleable unit', f.money(r.direct_cost_per_unit)],
   ] : [];
   const left = [...pricing, ...profitability];

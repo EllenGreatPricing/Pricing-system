@@ -1,33 +1,47 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { api } from '../../lib/api';
-import { appPath, basePath, type Scope } from '../../lib/scope';
-import { date, naira, pct, rateAsPct } from '../../lib/format';
-import { BandFigures, Banner, Button, Empty, ErrorBanner, Input, Loading, Panel, Status, useToast } from '../../components/ui';
+import { appPath, basePath, canEdit, type Scope } from '../../lib/scope';
+import { counted, date, naira, pct, rateAsPct } from '../../lib/format';
+import { BandFigures, Banner, Button, Empty, ErrorBanner, Input, Loading, Panel, Select, Status } from '../../components/ui';
 import { MiniBar } from '../../components/PriceBar';
-import { ReadOnlyNotice, useRecalc, useRetire, type Pricing, type RateInUse, type Recipe } from './shared';
+import { inCategory, ReadOnlyNotice, RECIPE_CATEGORIES, useRetire, type Pricing, type RateInUse, type Recipe } from './shared';
 import { PackagingPanel } from './PackagingPanel';
-import { RecipeEditor } from './RecipeEditor';
+
+type Row = Recipe & { pricing: Pricing | null; business_name: string; ingredient_count: number };
+
+/** Where the costing of a recipe stands, in the words a consultant would use to decide what to open next. */
+function costingState(r: Row): { value: string; label: string } {
+  if (r.ingredient_count === 0) return { value: 'none', label: 'No ingredients' };
+  if (r.calc_errors || r.stale) return { value: 'stale', label: 'Needs attention' };
+  if (r.status !== 'approved') return { value: 'info', label: 'Costed, draft' };
+  return r.changed_since_approval ? { value: 'stale', label: 'Costs changed since approval' } : { value: 'approved', label: `Approved, version ${r.version_no}` };
+}
 
 export function RecipesView({ scope }: { scope: Scope }) {
   const base = basePath(scope);
   const nav = useNavigate();
   const qc = useQueryClient();
-  const toast = useToast();
-  const { mark } = useRecalc();
-  const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [view, setView] = useState<'costing' | 'prices'>('costing');
 
   // The list endpoint joins each recipe's pricing row, so one request covers the whole table.
-  const recipes = useQuery({ queryKey: ['recipes', base], queryFn: () => api<{ items: (Recipe & { pricing: Pricing | null })[]; overheadRate: RateInUse }>(`${base}/recipes`) });
+  const recipes = useQuery({ queryKey: ['recipes', base], queryFn: () => api<{ items: Row[]; overheadRate: RateInUse }>(`${base}/recipes`) });
   const staff = scope.kind === 'staff';
   const [showRetired, setShowRetired] = useState(false);
   const retired = useQuery({ queryKey: ['recipes', base, 'retired'], enabled: staff && showRetired, queryFn: () => api<{ items: (Recipe & { archived_at?: string | null })[] }>(`${base}/recipes?retired=true`) });
   const { restore } = useRetire('recipes', () => qc.invalidateQueries({ queryKey: ['recipes'] }));
-  const pricing = { data: new Map((recipes.data?.items ?? []).map((r) => [r.id, r.pricing] as const)) };
+  // Staff who look after several businesses move between their recipe lists from here.
+  const businesses = useQuery({ queryKey: ['businesses', 'switch'], enabled: staff, queryFn: () => api<{ items: { id: string; business_name: string }[] }>('/v1/businesses?limit=200') });
+  const others = businesses.data?.items ?? [];
+  const creates = staff && canEdit(scope, 'recipes');
+  const create = () => nav(appPath(scope, 'recipes/new'));
 
-  const items = (recipes.data?.items ?? []).filter((r) => !search || r.name.toLowerCase().includes(search.toLowerCase()));
+  const term = search.trim().toLowerCase();
+  const filtered = !!term || !!category;
+  const items = (recipes.data?.items ?? []).filter((r) => (!term || r.name.toLowerCase().includes(term)) && inCategory(r.category, category, RECIPE_CATEGORIES));
 
   const all = recipes.data?.items ?? [];
   const noun = scope.kind === 'client' ? 'Dishes' : 'Recipes';
@@ -53,16 +67,28 @@ export function RecipesView({ scope }: { scope: Scope }) {
         </Banner>
       )}
       <Panel
-        title={scope.kind === 'staff' ? 'Recipes and prices' : undefined}
-        actions={
-          <>
-            <Input type="search" placeholder={`Search ${noun.toLowerCase()}`} aria-label={`Search ${noun.toLowerCase()}`} value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: 200 }} />
-            {staff && <label className="check small"><input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} /> Show retired</label>}
-            {scope.kind === 'staff' && <Button onClick={() => setCreating(true)}>New recipe</Button>}
-          </>
-        }
+        title={staff ? 'Recipes' : undefined}
+        actions={creates && <Button onClick={create}>Add recipe</Button>}
         flush
       >
+        <div className="filters">
+          <Input type="search" placeholder={`Search ${noun.toLowerCase()}`} aria-label={`Search ${noun.toLowerCase()}`} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
+            <option value="">All categories</option>
+            {RECIPE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+            {all.some((r) => !r.category) && <option value="none">No category</option>}
+          </Select>
+          {scope.kind === 'staff' && others.length > 1 && (
+            <Select value={scope.businessId} onChange={(e) => nav(`/staff/businesses/${e.target.value}/recipes`)} aria-label="Business">
+              {others.map((b) => <option key={b.id} value={b.id}>{b.business_name}</option>)}
+            </Select>
+          )}
+          <div className="segmented" role="group" aria-label="What to show">
+            <button type="button" aria-pressed={view === 'costing'} onClick={() => setView('costing')}>Costing</button>
+            <button type="button" aria-pressed={view === 'prices'} onClick={() => setView('prices')}>Prices and margins</button>
+          </div>
+          {staff && <label className="check small"><input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} /> Show retired</label>}
+        </div>
         <ErrorBanner error={recipes.error} />
         {/* Audit: a calculated price is not an approved one. Say where the approval step is. */}
         {staff && (() => {
@@ -80,11 +106,52 @@ export function RecipesView({ scope }: { scope: Scope }) {
           <div className="panel-body"><Loading /></div>
         ) : items.length === 0 ? (
           <Empty
-            title={search ? `No ${noun.toLowerCase()} match` : `No ${noun.toLowerCase()} yet`}
-            action={scope.kind === 'staff' && !search ? <Button onClick={() => setCreating(true)}>Create the first recipe</Button> : undefined}
+            title={filtered ? `No ${noun.toLowerCase()} match` : `No ${noun.toLowerCase()} yet`}
+            action={filtered ? <Button variant="secondary" onClick={() => { setSearch(''); setCategory(''); }}>Clear the filters</Button> : creates ? <Button onClick={create}>Add the first recipe</Button> : undefined}
           >
-            {!search && (scope.kind === 'staff' ? 'Add ingredients first, then build each recipe from them.' : 'Your consultant will add your dishes here.')}
+            {!filtered && (staff ? 'Add ingredients first, then build each recipe from them.' : 'Your consultant will add your dishes here.')}
           </Empty>
+        ) : view === 'costing' ? (
+          <div className="table-wrap">
+            <table className="table cards">
+              <thead>
+                <tr>
+                  <th>{staff ? 'Product' : 'Dish'}</th>
+                  {staff && <th>Business</th>}
+                  <th>Category</th>
+                  <th className="num">Original batch size</th>
+                  <th className="num">Current selling price</th>
+                  <th>Ingredient costing</th>
+                  <th>Last updated</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((r) => {
+                  const state = costingState(r);
+                  const cost = r.ingredient_cost_per_unit;
+                  return (
+                    <tr key={r.id}>
+                      <td className="product"><Link to={appPath(scope, `recipes/${r.id}`)}><strong>{r.name}</strong></Link></td>
+                      {staff && <td className="small" data-label="Business">{r.business_name}</td>}
+                      <td className="small" data-label="Category">{r.category ?? <span className="muted">Not set</span>}</td>
+                      <td className="num" data-label="Original batch size">{counted(r.batch_size, r.batch_unit)}</td>
+                      <td className="num" data-label="Current selling price">{r.pricing?.current_price ? naira(r.pricing.current_price) : <span className="muted">Not recorded</span>}</td>
+                      <td data-label="Ingredient costing">
+                        <Status value={state.value} label={state.label} />
+                        {cost && <div className="small muted" style={{ marginTop: 4 }}>{naira(cost)} per {r.output_unit}</div>}
+                      </td>
+                      <td className="small" data-label="Last updated">{date(r.updated_at)}</td>
+                      <td className="num cell-actions">
+                        <Button variant="ghost" size="small" aria-label={`View ${r.name}`} onClick={() => nav(appPath(scope, `recipes/${r.id}`))}>View</Button>
+                        <Button variant="ghost" size="small" aria-label={`Open costing of ${r.name}`} onClick={() => nav(appPath(scope, `recipes/${r.id}/costing`))}>Open costing</Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <div className="table-wrap">
             <table className="table cards">
@@ -101,7 +168,7 @@ export function RecipesView({ scope }: { scope: Scope }) {
               </thead>
               <tbody>
                 {items.map((r) => {
-                  const p = pricing.data?.get(r.id) ?? null;
+                  const p = r.pricing;
                   const open = () => nav(appPath(scope, `recipes/${r.id}`));
                   return (
                     <tr
@@ -152,20 +219,6 @@ export function RecipesView({ scope }: { scope: Scope }) {
         </Panel>
       )}
       {scope.kind === 'staff' && <PackagingPanel businessId={scope.businessId} />}
-      {creating && (
-        <RecipeEditor
-          scope={scope}
-          recipe={null}
-          onClose={() => setCreating(false)}
-          onSaved={(r) => {
-            toast('Recipe created');
-            mark(r.recalculated);
-            qc.invalidateQueries({ queryKey: ['recipes', base] });
-            setCreating(false);
-            nav(appPath(scope, `recipes/${r.recipe.id}`));
-          }}
-        />
-      )}
     </div>
   );
 }

@@ -8,7 +8,7 @@ import { parse } from '../lib/validate';
 import { notifyStaff, sendEmail } from '../lib/notify';
 import { SIGNED_URL_TTL_SECONDS } from '../lib/storage';
 import { AppError, badRequest, conflict, notFound } from '../errors';
-import { D, convertUnit, costPerStandardUnit } from '@egf/engine';
+import { D, costPerStandardUnit } from '@egf/engine';
 import {
   ONBOARDING_FORMS, REGIONS, SECTIONS, SOURCES, UNLISTED, amount, buildRefs, entryProblem, monthName, planDirectCost, planExpenses, planIngredient, planPackaging, planProfile,
   planProjection, planRecipe, planSale, planYield, profileCurrency, profilePrefill, resolveRef, reviewNotes, submissionProblems, type MasterRecord, type RefSource,
@@ -18,7 +18,8 @@ import { flagRatesFor } from '../services/overhead';
 import { advanceEngagement, setEngagementWithin } from '../lib/engagement';
 import { recalculate } from '../services/recalculate';
 import type { Queryable } from '../db/types';
-import { customUnitOf, insertIngredient } from './costing';
+import { canMeasure, packUnitsOf, recordCosting } from '../lib/ingredient-costing';
+import { insertIngredient } from './costing';
 import { insertSale } from './analysis';
 import { checkUpload } from '../lib/filetype';
 
@@ -494,9 +495,8 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         const skip = (reason: string) => skipped.push({ section: 'ingredients', item: plan.name, reason });
         if (!plan.input) { skip(plan.problem!); continue; }
         if ((await q.query('SELECT 1 FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2)', [bid, plan.name])).rows.length) { skip('An ingredient with this name already exists'); continue; }
-        const ing = await insertIngredient(q, bid, actor, plan.input);
+        const { row: ing } = await insertIngredient(q, bid, actor, plan.input);
         if (ref(row)) await q.query('UPDATE ingredients SET onboarding_ref = $2 WHERE id = $1', [ing.id, ref(row)]);
-        await recalculate(q, bid, { entity: 'ingredient', id: ing.id });
         created.ingredients++;
       }
 
@@ -507,7 +507,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         if (!y.ingredient || !y.response || y.response === 'not_applicable') continue;
         const skip = (reason: string) => skipped.push({ section: 'ingredient_yield', item: y.ingredient, reason });
         const ing = (await q.query(
-          'SELECT id, yield_pct, usable_qty FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2) AND archived_at IS NULL ORDER BY created_at LIMIT 1 FOR UPDATE', [bid, y.ingredient])).rows[0];
+          'SELECT * FROM ingredients WHERE business_id = $1 AND lower(name) = lower($2) AND archived_at IS NULL ORDER BY created_at LIMIT 1 FOR UPDATE', [bid, y.ingredient])).rows[0];
         if (!ing) { skip(`There is no ingredient with this name in the workspace${y.yieldPct ? '' : '. Once it is added, its yield still needs deciding: the client had no figures'}`); continue; }
         if (ing.yield_pct !== null || ing.usable_qty !== null) { skip('This ingredient already has a yield recorded, which was left as it is'); continue; }
         const note = y.notes ? `Client note on yield: ${y.notes}` : null;
@@ -516,6 +516,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
             `UPDATE ingredients SET yield_pct = $2, yield_method = 'measured', costing_method = 'yield_adjusted', yield_review = NULL, notes = left(concat_ws(E'\n', notes, $3::text), 2000) WHERE id = $1`,
             [ing.id, y.yieldPct, note]);
           await recalculate(q, bid, { entity: 'ingredient', id: ing.id });
+          await recordCosting(q, ing.id, actor, null, ing);
           created.yields++;
         } else {
           await q.query(`UPDATE ingredients SET yield_review = 'needed', notes = left(concat_ws(E'\n', notes, $2::text), 2000) WHERE id = $1`, [ing.id, note]);
@@ -552,21 +553,22 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         if ((await q.query('SELECT 1 FROM recipes WHERE business_id = $1 AND lower(name) = lower($2)', [bid, plan.name])).rows.length) { skip('A product with this name already exists'); continue; }
         const p = plan.input;
         const r = (await q.query(
-          `INSERT INTO recipes (business_id, name, category, portion_size, expected_output, expected_saleable_output, output_unit, notes, onboarding_ref, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-          [bid, p.name, p.category, p.portionSize, p.expectedOutput, p.expectedSaleableOutput, p.outputUnit, p.notes, plan.id || null, actor])).rows[0];
-        for (const l of plan.lines) {
+          `INSERT INTO recipes (business_id, name, category, portion_size, expected_output, expected_saleable_output, output_unit, notes, onboarding_ref, created_by,
+             production_unit, batch_size, batch_unit, portion_qty, portion_unit)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $7, $11, $12, $13, $14) RETURNING id`,
+          [bid, p.name, p.category, p.portionSize, p.expectedOutput, p.expectedSaleableOutput, p.outputUnit, p.notes, plan.id || null, actor,
+            p.batchSize, p.batchUnit, p.portionQty, p.portionUnit])).rows[0];
+        for (const [position, l] of plan.lines.entries()) {
           const ing = await linked('ingredients', l.id, l.name);
           if (!ing) { skip(`Ingredient “${l.name}” is not in the workspace, so its line was left out. Add the ingredient, then the line.`); continue; }
           if (!l.qty || Number(l.qty) <= 0) { skip(`Ingredient “${ing.name}” has no quantity, so its line was left out`); continue; }
           // The unit the client measures in must be one this ingredient can be costed from.
-          const custom = customUnitOf(ing);
-          const unit = custom && custom.name.toLowerCase() === l.unit ? custom.name : l.unit;
-          if (!convertUnit(l.qty, unit, ing.standard_unit, ing.density_g_per_ml ?? undefined, custom).ok) {
+          const unit = packUnitsOf(ing).find((u) => u.name.toLowerCase() === l.unit)?.name ?? l.unit;
+          if (!canMeasure(ing, unit, l.qty)) {
             skip(`Ingredient “${ing.name}” is measured in ${l.unitLabel || 'an unknown unit'} in this recipe but costed per ${ing.standard_unit}, so its line was left out. Add it with a quantity that can be converted.`);
             continue;
           }
-          await q.query('INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [bid, r.id, ing.id, l.qty, unit, actor]);
+          await q.query('INSERT INTO recipe_lines (business_id, recipe_id, ingredient_id, qty, unit, created_by, position) VALUES ($1, $2, $3, $4, $5, $6, $7)', [bid, r.id, ing.id, l.qty, unit, actor, position]);
           created.recipeLines++;
         }
         for (const k of plan.packaging) {

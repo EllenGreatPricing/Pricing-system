@@ -101,7 +101,7 @@ const TONES: Record<string, 'good' | 'warn' | 'bad' | 'info' | undefined> = {
   new_client: undefined, onboarding_initiated: 'info', information_pending: 'warn', information_submitted: 'info',
   under_internal_review: 'info', assessment_in_progress: 'info', internal_review_and_approval: 'info',
   ready_for_handover: 'good', client_workspace_activated: 'good', completed: 'good',
-  target_achieved: 'good', above_target: 'good', below_target: 'warn',
+  info: 'info', target_achieved: 'good', above_target: 'good', below_target: 'warn',
   // food costing requests, their payments, and a business's review (task B)
   new: 'info', under_review: 'info', awaiting_client_response: 'warn', awaiting_payment: 'warn', payment_confirmed: 'good',
   declined: 'bad', withdrawn: undefined, initialised: 'info', success: 'good', flagged: 'bad', abandoned: undefined,

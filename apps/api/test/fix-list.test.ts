@@ -259,7 +259,10 @@ describe('M8, F3: retire and restore', () => {
 describe('U4: merging duplicate ingredients', () => {
   it('merging two "Rice" records leaves one, with every recipe line pointing at it', async () => {
     const keep = (await ingredient({ name: 'Rice', purchaseUnit: 'kg', qtyPerPack: '50', standardUnit: 'g', price: '90000' })).body.ingredient;
-    const dup = (await ingredient({ name: 'rice ', purchaseUnit: 'kg', qtyPerPack: '25', standardUnit: 'g', price: '46000' })).body.ingredient;
+    // A second "Rice" is refused now, so this stands for a pair recorded before that check existed.
+    expect((await ingredient({ name: 'rice ', purchaseUnit: 'kg', qtyPerPack: '25', standardUnit: 'g', price: '46000' })).body.code).toBe('DUPLICATE_NAME');
+    const dup = (await ingredient({ name: 'Rice, old entry', purchaseUnit: 'kg', qtyPerPack: '25', standardUnit: 'g', price: '46000' })).body.ingredient;
+    await h.db.execAsOwner(`UPDATE ingredients SET name = 'rice ' WHERE id = '${dup.id}'`);
     const r1 = (await recipeWith('Fried rice', [{ ingredientId: dup.id, qty: '1', unit: 'kg' }])).body.recipe;
     const r2 = (await recipeWith('White rice', [{ ingredientId: keep.id, qty: '500', unit: 'g' }])).body.recipe;
     expect(r1.lines[0].line_cost).toBe('1840.0000');

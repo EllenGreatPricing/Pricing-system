@@ -3,16 +3,74 @@ import { useMutation } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
 import { Banner, useToast } from '../../components/ui';
 import { canEdit, type Scope } from '../../lib/scope';
+import { plain, unitLabel } from '../../lib/format';
 
 export const UNITS = ['g', 'kg', 'mg', 'oz', 'lb', 'ml', 'l', 'cl', 'tsp', 'tbsp', 'cup', 'pc', 'each', 'portion', 'item', 'dozen'];
 
-export const COSTING_METHODS = [
-  { value: 'standard', label: 'Standard purchase cost', hint: 'Price ÷ quantity bought. No trimming loss.' },
-  { value: 'yield_adjusted', label: 'Yield-adjusted cost', hint: 'Uses the yield % to cost only the usable part.' },
-  { value: 'direct_usable', label: 'Direct usable cost', hint: 'Price ÷ the usable quantity you measured.' },
-] as const;
-export type CostingMethod = (typeof COSTING_METHODS)[number]['value'];
-export const costingMethodLabel = (m: string | null | undefined) => COSTING_METHODS.find((x) => x.value === m)?.label ?? '—';
+/** The set categories (the same list the client picks from at onboarding). Anything else is an "Other" in the consultant's words. */
+export const INGREDIENT_CATEGORIES = [
+  'Meat and Poultry', 'Fish and Seafood', 'Vegetables', 'Fruits', 'Grains and Cereals', 'Flour and Baking Ingredients',
+  'Dairy and Eggs', 'Oils and Fats', 'Seasonings and Spices', 'Sauces and Condiments', 'Beverages', 'Other',
+];
+
+/** The set product categories (the same list the client picks from at onboarding). */
+export const RECIPE_CATEGORIES = [
+  'Main Meals', 'Rice Dishes', 'Soups and Stews', 'Pasta and Noodles', 'Snacks and Small Chops', 'Pastries and Baked Products',
+  'Sandwiches and Wraps', 'Pizza', 'Burgers', 'Beverages', 'Desserts', 'Other',
+];
+/** "Other" gathers every category that is not one of the set names. */
+export const inCategory = (value: string | null, picked: string, set: string[]) =>
+  !picked || (picked === 'none' ? !value : picked === 'Other' ? !!value && (value === 'Other' || !set.includes(value)) : value === picked);
+
+type Dimension = 'weight' | 'volume' | 'count';
+const DIMENSIONS: Record<string, Dimension> = {
+  mg: 'weight', g: 'weight', kg: 'weight', oz: 'weight', lb: 'weight', ml: 'volume', cl: 'volume', l: 'volume', tsp: 'volume', tbsp: 'volume', cup: 'volume',
+  pc: 'count', each: 'count', portion: 'count', item: 'count', dozen: 'count', piece: 'count', pieces: 'count',
+};
+/** What a unit measures, or null for a pack: a carton, a tin, a bag. */
+export const dimensionOf = (u: string): Dimension | null => DIMENSIONS[u.trim().toLowerCase()] ?? null;
+
+const PLURAL: Record<string, string> = { box: 'boxes', pc: 'pieces', loaf: 'loaves', bunch: 'bunches', dozen: 'dozen' };
+/** A unit as read in a sentence or a cell: "4 containers", "20 L", "1 piece". */
+export function unitName(u: string | null | undefined, qty?: string | null): string {
+  if (!u) return '';
+  const d = dimensionOf(u);
+  if (d === 'weight' || d === 'volume') return unitLabel(u);
+  const many = qty !== undefined && qty !== null && Number(qty) !== 1;
+  return many ? PLURAL[u] ?? (u.endsWith('s') ? u : `${u}s`) : u === 'pc' ? 'piece' : u;
+}
+export const measured = (qty: string | null | undefined, u: string | null | undefined) => (qty == null ? '—' : `${plain(qty, 3)} ${unitName(u, qty)}`);
+
+export type PackLevel = { qty: string; unit: string };
+/** "4 containers × 5 L" for what one carton holds. */
+export const packText = (levels: PackLevel[] | null | undefined) => (levels ?? []).map((l) => measured(l.qty, l.unit)).join(' × ');
+
+/** Units a recipe line can use for an ingredient beside the built-in ones: its pack, at every level. */
+export const packUnits = (i: Ingredient | undefined): string[] => {
+  if (!i) return [];
+  const names = [i.custom_unit, ...(i.pack_levels?.length ? [i.bought_unit, ...i.pack_levels.slice(0, -1).map((l) => l.unit)] : [])];
+  return [...new Set(names.filter((n): n is string => !!n && dimensionOf(n) === null).map((n) => n.toLowerCase()))];
+};
+
+/** The value once it has stopped changing for `ms`, so typing does not send a request per key. */
+export function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
+/** Why an ingredient has no cost, in words a person can act on; null when it has one. */
+export function costProblem(i: Pick<Ingredient, 'usable_unit_cost' | 'calc_errors'> & { stale?: boolean }): string | null {
+  if (i.usable_unit_cost !== null && !i.stale) return null;
+  const e = i.calc_errors?.[0];
+  if (e?.code === 'INCOMPATIBLE_UNITS') return /density/.test(e.message) ? 'Needs a density to convert' : 'Needs the weight or volume of one piece to convert';
+  return e?.message ?? 'Not calculated yet';
+}
+
+export type CostingMethod = 'standard' | 'yield_adjusted' | 'direct_usable';
 
 export const FREQUENCIES = [
   { value: 'monthly', label: 'This month only' },
@@ -36,6 +94,22 @@ export const MARGIN_STATUS: Record<string, string> = {
 export type Recalculated = { entity: 'ingredients' | 'recipes' | 'pricing'; id: string; ok: boolean; errors?: { code: string; message: string }[] }[];
 
 export type Ingredient = {
+  /** What was bought: purchase_qty of bought_unit, each holding pack_levels (from the outside in). */
+  bought_unit: string | null;
+  pack_levels: PackLevel[] | null;
+  /** What one piece weighs or holds, for this ingredient only. */
+  piece_qty: string | null;
+  piece_unit: string | null;
+  /** A weighed yield: usable out of original. */
+  yield_original_qty: string | null;
+  yield_usable_qty: string | null;
+  yield_unit: string | null;
+  /** The usable part of the current purchase, in the standard unit. */
+  usable_std_qty: string | null;
+  /** When its price, purchase or yield last changed. In the list only. */
+  last_costed_at?: string | null;
+  archived_at?: string | null;
+  merged_into_id?: string | null;
   /** Onboarding: the client could not give a yield, so the team still has to decide one. */
   yield_review?: 'needed' | null;
   // H6: the ingredient's own pack unit (tin, bag, carton): one holds custom_unit_qty of custom_unit_content.
@@ -121,8 +195,15 @@ export type Recipe = {
   batch_size: string | null;
   expected_output: string;
   expected_saleable_output: string;
+  /** What is sold is counted in output_unit; what the batch makes, in production_unit. */
   output_unit: string;
+  production_unit: string;
+  batch_unit: string | null;
+  production_batch_size: string | null;
+  portion_qty: string | null;
+  portion_unit: string | null;
   portion_size: string | null;
+  updated_at: string;
   description: string | null;
   preparation: string | null;
   notes: string | null;
@@ -156,6 +237,34 @@ export type RecipeFull = Recipe & {
   directCosts: { id: string; kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unit_cost: string; purchase_qty: string | null; purchase_price: string | null; packaging_item_id?: string | null }[];
   pricing: Pricing | null;
   overheadRate?: RateInUse;
+};
+
+/** The product costing sheet, as the API works it out. The live preview of an unsaved recipe is the same thing. */
+export type CostingSheet = {
+  product: { id: string; name: string; business: { id: string; name: string }; category: string | null; currentSellingPrice: string | null };
+  recipe: { status: 'draft' | 'approved'; versionNo: number; changedSinceApproval: boolean; updatedAt: string; batchSize: string | null; batchUnit: string | null; productionBatchSize: string | null; scalingFactor: string | null };
+  ingredients: {
+    id: string; ingredientId: string; name: string; qty: string; unit: string; standardUnit: string; effectiveUnitCost: string | null; costPerRecipeUnit: string | null;
+    yieldPct: string | null; yieldMethod: string | null; cost: string | null; error: string | null; scaledQty: string | null; scaledCost: string | null;
+  }[];
+  output: {
+    production: { qty: string; unit: string } | null; saleable: { qty: string; unit: string } | null; unit: string;
+    portion: { qty: string; unit: string } | null; portionText: string | null; theoreticalPortions: string | null; problem: string | null;
+  };
+  ingredientCost: { batch: string | null; perSaleableUnit: string | null; perPortion: string | null };
+  scaled: { ingredientCost: string | null; otherDirectCost: string; directCost: string | null; production: string | null; saleable: string | null; directCosts: { kind: string; description: string; qty: string; cost: string }[] } | null;
+  currentPriceCheck: { price: string; afterIngredients: string; ingredientPct: string | null } | null;
+  otherCosts: {
+    items: { id: string; kind: 'packaging' | 'labour' | 'other'; description: string; qty: string; unitCost: string; cost: string; fromPackagingList: boolean }[];
+    perUnit: { packaging: string | null; labour: string | null; other: string | null };
+    packaging: string; labour: string; other: string; batchDirectCost: string | null; directCostPerUnit: string | null;
+    overheadRate: string | null; overheadPerUnit: string | null; totalCostPerUnit: string | null;
+  };
+  approved: {
+    versionNo: number; approvedAt: string; ingredientCost: string | null; ingredientCostPerUnit: string | null; directCostPerUnit: string | null;
+    ingredients: { ingredientId: string; name: string; qty: string; unit: string; unitCost: string | null; standardUnit: string | null; cost: string | null }[];
+  } | null;
+  errors: { code: string; message: string }[] | null;
 };
 
 /**

@@ -3,14 +3,15 @@ import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { appPath, canEdit, type Scope } from '../../lib/scope';
-import { currency, date, dateTime, naira, pct, pctToRate, plain, rateAsPct, shift, humanize, sym } from '../../lib/format';
+import { counted, currency, date, dateTime, naira, pct, pctToRate, plain, rateAsPct, shift, humanize, sym } from '../../lib/format';
 import { useConfirm } from '../../components/Confirm';
 import { useDocumentTitle } from '../../lib/title';
 import { useUnsavedChanges } from '../../lib/unsaved';
 import { BandDetail, Banner, Button, CalcErrors, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { PriceBar } from '../../components/PriceBar';
 import { MARGIN_STATUS, ReadOnlyNotice, isPositive, opt, trimZeros, useRecalc, useRetire, type Assessment, type Pricing, type Recalculated, type RecipeFull } from './shared';
-import { RecipeEditor } from './RecipeEditor';
+import { CostingSheetPanel } from './CostingSheetPanel';
+import { DirectCostsEditor } from './DirectCostsEditor';
 
 /** Spec 2.6.2 suggested target margins. */
 const MARGIN_PRESETS = ['5', '10', '15', '20', '25', '30', '35', '40'];
@@ -19,15 +20,11 @@ const PRICE_LABEL: Record<string, string> = { current: 'Current price', proposed
 
 const bare = (v: string | null | undefined) => (v === null || v === undefined ? '' : plain(v, 4).replace(/,/g, ''));
 
-const plural = (unit: string, qty: string) => (qty.replace(/.0+$/, '') === '1' || unit.endsWith('s') ? unit : `${unit}s`);
-
-
 export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { mark, cls } = useRecalc();
   const [editing, setEditing] = useState(false);
-  const [scaling, setScaling] = useState(false);
   // Spec 2.3.4: approving a costing whose labour may also be in overhead needs a reason.
   const [labourConfirm, setLabourConfirm] = useState(false);
   const [labourNote, setLabourNote] = useState('');
@@ -121,11 +118,10 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
             {r.changed_since_approval && <Status value="stale" label="Figures changed since approval" />}
           </>
         }
-        sub={<>{r.category ? `${r.category}. ` : ''}A batch makes {plain(r.expected_output)} {plural(r.output_unit, r.expected_output)}, of which {plain(r.expected_saleable_output)} can be sold{r.portion_size ? `. Portion: ${r.portion_size}` : ''}{r.batch_size ? `. Standard batch size: ${plain(r.batch_size)}` : ''}.</>}
+        sub={<>{r.category ? `${r.category}. ` : ''}A batch{r.batch_size ? ` of ${counted(r.batch_size, r.batch_unit)}` : ''} makes {counted(r.expected_output, r.production_unit)}, of which {counted(r.expected_saleable_output, r.output_unit)} can be sold{r.portion_size ? `. Portion: ${r.portion_size}` : ''}.</>}
         actions={
           <>
-            <Button variant="secondary" onClick={() => setScaling(true)} disabled={r.lines.length === 0}>Scale batch</Button>
-            {editable && <Button variant="secondary" onClick={() => setEditing(true)}>Edit recipe</Button>}
+            <Button variant="secondary" onClick={() => navigate(appPath(scope, `recipes/${r.id}/costing`))}>{editable ? 'Open recipe costing' : 'View recipe costing'}</Button>
             {staff && <Button variant="secondary" busy={duplicate.isPending} onClick={() => duplicate.mutate()}>Duplicate</Button>}
             {staff && (
               <Button
@@ -232,57 +228,7 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
 
       <PricingPanel scope={scope} recipe={r} pricing={p} cls={cls} onSaved={(rec) => { refresh(); mark(rec); }} />
 
-      <Panel title="Direct cost">
-        <div className="stack">
-          <div className={cls(r.id)}>
-            <Figures
-              items={[
-                { label: 'Ingredients per batch', value: naira(r.ingredient_cost) },
-                { label: 'Packaging', value: naira(r.packaging_cost) },
-                { label: 'Labour', value: naira(r.labour_cost) },
-                { label: 'Other', value: naira(r.other_cost) },
-                { label: 'Direct cost per batch', value: naira(r.batch_direct_cost) },
-                { label: `Per saleable ${r.output_unit}`, value: naira(r.direct_cost_per_unit) },
-                // M13: overhead and total cost for the whole batch (per unit × saleable output).
-                ...(p?.overhead_per_batch ? [{ label: 'Overhead per batch', value: naira(p.overhead_per_batch) }] : []),
-                ...(p?.total_cost_per_batch ? [{ label: 'Total cost per batch', value: naira(p.total_cost_per_batch) }] : []),
-              ]}
-            />
-          </div>
-          <div className="grid-2">
-            <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Ingredient</th><th className="num">Quantity</th><th className="num">Line cost</th></tr></thead>
-                <tbody>
-                  {r.lines.length === 0 && <tr><td colSpan={3} className="muted">No ingredients</td></tr>}
-                  {r.lines.map((l) => (
-                    <tr key={l.id} className={cls(r.id)}>
-                      <td>{l.ingredient_name}</td>
-                      <td className="num">{plain(l.qty, 3)} {l.unit}</td>
-                      <td className="num">{naira(l.line_cost)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Other cost</th><th className="num">Quantity</th><th className="num">Cost</th></tr></thead>
-                <tbody>
-                  {r.directCosts.length === 0 && <tr><td colSpan={3} className="muted">No packaging, labour or other costs</td></tr>}
-                  {r.directCosts.map((d) => (
-                    <tr key={d.id}>
-                      <td>{d.description} <span className="muted small">{d.kind}{d.packaging_item_id ? ', from packaging list' : ''}</span></td>
-                      <td className="num">{plain(d.qty, 3)}</td>
-                      <td className="num">{naira(d.unit_cost)} each</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </Panel>
+      <CostingSheetPanel recipeId={r.id} flash={cls(r.id)} onEditCosts={editable ? () => setEditing(true) : undefined} />
 
       {(r.preparation || r.notes) && (
         <Panel title="Preparation and notes">
@@ -299,12 +245,13 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
         <Panel title="Approved versions" flush>
           {versions.data?.items.length ? (
             <table className="table">
-              <thead><tr><th>Version</th><th>Approved</th><th className="num">Direct cost per unit</th><th className="num">Price</th><th>Engine</th></tr></thead>
+              <thead><tr><th>Version</th><th>Approved</th><th className="num">Ingredient cost per unit</th><th className="num">Direct cost per unit</th><th className="num">Price</th><th>Engine</th></tr></thead>
               <tbody>
                 {versions.data.items.map((v) => (
                   <tr key={v.id}>
                     <td>Version {v.version_no}</td>
                     <td>{dateTime(v.approved_at)}</td>
+                    <td className="num">{naira(v.snapshot.ingredient_cost_per_unit)}</td>
                     <td className="num">{naira(v.snapshot.direct_cost_per_unit)}</td>
                     <td className="num">{naira(v.snapshot.pricing?.evaluated_price)}</td>
                     <td className="small muted">{v.engine_version}</td>
@@ -319,19 +266,18 @@ export function RecipeDetailView({ scope, recipeId }: { scope: Scope; recipeId: 
       )}
 
       {editing && (
-        <RecipeEditor
+        <DirectCostsEditor
           scope={scope}
           recipe={r}
           onClose={() => setEditing(false)}
           onSaved={(res) => {
-            toast('Recipe saved');
+            toast('Costs saved');
             setEditing(false);
             refresh();
             mark(res.recalculated);
           }}
         />
       )}
-      {scaling && <ScaleModal recipe={r} canSave={staff} onSaved={(id) => { setScaling(false); navigate(appPath(scope, `recipes/${id}`)); }} onClose={() => setScaling(false)} />}
     </div>
   );
 }
@@ -707,91 +653,5 @@ function CompetitorsPanel({ recipeId }: { recipeId: string }) {
         </div>
       </Modal>
     </Panel>
-  );
-}
-
-type ScaleResult = {
-  factor: string; newOutput: string; saleableOutput: string; outputUnit: string | null;
-  lines: { ingredient: string; unit: string; qty: string; lineCost: string | null }[];
-  directCosts: { kind: string; description: string; qty: string }[];
-  ingredientCost: string | null; packagingCost: string | null; labourCost: string | null; otherCost: string | null;
-  batchDirectCost: string | null; directCostPerUnit: string | null; incomplete: string | null;
-};
-
-/** Spec 2.2.6: quantities and the batch total at a new size; staff can keep it as a new recipe. */
-function ScaleModal({ recipe, canSave, onSaved, onClose }: { recipe: RecipeFull; canSave: boolean; onSaved: (id: string) => void; onClose: () => void }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [out, setOut] = useState('');
-  const [name, setName] = useState('');
-  const run = useMutation({
-    mutationFn: (size: string) => api<ScaleResult>(`/v1/recipes/${recipe.id}/scale`, { body: { newOutput: size } }),
-  });
-  const save = useMutation({
-    mutationFn: () => api<{ recipe: RecipeFull }>(`/v1/recipes/${recipe.id}/scale/save`, { body: { newOutput: run.data!.newOutput, ...(name.trim() ? { name: name.trim() } : {}) } }),
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ['recipes'] });
-      toast(`Saved as ${res.recipe.name}`);
-      onSaved(res.recipe.id);
-    },
-  });
-  const d = run.data;
-  const shown = d && d.newOutput === out;
-  return (
-    <Modal
-      open wide onClose={onClose} title={`Scale ${recipe.name}`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>Close</Button>
-          {canSave && shown && <Button busy={save.isPending} onClick={() => save.mutate()}>Save as new recipe</Button>}
-        </>
-      }
-    >
-      <div className="stack">
-        <p>The batch currently makes {plain(recipe.expected_output)} {recipe.output_unit}. Enter a new batch size to see the quantities and what the batch costs. The saved recipe does not change{canSave ? '; you can keep the new size as a separate recipe' : ''}.</p>
-        <div className="row" style={{ alignItems: 'flex-end' }}>
-          <Field label={`New batch size (${recipe.output_unit})`}><NumberInput value={out} onChange={setOut} /></Field>
-          <Button busy={run.isPending} disabled={!isPositive(out)} onClick={() => run.mutate(out)}>Show quantities</Button>
-        </div>
-        <ErrorBanner error={run.error} />
-        {d && (
-          <>
-            {!shown && <Banner tone="info">The batch size has changed. Select Show quantities to update the figures.</Banner>}
-            <table className="table">
-              <thead><tr><th>Ingredient</th><th className="num">Quantity</th><th className="num">Cost</th></tr></thead>
-              <tbody>
-                {d.lines.map((l, i) => (
-                  <tr key={i}><td>{l.ingredient}</td><td className="num">{plain(l.qty, 3)} {l.unit}</td><td className="num">{naira(l.lineCost)}</td></tr>
-                ))}
-                {d.directCosts.map((c, i) => (
-                  <tr key={`d${i}`}><td>{c.description} <span className="muted small">({humanize(c.kind)})</span></td><td className="num">{plain(c.qty, 3)}</td><td className="num muted">—</td></tr>
-                ))}
-              </tbody>
-            </table>
-            {d.incomplete ? (
-              <Banner tone="warn">{d.incomplete}</Banner>
-            ) : (
-              <Figures
-                items={[
-                  { label: 'Ingredients', value: naira(d.ingredientCost) },
-                  ...(d.packagingCost && Number(d.packagingCost) ? [{ label: 'Packaging', value: naira(d.packagingCost) }] : []),
-                  ...(d.labourCost && Number(d.labourCost) ? [{ label: 'Labour', value: naira(d.labourCost) }] : []),
-                  ...(d.otherCost && Number(d.otherCost) ? [{ label: 'Other direct costs', value: naira(d.otherCost) }] : []),
-                  { label: 'Batch total', value: <strong>{naira(d.batchDirectCost)}</strong> },
-                  { label: `Makes (saleable)`, value: `${plain(d.saleableOutput, 3)} ${d.outputUnit ?? ''}` },
-                  { label: 'Cost per saleable unit', value: naira(d.directCostPerUnit) },
-                ]}
-              />
-            )}
-            {canSave && shown && (
-              <Field label="Name for the new recipe" hint="Leave empty to use the batch size in the name">
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={`${recipe.name} (batch of ${plain(out)} ${recipe.output_unit ?? ''})`} />
-              </Field>
-            )}
-            <ErrorBanner error={save.error} />
-          </>
-        )}
-      </div>
-    </Modal>
   );
 }

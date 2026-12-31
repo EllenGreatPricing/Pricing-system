@@ -1,6 +1,6 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, ArrowRight, Bell, Building2, CalendarClock, Check, ChefHat, CircleCheck, ClipboardCheck, Clock3, Crown, FileText, Info, LayoutDashboard, LifeBuoy, Lock, LogOut, Menu, Pencil, Save, Scale, Settings as SettingsIcon, Store, TrendingUp, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Bell, Building2, CalendarClock, Check, ChefHat, ChevronDown, CircleCheck, ClipboardCheck, Clock3, Crown, FileText, Info, LayoutDashboard, LifeBuoy, Lock, LogOut, Menu, Pencil, Save, Scale, Search, Settings as SettingsIcon, Store, TrendingUp, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { date, dateTime, setCurrency } from '../../lib/format';
 import { BrandMark } from '../../components/Brand';
@@ -168,6 +168,16 @@ export function Onboarding() {
     qc.removeQueries({ queryKey: ['onboarding', token] });
     setLoggedOut(true);
   };
+  // What the header search looks through: the pages of the portal, the nine sections, and every
+  // record the client has saved (an ingredient, a product, an expense), which opens its section.
+  const searchItems: SearchItem[] = [
+    { label: 'Dashboard', hint: 'Page', to: OVERVIEW }, { label: 'My Business', hint: 'Page', to: BUSINESS }, { label: 'Notifications', hint: 'Page', to: NOTICES },
+    { label: 'Support', hint: 'Page', to: SUPPORT }, { label: 'Settings', hint: 'Page', to: SETTINGS },
+    { label: 'Supporting Documents', hint: 'Onboarding', to: DOCUMENTS }, { label: 'Review and Submit', hint: 'Onboarding', to: REVIEW },
+    ...forms.map((f, i) => ({ label: f.title, hint: `Section ${i + 1}`, to: f.section })),
+    ...forms.flatMap((f) => summarise(f, bySection.get(f.section)?.payload).flatMap((l) => (l.names ?? []).map((name) => ({ label: name, hint: f.title, to: f.section })))),
+    ...documents.map((d) => ({ label: d.filename, hint: 'Document', to: DOCUMENTS })),
+  ];
   const inOnboarding = steps.includes(open);
   const toOnboarding = steps.includes(resume) ? resume : REVIEW;
   const initials = businessName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
@@ -220,11 +230,13 @@ export function Onboarding() {
             <strong>Welcome, {businessName}!</strong>
             <span>Your food costing journey, all in one place.</span>
           </div>
+          <PortalSearch items={searchItems} onGo={(v) => go(v)} />
           <button type="button" className="icon-btn onb-bell" aria-label={`Notifications${requests.length ? `: ${requests.length} need your attention` : ''}`} onClick={() => go(NOTICES)}>
             <Bell aria-hidden />{requests.length > 0 && <span className="icon-count">{requests.length}</span>}
           </button>
           <TopChip clock={clock} />
-          <span className="avatar" aria-hidden="true">{initials}</span>
+          <AccountMenu initials={initials} name={business.clientName?.trim().split(/\s+/)[0] || businessName} business={businessName} email={business.contactEmail}
+            onOpen={(v) => go(v)} onLogOut={logOut} />
         </header>
         {inOnboarding && (
           <div className="onb-lead">
@@ -419,6 +431,91 @@ function EngagementStatus({ engagement }: { engagement: Engagement }) {
       </ol>
       <p className="muted small">Your status is updated by Ellen Great Consulting as your engagement progresses.</p>
     </section>
+  );
+}
+
+type SearchItem = { label: string; hint: string; to: string };
+
+/**
+ * The header search: type part of a name, pick it, go there. It looks through the portal's
+ * pages, the sections and the client's own saved records, all already on the page, so nothing
+ * is asked of the server. Arrow keys move, Enter opens, Escape closes.
+ */
+function PortalSearch({ items, onGo }: { items: SearchItem[]; onGo: (view: string) => void }) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const listId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
+  const q = query.trim().toLowerCase();
+  const shown = q ? items.filter((i) => `${i.label} ${i.hint}`.toLowerCase().includes(q)).slice(0, 8) : [];
+  const close = () => { setOpen(false); setQuery(''); };
+  const pick = (i: SearchItem) => { close(); onGo(i.to); };
+  useEffect(() => {
+    if (open) listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [current, open]);
+  return (
+    <div className="shell-search combo onb-search" role="search" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+      <Search aria-hidden />
+      <input
+        className="input" type="search" role="combobox" aria-label="Search your portal" aria-expanded={open && !!q} aria-controls={listId} aria-autocomplete="list"
+        autoComplete="off" placeholder="Search your portal…" value={query}
+        onFocus={() => setOpen(true)}
+        onChange={(e) => { setQuery(e.target.value); setOpen(true); setCurrent(0); }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setCurrent((i) => Math.min(shown.length - 1, i + 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setCurrent((i) => Math.max(0, i - 1)); }
+          else if (e.key === 'Enter' && shown[current]) { e.preventDefault(); pick(shown[current]); }
+          else if (e.key === 'Escape' && (open || query)) { e.preventDefault(); close(); }
+        }}
+      />
+      {open && q && (
+        <ul id={listId} role="listbox" ref={listRef} className="combo-list" tabIndex={-1}>
+          {shown.length === 0 && <li className="combo-empty">Nothing matches “{query.trim()}”</li>}
+          {shown.map((i, n) => (
+            <li key={`${i.to}:${i.label}:${n}`} role="option" aria-selected={n === current} data-active={n === current}
+              onMouseEnter={() => setCurrent(n)} onMouseDown={(e) => { e.preventDefault(); pick(i); }}>
+              {i.label}<span>{i.hint}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Who the portal belongs to, at the right of the header. Opens a short menu: My Business, Settings, Log Out. */
+function AccountMenu({ initials, name, business, email, onOpen, onLogOut }: {
+  initials: string; name: string; business: string; email: string | null; onOpen: (view: string) => void; onLogOut: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  const choose = (act: () => void) => () => { setOpen(false); act(); };
+  return (
+    <div className="account" ref={ref}>
+      <button type="button" className="account-btn" aria-expanded={open} aria-controls={menuId} aria-label={`Account: ${name}`} onClick={() => setOpen((o) => !o)}>
+        <span className="avatar" aria-hidden="true">{initials}</span>
+        <span>Hello, {name}</span>
+        <ChevronDown aria-hidden />
+      </button>
+      {open && (
+        <div className="account-menu" id={menuId}>
+          <div className="account-who"><strong>{business}</strong>{email && <span>{email}</span>}</div>
+          <button type="button" onClick={choose(() => onOpen(BUSINESS))}><Building2 aria-hidden />My Business</button>
+          <button type="button" onClick={choose(() => onOpen(SETTINGS))}><SettingsIcon aria-hidden />Settings</button>
+          <button type="button" onClick={choose(onLogOut)}><LogOut aria-hidden />Log Out</button>
+        </div>
+      )}
+    </div>
   );
 }
 

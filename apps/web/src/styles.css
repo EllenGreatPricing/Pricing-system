@@ -898,6 +898,7 @@ code.secret { font: 500 var(--text-sm) / 1.5 var(--font-mono); word-break: break
 .btn.ghost.danger-text:hover:not(:disabled) { background: var(--loss-wash); color: var(--loss); }
 .record-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 24px; margin: 0; }
 .record-facts > div { min-width: 0; }
+.record-facts.wide { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 .record-facts dt { font-size: var(--text-sm); color: var(--ink-3); }
 .record-facts dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .on-record { display: flex; flex-direction: column; gap: 16px; background: var(--sage-wash); border-color: var(--sage-line); box-shadow: none; }

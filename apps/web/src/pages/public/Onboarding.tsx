@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, ArrowRight, Bell, Building2, CalendarClock, Check, ChefHat, CircleCheck, ClipboardCheck, Clock3, Crown, FileText, Info, LayoutDashboard, LifeBuoy, Lock, Menu, Pencil, Save, Scale, Store, TrendingUp, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Bell, Building2, CalendarClock, Check, ChefHat, CircleCheck, ClipboardCheck, Clock3, Crown, FileText, Info, LayoutDashboard, LifeBuoy, Lock, LogOut, Menu, Pencil, Save, Scale, Settings as SettingsIcon, Store, TrendingUp, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { date, dateTime, setCurrency } from '../../lib/format';
 import { BrandMark } from '../../components/Brand';
@@ -64,7 +64,7 @@ function useOnboardingToken(): string | null {
 
 /** Which page of the portal is open: the welcome, a section, the documents, the review or the confirmation. */
 type View = string;
-const WELCOME = 'welcome', OVERVIEW = 'dashboard', DOCUMENTS = 'documents', REVIEW = 'review', BUSINESS = 'business', NOTICES = 'notifications', SUPPORT = 'support';
+const WELCOME = 'welcome', OVERVIEW = 'dashboard', DOCUMENTS = 'documents', REVIEW = 'review', BUSINESS = 'business', NOTICES = 'notifications', SUPPORT = 'support', SETTINGS = 'settings';
 /** Parts of the client portal that open once their results exist. They are named in the menu, and closed until then. */
 const LATER = ['Food Costing', 'Reports', 'Price Management'];
 const storedView = () => { try { return sessionStorage.getItem(VIEW_KEY); } catch { return null; } };
@@ -82,6 +82,7 @@ export function Onboarding() {
   });
   const [view, setViewState] = useState<View>(() => storedView() ?? WELCOME);
   const [menu, setMenu] = useState(false);
+  const [loggedOut, setLoggedOut] = useState(false);
   const section = useRef<SectionHandle>(null);
   const config = useAppConfig();
   const qc = useQueryClient();
@@ -92,6 +93,7 @@ export function Onboarding() {
   });
   const now = useServerNow(q.data?.timeline.now, q.dataUpdatedAt);
 
+  if (loggedOut) return <LoggedOut />;
   if (!token) return <LinkProblem reason="missing" />;
   if (q.error) {
     if (q.error instanceof ApiError && (q.error.status === 401 || q.error.status === 403)) {
@@ -112,7 +114,7 @@ export function Onboarding() {
   const changes = forms.filter((_, i) => states[i] === 'changes');
   const steps = [...forms.map((f) => f.section), DOCUMENTS, REVIEW];
   // Before the client has started, the link opens on the welcome page. After that, on their dashboard.
-  const open = !timeline.startedAt ? WELCOME : [OVERVIEW, BUSINESS, NOTICES, SUPPORT, ...steps].includes(view) ? view : OVERVIEW;
+  const open = !timeline.startedAt ? WELCOME : [OVERVIEW, BUSINESS, NOTICES, SUPPORT, SETTINGS, ...steps].includes(view) ? view : OVERVIEW;
   const current = forms.find((f) => f.section === open);
 
   const show = (next: View) => {
@@ -156,6 +158,16 @@ export function Onboarding() {
       onStart={async () => { try { await start.mutateAsync(); show(submissions.length ? OVERVIEW : resume); } catch { /* shown on the page */ } }} />;
   }
 
+  /**
+   * Leaves the portal on this device: the link is forgotten here, so the next person at this
+   * screen cannot open it. Everything saved stays saved, and the link itself still works.
+   */
+  const logOut = async () => {
+    if (section.current && !(await section.current.leave('switch'))) return;
+    try { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(VIEW_KEY); } catch { /* ignore */ }
+    qc.removeQueries({ queryKey: ['onboarding', token] });
+    setLoggedOut(true);
+  };
   const inOnboarding = steps.includes(open);
   const toOnboarding = steps.includes(resume) ? resume : REVIEW;
   const initials = businessName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
@@ -185,6 +197,12 @@ export function Onboarding() {
           {item(BUSINESS, 'My Business', 'Your saved details', Building2, open === BUSINESS)}
           {item(NOTICES, 'Notifications', notices.length ? `${notices.length} ${notices.length === 1 ? 'message' : 'messages'}` : 'No messages', Bell, open === NOTICES)}
           {item(SUPPORT, 'Support', 'Get help', LifeBuoy, open === SUPPORT)}
+          {item(SETTINGS, 'Settings', 'Your details and access', SettingsIcon, open === SETTINGS)}
+          <div className="onb-rail-sep" role="presentation" />
+          <button type="button" className="onb-step" onClick={logOut}>
+            <span className="onb-step-mark plain"><LogOut aria-hidden /></span>
+            <span className="onb-step-text"><span>Log Out</span></span>
+          </button>
         </nav>
         <div className="onb-help">
           <LifeBuoy aria-hidden />
@@ -236,6 +254,8 @@ export function Onboarding() {
           <MyBusiness business={business} summaries={summaries} />
         ) : open === NOTICES ? (
           <Notifications notices={notices} onOpen={(v) => go(v)} />
+        ) : open === SETTINGS ? (
+          <SettingsPage business={business} contact={supportText(config.data)} onLogOut={logOut} />
         ) : open === SUPPORT ? (
           <Support contact={supportText(config.data)} />
         ) : (
@@ -660,6 +680,40 @@ function Support({ contact }: { contact: string }) {
           <h2>Contact Ellen Great Consulting</h2>
           <p>For help with your onboarding or your engagement, contact {contact}.</p>
           <p className="muted small">Your progress is saved, so you can leave this page and return with the same link at any time.</p>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The contact details held for the business, and how the portal is reached. Nothing here is
+ * edited by the client yet: a wrong detail is corrected by the team, so the record staff work
+ * from and the one the client sees stay the same.
+ */
+function SettingsPage({ business, contact, onLogOut }: { business: OnRecord; contact: string; onLogOut: () => void }) {
+  const rows: [string, string | null][] = [
+    ['Business name', business.businessName], ['Business ID', business.businessCode], ['Contact person', business.clientName],
+    ['Email', business.contactEmail], ['Phone', business.contactPhone],
+  ];
+  return (
+    <div className="onb-section">
+      <div className="onb-page">
+        <PageHead eyebrow="Your portal" title="Settings">
+          <p>Your contact details and how you reach this portal.</p>
+        </PageHead>
+        <section className="onb-card stack">
+          <h2>Your details</h2>
+          <dl className="record-facts wide">
+            {rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+          </dl>
+          <p className="muted small">Messages about your engagement are sent to this email address. To change any of these details, contact {contact}.</p>
+        </section>
+        <section className="onb-card stack">
+          <h2>Access to your portal</h2>
+          <p style={{ maxWidth: '70ch' }}>You open this portal with the private link in your invitation email. Anyone who has the link can see and change your information, so keep it to yourself. If it has been shared by mistake, ask for a new link and the old one stops working.</p>
+          <p style={{ maxWidth: '70ch' }}>Log out when you finish on a shared computer or phone. Everything you have saved is kept, and your link opens the portal again.</p>
+          <div><Button variant="secondary" onClick={onLogOut}><LogOut aria-hidden />Log Out</Button></div>
         </section>
       </div>
     </div>
@@ -1115,6 +1169,20 @@ function Plain({ children }: { children: ReactNode }) {
       </header>
       <div className="public-wrap">{children}</div>
     </>
+  );
+}
+
+/** After Log Out: the link has been forgotten on this device. */
+function LoggedOut() {
+  return (
+    <Plain>
+      <div className="panel">
+        <div className="panel-body stack">
+          <h1>You have logged out</h1>
+          <p style={{ maxWidth: '60ch' }}>Everything you saved is kept. To return to your portal, open the link in your invitation email from Ellen Great Consulting.</p>
+        </div>
+      </div>
+    </Plain>
   );
 }
 

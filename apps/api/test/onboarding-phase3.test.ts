@@ -59,7 +59,7 @@ describe('the phase 3 forms', () => {
     expect(forms.map((f) => f.section).slice(-3)).toEqual(['operating_costs', 'sales_history', 'projected_figures']);
 
     const costs = forms.find((f) => f.section === 'operating_costs');
-    expect(costs.title).toBe('Operating expenses');
+    expect(costs.title).toBe('Operating Expenses');
     expect(costs.fields[0]).toMatchObject({ type: 'confirm', label: 'We have no additional operating expenses to report' });
     // Historical and projected expenses are separate lists, each saying which it is.
     expect(costs.fields.slice(1).map((f: any) => [f.key, f.basis, f.orNone])).toEqual([['expenses', 'actual', 'none'], ['projected', 'projected', 'none']]);
@@ -75,7 +75,7 @@ describe('the phase 3 forms', () => {
     expect(JSON.stringify(costs.fields.map((f: any) => f.columns)).toLowerCase()).not.toMatch(/"key":"(behaviour|classification|fixed|variable)"/);
 
     const sales = forms.find((f) => f.section === 'sales_history');
-    expect(sales.title).toBe('Product sales information');
+    expect(sales.title).toBe('Product Sales Information');
     expect(sales.note).toContain('Three months or more');
     const list = sales.fields[1];
     expect(list).toMatchObject({ basis: 'actual', orNone: 'none' });
@@ -272,6 +272,6 @@ describe('review and carry-over', () => {
     await h.call('POST', `/v1/submissions/${subs.find((s) => s.section === 'sales_history').id}/validate`, { token: h.superToken });
     const early = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
     expect(early.status).toBe(409);
-    expect(early.body.message).toContain('Product sales information is carried over with Recipe information, or after');
+    expect(early.body.message).toContain('Product Sales Information is carried over with Recipe Information, or after');
   });
 });

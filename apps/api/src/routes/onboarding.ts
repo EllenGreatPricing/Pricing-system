@@ -58,6 +58,47 @@ async function loadRefs(q: Queryable, businessId: string, answers: Record<string
 const answersOf = (submissions: { section: string; payload: unknown }[]) =>
   Object.fromEntries(submissions.map((s) => [s.section, (s.payload ?? {}) as Record<string, unknown>]));
 
+/**
+ * What stands between each section and submission, section by section. A section never opened
+ * is checked as an empty answer, so an optional one is ready and a required one says what it needs.
+ */
+async function outstanding(q: Queryable, businessId: string, submissions: { section: string; status: string; payload: unknown }[], refs: Awaited<ReturnType<typeof loadRefs>>) {
+  const withFile = new Set((await q.query<{ section: string }>(
+    'SELECT DISTINCT section FROM documents WHERE business_id = $1 AND section IS NOT NULL AND deleted_at IS NULL', [businessId])).rows.map((r) => r.section));
+  const out: Record<string, string[]> = {};
+  for (const section of SECTIONS) {
+    const s = submissions.find((x) => x.section === section);
+    out[section] = s && DONE.has(s.status) ? [] : Object.values(submissionProblems(section, (s?.payload ?? {}) as Record<string, unknown>, withFile.has(section), refs));
+  }
+  return out;
+}
+
+/**
+ * The engagement as the client is told it. The team's own status (spec 1.8) moves as they work:
+ * validating sections, building the costing, preparing and approving the report. Each of those
+ * is shown to the client under one of seven plain statuses. A section sent back for changes
+ * reads as "Additional Information Required" until the client has sent it again.
+ */
+export const CLIENT_STATUSES = [
+  { key: 'onboarding_in_progress', label: 'Onboarding in Progress', from: ['new_client', 'onboarding_initiated', 'information_pending'] },
+  { key: 'onboarding_submitted', label: 'Onboarding Submitted', from: ['information_submitted'] },
+  { key: 'under_review', label: 'Under Review', from: ['under_internal_review'] },
+  { key: 'costing_in_progress', label: 'Costing in Progress', from: ['assessment_in_progress'] },
+  { key: 'report_preparation', label: 'Report Preparation', from: ['internal_review_and_approval', 'ready_for_handover'] },
+  { key: 'completed', label: 'Completed', from: ['client_workspace_activated', 'completed'] },
+] as const;
+export function clientStatus(engagement: string | null | undefined, changesRequested: boolean) {
+  const at = Math.max(0, CLIENT_STATUSES.findIndex((s) => (s.from as readonly string[]).includes(engagement ?? '')));
+  const steps = CLIENT_STATUSES.map((s) => s.label);
+  return changesRequested
+    ? { key: 'additional_information_required', label: 'Additional Information Required', step: at, steps }
+    : { key: CLIENT_STATUSES[at]!.key, label: CLIENT_STATUSES[at]!.label, step: at, steps };
+}
+
+/** Onboarding is completed the first time every section is with the consultant: the countdown stops there, and the moment is kept. */
+const markCompleted = (q: Queryable, businessId: string) =>
+  q.query('UPDATE businesses SET onboarding_submitted_at = now() WHERE id = $1 AND onboarding_submitted_at IS NULL', [businessId]);
+
 /** Every section is validated or waived: those who activate workspaces are told (spec 1.16). */
 async function workspaceReady(q: Queryable, businessId: string, actorId: string | null) {
   const b = (await q.query('SELECT business_name, workspace_status FROM businesses WHERE id = $1', [businessId])).rows[0];
@@ -83,7 +124,9 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
     req.tx(async (q) => {
       // What the business record already holds: shown to the client, and the starting answers for the profile.
       const b = (await q.query(
-        `SELECT business_name, client_name, contact_email, contact_phone, business_code, currency, business_type, operating_models, country, region, city, address
+        `SELECT business_name, client_name, contact_email, contact_phone, business_code, currency, business_type, operating_models, country, region, city, address,
+                onboarding_days, onboarding_started_at, onboarding_due_at, onboarding_submitted_at, onboarding_client_note, onboarding_deadline_log, engagement_status,
+                delivery_due_on::text AS delivery_due_on, now() AS server_now
            FROM businesses WHERE id = $1`, [req.businessId])).rows[0];
       const submissions = (
         await q.query('SELECT id, section, payload, status, requested_changes, submitted_at, updated_at FROM submissions WHERE business_id = $1', [req.businessId])
@@ -92,6 +135,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         await q.query('SELECT id, filename, mime, size, section, created_at FROM documents WHERE business_id = $1 AND deleted_at IS NULL AND client_visible', [req.businessId])
       ).rows;
       const profile = submissions.find((s) => s.section === 'business_profile')?.payload as Record<string, unknown> | undefined;
+      const refs = await loadRefs(q, req.businessId!, answersOf(submissions));
       return {
         businessName: b?.business_name,
         business: { businessName: b?.business_name, clientName: b?.client_name, contactEmail: b?.contact_email, contactPhone: b?.contact_phone, businessCode: b?.business_code },
@@ -100,7 +144,20 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         prefill: { business_profile: profilePrefill(b ?? {}) },
         regions: REGIONS,
         // The client's own ingredients, packaging and products, for the dropdowns that pick from them.
-        refs: await loadRefs(q, req.businessId!, answersOf(submissions)),
+        refs,
+        // The countdown: the days given, when the client started, the stored deadline and when they
+        // submitted. `now` is the server's clock, so the time remaining never depends on the client's device.
+        timeline: {
+          days: b?.onboarding_days ?? null, startedAt: b?.onboarding_started_at ?? null, dueAt: b?.onboarding_due_at ?? null,
+          submittedAt: b?.onboarding_submitted_at ?? null, deliveryDueOn: b?.delivery_due_on ?? null, note: b?.onboarding_client_note ?? null, now: b?.server_now,
+          // The client is told that the deadline moved and to when, not the team's reason for it.
+          deadlineChanges: ((b?.onboarding_deadline_log ?? []) as { at: string; to: string }[]).map((c) => ({ at: c.at, to: c.to })),
+        },
+        // Where the engagement stands, in the client's words. It follows the team's own work.
+        engagement: clientStatus(b?.engagement_status, submissions.some((s) => s.status === 'correction_requested')),
+        // What each section still needs before it can be sent, for the review page. A section the
+        // consultant has checked or waived needs nothing.
+        problems: await outstanding(q, req.businessId!, submissions, refs),
         forms: ONBOARDING_FORMS, submissions, documents,
       };
     }),
@@ -142,6 +199,7 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
         )
       ).rows[0]!;
       const next = counts.submitted >= SECTIONS.length ? 'information_submitted' : 'information_pending';
+      if (counts.submitted >= SECTIONS.length) await markCompleted(q, req.businessId!);
       await setEngagementWithin(q, req.businessId!, next, ['new_client', 'onboarding_initiated', 'information_pending', 'information_submitted']);
       if (body.submit) {
         const form = ONBOARDING_FORMS.find((f) => f.section === section)!;
@@ -166,6 +224,76 @@ export function onboardingRoutes(app: FastifyInstance, { storage, mailer }: AppD
       return row;
     });
   });
+
+  /**
+   * The client chooses Get Started: the countdown begins, once. The deadline is the start plus
+   * the days this client was given, and is stored, so closing the page or coming back later
+   * never restarts it. Called again, it changes nothing.
+   */
+  route(app, 'POST', '/v1/onboarding/start', ONB, async (req) =>
+    req.tx(async (q) => {
+      const started = (await q.query(
+        `UPDATE businesses SET onboarding_started_at = now(),
+           onboarding_due_at = CASE WHEN onboarding_days IS NOT NULL THEN now() + make_interval(days => onboarding_days) END
+         WHERE id = $1 AND onboarding_started_at IS NULL RETURNING onboarding_started_at, onboarding_due_at`, [req.businessId])).rows[0];
+      if (started) {
+        await setEngagementWithin(q, req.businessId!, 'information_pending', ['new_client', 'onboarding_initiated']);
+        await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'onboarding.start', entity: 'businesses', entityId: req.businessId, after: started });
+      }
+      const b = (await q.query('SELECT onboarding_started_at, onboarding_due_at FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      return { startedAt: b.onboarding_started_at, dueAt: b.onboarding_due_at };
+    }),
+  );
+
+  /**
+   * The client's one submission, from the review page: every section that is not already with
+   * the consultant is sent together, or none is. A section left empty is sent empty where the
+   * form allows that. Sending does not validate anything: each section still waits for review.
+   */
+  route(app, 'POST', '/v1/onboarding/submit', ONB, async (req) =>
+    req.tx(async (q) => {
+      const subs = (await q.query('SELECT id, section, status, payload FROM submissions WHERE business_id = $1 FOR UPDATE', [req.businessId])).rows;
+      const refs = await loadRefs(q, req.businessId!, answersOf(subs));
+      const problems = await outstanding(q, req.businessId!, subs, refs);
+      const blocked = ONBOARDING_FORMS.filter((f) => problems[f.section]!.length > 0);
+      if (blocked.length) {
+        throw badRequest(`Some sections are not ready to submit: ${blocked.map((f) => f.title).join(', ')}. Complete them, then submit again.`,
+          Object.fromEntries(blocked.map((f) => [f.section, problems[f.section]!.join('; ')])));
+      }
+      const sending = ONBOARDING_FORMS.filter((f) => !['submitted', 'validated', 'waived'].includes(subs.find((s) => s.section === f.section)?.status ?? ''));
+      if (!sending.length) throw conflict('Your information has already been submitted', 'ALREADY_SUBMITTED');
+      const corrected = sending.filter((f) => subs.find((s) => s.section === f.section)?.status === 'correction_requested');
+      for (const f of sending) {
+        const row = (await q.query(
+          `INSERT INTO submissions (business_id, section, payload, status, submitted_at) VALUES ($1, $2, '{}'::jsonb, 'submitted', now())
+           ON CONFLICT (business_id, section) DO UPDATE SET status = 'submitted', submitted_at = now() RETURNING id`,
+          [req.businessId, f.section])).rows[0];
+        await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'submission.submit', entity: 'submissions', entityId: row.id });
+      }
+      await setEngagementWithin(q, req.businessId!, 'information_submitted', ['new_client', 'onboarding_initiated', 'information_pending', 'information_submitted']);
+      await markCompleted(q, req.businessId!);
+      // The team hears once about a first submission, and section by section about corrections.
+      const first = sending.filter((f) => !corrected.includes(f));
+      if (first.length) {
+        await notifyStaff(q, { event: 'information_submitted', businessId: req.businessId!, audience: ['team'],
+          payload: first.length === 1 ? { section: first[0]!.section, sectionTitle: first[0]!.title } : { section: 'all', sectionTitle: `${first.length} onboarding sections` } });
+      }
+      for (const f of corrected) {
+        await notifyStaff(q, { event: 'correction_submitted', businessId: req.businessId!, audience: ['team'], payload: { section: f.section, sectionTitle: f.title } });
+      }
+      const b = (await q.query('SELECT contact_email, business_name FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      if (b?.contact_email) {
+        await sendEmail(q, mailer, {
+          to: b.contact_email, template: 'submission_received', subject: `We have your information for ${b.business_name}`,
+          text: first.length
+            ? 'Thank you. We have received your onboarding information. It will now be reviewed by Ellen Great Consulting, and we will contact you if anything else is needed. Receiving your information does not mean your food costing has been completed or approved.'
+            : `Thank you. We have received your corrected information (${corrected.map((f) => f.title).join(', ')}). It will be reviewed, and we will contact you if anything else is needed.`,
+          businessId: req.businessId, payload: { sections: sending.map((f) => f.section) },
+        });
+      }
+      return { submitted: sending.map((f) => f.section) };
+    }),
+  );
 
   /**
    * An ingredient or packaging item that turns out to be missing while a recipe is being

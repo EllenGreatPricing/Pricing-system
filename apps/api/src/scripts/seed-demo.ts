@@ -158,8 +158,11 @@ await call('POST', `/v1/reports/${rep.id}/release`, { token: t });
 const monthsAgo = (n: number) => { const d = new Date(); const t = d.getFullYear() * 12 + d.getMonth() - n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
 const bakery = await call('POST', '/v1/businesses', { token: t, body: { clientName: 'Chidi Nwosu', businessName: 'Sweet Crumbs Bakery', contactEmail: 'chidi@sweetcrumbs.test', contactPhone: '0805 222 3333' } });
 await call('PUT', `/v1/businesses/${bakery.id}/assignment`, { token: t, body: { consultantId } });
+// Ten days for onboarding, counted from Get Started, and a delivery date four weeks out.
+await call('PUT', `/v1/businesses/${bakery.id}/timeframe`, { token: t, body: { onboardingDays: 10, deliveryDueOn: new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10), clientNote: null } });
 const bakeryLink = await call('POST', `/v1/businesses/${bakery.id}/onboarding-link`, { token: t });
 const bakes = { 'x-onboarding-token': bakeryLink.url.split('/onboard/')[1]! };
+await call('POST', '/v1/onboarding/start', { headers: bakes, body: {} });
 const item = (id: string, row: object) => ({ id, ...row });
 const bakery1: Record<string, unknown> = {
   business_profile: { businessType: 'Bakery / Pastry Business', operatingModels: ['Takeaway', 'Pre-orders'], country: 'NG', region: 'Lagos', city: 'Surulere', address: '8 Adeniran Ogunsanya Street', currency: 'NGN' },
@@ -210,7 +213,7 @@ Staff (Super Admin):  ${OWNER} / ${PASSWORD}
 Operator:            tunde@ellengreat.test / ${PASSWORD} (enrols two-step at first sign-in)
 Client:              ${CLIENT} / ${PASSWORD}
 
-Onboarding link for Sweet Crumbs Bakery (everything up to its recipes is sent; Operating expenses has a draft, then Product sales information and Projected business figures):
+Onboarding link for Sweet Crumbs Bakery (everything up to its recipes is sent; Operating Expenses has a draft, then Product Sales Information and Projected Sales; the 10-day countdown is running):
   ${bakeryLink.url}
 `);
 await app.close();

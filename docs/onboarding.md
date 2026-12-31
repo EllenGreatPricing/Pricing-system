@@ -4,6 +4,38 @@ Each business has its own onboarding link (`<address>/onboard/<token>`), made on
 
 The form is defined in one place, [onboarding-forms.ts](../apps/api/src/lib/onboarding-forms.ts): sections, fields, choices, the note under each field, what a section needs before it can be submitted, and how each answer is read. The browser draws the form from that definition.
 
+## The client portal (reworked 31 Dec 2026)
+
+The questions, fields and guidance are unchanged; what changed is how the client moves through them.
+
+- **Welcome.** The link opens on a page that greets the business by name, with one button (Get Started, or Continue once something is saved). The detail of the engagement stays in the invitation email.
+- **Nine sections**, named as specified: Business Profile, Ingredient Information, Ingredient Yield Information, Packaging Information, Recipe Information, Other Direct Production Costs, Operating Expenses, Product Sales Information, Projected Sales. Supporting Documents and Review and Submit follow them in the menu.
+- **Moving through.** A section menu on the left (a slide-in menu on a phone), the business name and a progress bar in the header, and Previous, Save Progress and Continue at the foot. Continue saves the section and says what is still unanswered; Save Progress saves it as it is. A record in a list is saved the moment it is added, and the saved records are listed under the entry form with Edit and Delete.
+- **One submission.** Sections are no longer sent one by one. Review and Submit shows what was given in each section, says what any section still needs (`problems` in `GET /v1/onboarding/forms`), and sends every section together (`POST /v1/onboarding/submit`): all of them, or none if any is not ready. A section left empty is sent empty where the form allows it. The confirmation says plainly that submitting does not mean the costing is complete or approved; each section still waits for review as before.
+- **After submission.** A submitted section can still be corrected: its Save Progress button becomes Submit Changes, which sends that section again. Sections the consultant asks to be changed are sent again from Review and Submit.
+- **After completion.** The link stays open to the client after they submit and after the deadline. It closes when the workspace is activated (the client then signs in) or when a newer link replaces it.
+
+### Countdown and timeline (31 Dec 2026, migrations 029 and 030)
+
+- **The period.** Staff give each client a number of days (Overview tab, beside the onboarding link; `PUT /v1/businesses/:id/timeframe`), with the delivery date the client is told and an optional update shown in the portal. Only the date given to the client is stored, so no internal buffer can be shown.
+- **The start.** The countdown begins once, when the client chooses Get Started (`POST /v1/onboarding/start`). The start and the deadline (start plus the days) are stored on the business, so closing the page, coming back or a new link never restarts it. Opening the link alone does not start it.
+- **The clock.** The portal reads the stored deadline and the server's time together and counts down days, hours and minutes from those; the client's device is used only to count the seconds since the page was read. It never shows a negative time.
+- **What the client sees.** The countdown and deadline in the header on every page, and an Overview and Timeline page with the start date, the deadline, the time remaining, the completion percentage and the nine stages (Onboarding Started, Business Information, Ingredient and Yield Information, Packaging Information, Recipe Information, Production Costs and Operating Expenses, Sales Information, Final Review and Submission, Onboarding Completed), each completed, ongoing or outstanding.
+- **Completion.** The first time every section is with the consultant, the moment is recorded (`onboarding_submitted_at`), the countdown stops and the overview shows the completion message. Requests for changes after that appear on the overview under "Information requested"; the countdown does not start again.
+- **Deadline reached.** The portal shows "Onboarding Deadline Reached", keeps everything saved and still lets the client finish. Staff see the same status on the Overview tab and can move the deadline with a reason (`POST /v1/businesses/:id/onboarding-deadline`); each change is kept on the business (`onboarding_deadline_log`) and in the activity log. Nothing is charged or rescheduled by the system: that follows the engagement terms.
+
+### Client dashboard (31 Dec 2026)
+
+The portal behind the onboarding link is the client's dashboard, not a form that closes. Once the client has started, the link opens on the dashboard; before that, on the welcome page.
+
+- **Dashboard.** Business name and welcome, engagement status, countdown, deadline, completion percentage, outstanding information (each section still open, and what it needs), notifications and messages, and the onboarding timeline. While onboarding is open it leads with Continue Onboarding; once everything is submitted it shows the confirmation and the next stage.
+- **Engagement status.** Seven statuses in the client's words: Onboarding in Progress, Onboarding Submitted, Under Review, Additional Information Required, Costing in Progress, Report Preparation, Completed. They are not a second status to keep in step: each is read from the team's own engagement status (spec 1.8), which moves as staff validate sections, build the costing and prepare the report (`clientStatus` in [onboarding.ts](../apps/api/src/routes/onboarding.ts)). A section sent back for changes reads as Additional Information Required until it is sent again.
+- **Notifications and messages.** Requests for more information, the update staff write on the Overview tab, changes to the deadline (the new deadline, not the team's reason) and the milestones.
+- **My Business.** The details on record and everything given in onboarding, section by section. A section the consultant has validated cannot be changed by the client, so figures already used in a costing are not altered from here.
+- **Layout (from the client's mock-ups).** A short main menu (Dashboard, Onboarding, Food Costing, Reports, Price Management, My Business, Notifications, Support) with a help card at its foot. The header greets the business and carries the bell and an "Onboarding ends in N days" chip. The dashboard opens with a band holding the countdown (days, hours, minutes, seconds), the progress and the start and deadline; then the nine sections as a stepper, a status card with Continue Onboarding, the insight cards, engagement details, quick actions and the licence card. Onboarding pages carry a banner with "Step n of 9", the same stepper (with Supporting Documents and Review and Submit after the nine), the section's title on a bar, and the saved records as a table with Edit and Delete. Insight cards, the locked quick actions and the licence card show no figures or dates: the mock-ups' numbers were samples.
+- **Menu for later.** Food Costing, Reports and Price Management are named in the menu and closed ("Not yet available"); food costing, profit analysis, break-even and the latest report are named as insight cards on the dashboard. No figures are shown for them. Today those results reach the client in the signed-in client portal after the workspace is activated; the onboarding link closes at that point and directs the client to sign in.
+- **Not built here.** Licence payments and renewal, and client price management. The licence (start and expiry dates, expiry reminders, read-only access after expiry) already exists separately from onboarding, on the Overview tab.
+
 ## Phase 1 sections (specified 24 Dec 2026)
 
 | Section | What the client gives | Where it goes when carried over |
@@ -37,7 +69,7 @@ The sections that attach to another wait for it: yield for the ingredient list, 
 | --- | --- | --- |
 | Operating expenses | Two lists, each with category, description, amount, payment frequency, relevant period and notes: **actual** expenses (already paid or incurred) and **projected** expenses (expected, not yet paid). Or a tick: "We have no additional operating expenses to report". | Actual: the Overhead tab (`expenses`), as overhead, with "Fixed or variable not set". Projected: `projected_expenses`, shown on the Overhead tab under "Projected figures from the client". |
 | Product sales information | For each product and month: product (picked from the client's products, searchable), quantity sold, total sales revenue, reporting period. Typed one at a time or uploaded as a spreadsheet. Or a tick: "We have no sales records to provide yet". No customer names or individual transactions. | The Sales tab (`sales_summaries`), tied to the product record. These are the figures Sales Performance, Product Profitability and Menu Engineering already read. |
-| Projected business figures | Projected monthly sales revenue, projected monthly operating expenses, relevant period, notes or assumptions. Optional: an established business submits it empty. | `projected_figures`, shown on the Overhead tab, where "Use for a projected rate" fills the projected overhead rate form. |
+| Projected Sales (was "Projected business figures") | Projected monthly sales revenue, projected monthly operating expenses, relevant period, notes or assumptions. Optional: an established business submits it empty. | `projected_figures`, shown on the Overhead tab, where "Use for a projected rate" fills the projected overhead rate form. |
 
 These replace the provisional "Operating costs" and "Sales history" sections; answers saved under those were moved to the new names by migration 026. This phase collects and connects the information only. No Price Insight, Break-Even or Menu Engineering feature was added or changed.
 
@@ -63,7 +95,7 @@ These replace the provisional "Operating costs" and "Sales history" sections; an
 
 ## How an answer becomes a record
 
-1. The client saves drafts as they go (each entry in a list is saved when it is added) and submits a section when it is complete.
+1. The client saves their progress as they go (each entry in a list is saved when it is added) and submits everything together from Review and Submit.
 2. Staff review it on the Onboarding tab. Rows that need attention are listed above the answers: a yield the client could not give, an ingredient bought by the pack with no pack size.
 3. Staff validate the section, or ask for changes. A validated section can no longer be edited by the client.
 4. "Carry over" writes the validated sections onto the business's own records, once. A name that already exists is left alone and reported, never added twice. Anything that cannot be read safely is listed, not guessed.

@@ -1,7 +1,8 @@
 import nodemailer from 'nodemailer';
 import type { Config } from '../config';
 
-export type Mail = { to: string; template: string; subject: string; text: string };
+/** `html` is optional: a message without it goes out as plain text only. */
+export type Mail = { to: string; template: string; subject: string; text: string; html?: string };
 
 /**
  * What happened to a message. Only `sent` means it left for the recipient's inbox;
@@ -67,6 +68,7 @@ export class SmtpMailer implements Mailer {
     try {
       await this.transport.sendMail({
         from: this.opts.from, to: mail.to, subject: mail.subject, text: mail.text + footer(this.opts.support),
+        ...(mail.html ? { html: mail.html + htmlFooter(this.opts.support) } : {}),
         // The sender is a no-reply address: a reply goes to the support contact when it is an email address.
         ...(this.opts.support && EMAIL.test(this.opts.support) ? { replyTo: this.opts.support } : {}),
       });
@@ -83,6 +85,10 @@ const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 /** Every email says where to get help, since nobody reads the sending address. */
 export const footer = (support: string | undefined) =>
   `\n\n--\nEllen Great. This address does not receive replies. ${support ? `For help, contact ${support}.` : 'For help, contact your Ellen Great consultant.'}`;
+const htmlFooter = (support: string | undefined) =>
+  `<p style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#434f47;border-top:1px solid #d9dfd8;margin:24px 0 0;padding-top:12px;max-width:600px;">${
+    footer(support).replace(/^\s*--\s*/, '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
+  }</p>`;
 
 export function createMailer(cfg: Config, log: { info(m: string): void; error(o: unknown, m: string): void }): Mailer {
   if (cfg.MAIL_DRIVER === 'smtp') {

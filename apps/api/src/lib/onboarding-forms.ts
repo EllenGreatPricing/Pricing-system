@@ -207,7 +207,7 @@ function expenseColumns(range?: 'past'): Col[] {
 }
 export const ONBOARDING_FORMS: Form[] = [
   {
-    section: 'business_profile', title: 'Business profile',
+    section: 'business_profile', title: 'Business Profile',
     intro: 'Tell us about the business. Anything we already hold is shown here, so you only add what is missing.',
     fields: [
       { key: 'businessType', label: 'Business type / category', type: 'select', searchable: true, other: true, required: true, options: choices(BUSINESS_TYPES),
@@ -223,7 +223,7 @@ export const ONBOARDING_FORMS: Form[] = [
     ],
   },
   {
-    section: 'ingredients', title: 'Ingredient information',
+    section: 'ingredients', title: 'Ingredient Information',
     intro: 'List the ingredients you currently purchase and use, as you buy them today. Add them one at a time; each one is saved as you go.',
     fields: [{
       key: 'ingredients', label: 'Ingredients', type: 'list', layout: 'items', itemName: 'ingredient', required: true,
@@ -246,8 +246,8 @@ export const ONBOARDING_FORMS: Form[] = [
     }],
   },
   {
-    section: 'ingredient_yield', title: 'Ingredient yield information',
-    intro: 'Only for ingredients that lose weight or quantity when they are prepared. If none of yours do, submit this section with nothing added.',
+    section: 'ingredient_yield', title: 'Ingredient Yield Information',
+    intro: 'Only for ingredients that lose weight or quantity when they are prepared. If none of yours do, leave this section empty and continue.',
     note: 'Some ingredients lose part of their weight or quantity during cleaning, trimming, peeling or preparation. This information is only required where applicable. You do not need to complete this section for every ingredient.',
     fields: [{
       key: 'yields', label: 'Yield information', type: 'list', layout: 'items', itemName: 'yield entry',
@@ -271,8 +271,8 @@ export const ONBOARDING_FORMS: Form[] = [
     }],
   },
   {
-    section: 'packaging', title: 'Packaging information',
-    intro: 'List the packaging you buy: containers, bags, cups and the like. Packaging is kept apart from ingredients. If you use none, submit this section with nothing added.',
+    section: 'packaging', title: 'Packaging Information',
+    intro: 'List the packaging you buy: containers, bags, cups and the like. Packaging is kept apart from ingredients. If you use none, leave this section empty and continue.',
     fields: [{
       key: 'items', label: 'Packaging items', type: 'list', layout: 'items', itemName: 'packaging item',
       summary: ['name', 'category', 'purchaseQty', 'unitsInPurchase', 'price'],
@@ -298,7 +298,7 @@ export const ONBOARDING_FORMS: Form[] = [
     }],
   },
   {
-    section: 'recipes', title: 'Recipe information',
+    section: 'recipes', title: 'Recipe Information',
     intro: 'Add the products you make and sell, one at a time, each with the ingredients and packaging it uses. Each one is saved as you go.',
     note: 'Please provide information based on the recipes and measurements currently used in your business. You are not required to develop new recipes or change your existing measurements. The information will be used by Ellen Great Consulting to carry out the food costing.',
     fields: [{
@@ -352,12 +352,12 @@ export const ONBOARDING_FORMS: Form[] = [
     }],
   },
   {
-    section: 'direct_costs', title: 'Other direct production costs',
+    section: 'direct_costs', title: 'Other Direct Production Costs',
     intro: 'Costs you pay only because a particular product or batch is made, on top of its ingredients and packaging: for example, someone paid to fry one batch. Rent, power and general staff salaries are operating costs, not direct production costs, and do not belong here.',
     note: 'Your consultant reviews every cost entered here and decides how it is classified. General staff salaries are ordinarily treated as an operating cost unless they can be tied directly to making a product.',
     fields: [
       { key: 'none', label: 'We have no additional direct production costs', type: 'confirm',
-        hint: 'Tick this if nothing applies, then submit the section.' },
+        hint: 'Tick this if nothing applies, then continue.' },
       {
         key: 'costs', label: 'Direct production costs', type: 'list', layout: 'items', itemName: 'cost', orNone: 'none',
         summary: ['description', 'category', 'product', 'amount'],
@@ -368,7 +368,7 @@ export const ONBOARDING_FORMS: Form[] = [
           { key: 'amount', label: 'Amount', type: 'number', money: true, positive: true, required: true,
             hint: 'Enter what this costs for one batch of the product. If you only know it for a day, week or month, enter that and say so under Quantity or frequency.' },
           { key: 'product', label: 'Applicable product or batch', type: 'ref', source: 'recipes', required: true,
-            hint: 'Select the product this cost belongs to, from your Recipe information.' },
+            hint: 'Select the product this cost belongs to, from your Recipe Information.' },
           { key: 'frequency', label: 'Quantity or frequency',
             hint: 'Where relevant, for example, 2 workers per batch, once a week or every 50 pieces.' },
           { key: 'notes', label: 'Notes', type: 'textarea', hint: 'Anything else your consultant should know about this cost.' },
@@ -377,12 +377,12 @@ export const ONBOARDING_FORMS: Form[] = [
     ],
   },
   {
-    section: 'operating_costs', title: 'Operating expenses',
+    section: 'operating_costs', title: 'Operating Expenses',
     intro: 'The costs of running the business that do not belong to one product: rent, power, salaries, transport and the like. Add them one at a time; each one is saved as you go.',
     note: 'Enter each expense as you pay it: the amount, and how often you pay it. You do not need to work out monthly figures or decide whether a cost is fixed or variable. Your consultant reviews every expense and decides how it is classified.',
     fields: [
       { key: 'none', label: 'We have no additional operating expenses to report', type: 'confirm',
-        hint: 'Tick this if nothing applies, then submit the section.' },
+        hint: 'Tick this if nothing applies, then continue.' },
       {
         key: 'expenses', label: 'Actual operating expenses', type: 'list', layout: 'items', itemName: 'expense', orNone: 'none', basis: 'actual',
         hint: 'Expenses the business has already paid or incurred.',
@@ -396,12 +396,12 @@ export const ONBOARDING_FORMS: Form[] = [
     ],
   },
   {
-    section: 'sales_history', title: 'Product sales information',
+    section: 'sales_history', title: 'Product Sales Information',
     intro: 'What each product actually sold: the quantity and the money taken, for each month you have records for. Totals for the month are all we need, not customer names or individual transactions.',
-    note: 'Three months or more of sales history helps most, where you have it. If you have less, give what you have: the food costing can still go ahead. Enter actual sales only. What you expect to sell belongs in Projected business figures.',
+    note: 'Three months or more of sales history helps most, where you have it. If you have less, give what you have: the food costing can still go ahead. Enter actual sales only. What you expect to sell belongs in Projected Sales.',
     fields: [
       { key: 'none', label: 'We have no sales records to provide yet', type: 'confirm',
-        hint: 'Tick this if the business is new or keeps no sales records, then submit the section.' },
+        hint: 'Tick this if the business is new or keeps no sales records, then continue.' },
       {
         key: 'productSales', label: 'Actual product sales', type: 'list', layout: 'items', itemName: 'sales record', orNone: 'none', basis: 'actual',
         summary: ['product', 'period', 'qtySold', 'revenue'],
@@ -420,8 +420,8 @@ export const ONBOARDING_FORMS: Form[] = [
     ],
   },
   {
-    section: 'projected_figures', title: 'Projected business figures',
-    intro: 'For a new business, or one without reliable sales and expense records yet: what you expect to sell and to spend in a month. If you have given actual records in the two sections before this one, submit this section with nothing added.',
+    section: 'projected_figures', title: 'Projected Sales',
+    intro: 'For a new business, or one without reliable sales and expense records yet: what you expect to sell and to spend in a month. If you have given actual records in the two sections before this one, leave this section empty and continue.',
     note: 'Everything entered here is a projection and is labelled as one. It is kept apart from your actual sales and expenses and is never added to them.',
     fields: [{
       key: 'figures', label: 'Projected figures', type: 'list', layout: 'items', itemName: 'projection', basis: 'projected',
@@ -1033,7 +1033,7 @@ export function reviewNotes(section: string, payload: Answers, others: Record<st
     }
     const months = new Set(sales.map((x) => x.period).filter(Boolean));
     if (sales.length && months.size < 3) notes.push({ item: 'Sales history', note: `Covers ${months.size} ${months.size === 1 ? 'month' : 'months'}. Three or more are preferred, but the food costing does not depend on it.` });
-    if (!sales.length && text(payload.none) === 'yes') notes.push({ item: 'Sales history', note: 'The client has no sales records to give. The food costing can go ahead; sales analysis waits for records. See Projected business figures for what they expect.' });
+    if (!sales.length && text(payload.none) === 'yes') notes.push({ item: 'Sales history', note: 'The client has no sales records to give. The food costing can go ahead; sales analysis waits for records. See Projected Sales for what they expect.' });
   }
   if (section === 'projected_figures') {
     const figures = rowsOf(payload.figures).map((r) => planProjection(r)).filter((x) => x.period || x.revenue || x.expenses);

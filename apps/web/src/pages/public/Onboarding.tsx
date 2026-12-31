@@ -1,79 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, ArrowLeft, ArrowRight, Bell, Building2, CalendarClock, Check, ChefHat, CircleCheck, ClipboardCheck, Clock3, Crown, FileText, Info, LayoutDashboard, LifeBuoy, Lock, Menu, Pencil, Save, Scale, Store, TrendingUp, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../../lib/api';
-import { currentPeriod, date, isPeriod, periodAgo, plain, setCurrency, sym } from '../../lib/format';
-import { fileToCsv, IMPORT_ACCEPT } from '../../lib/spreadsheet';
-import { useAppConfig } from '../../lib/config';
-import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
-import { Combobox, MultiSelect, type Choice } from '../../components/Pickers';
+import { date, dateTime, setCurrency } from '../../lib/format';
+import { BrandMark } from '../../components/Brand';
+import { supportText, useAppConfig } from '../../lib/config';
+import { Banner, Button, ErrorBanner, Loading, Select, useToast } from '../../components/ui';
+import { ConfirmField, ItemsField, ScalarField } from './onboarding/fields';
+import {
+  clockAt, isComplete, isSent, OTHER, sectionState, stagesOf, STATE_LABEL, str, summarise, toPayload, toRow, toValues,
+  type Clock, type Timeline, type Ctx, type Doc, type Form, type FormField, type FormsResponse, type OnRecord, type Row, type SectionState, type Submission, type Values,
+} from './onboarding/model';
 
 // The form is drawn from the definition the API sends (apps/api/src/lib/onboarding-forms.ts).
-type RefSource = 'ingredients' | 'packaging' | 'recipes';
-type Col = {
-  key: string; label: string; type?: 'text' | 'number' | 'month' | 'textarea' | 'select' | 'ref' | 'lines';
-  options?: Choice[]; other?: boolean; from?: { section: string; field: string; column: string };
-  /** A pick from the client's own records that keeps its link: the name under the key, the record's id under `<key>Id`. */
-  source?: RefSource; addMissing?: boolean;
-  /** `lines`: a short list inside one entry, such as the ingredients of a recipe. */
-  columns?: Col[]; lineName?: string;
-  hint?: string; required?: boolean; positive?: boolean; money?: boolean; unique?: boolean; when?: { key: string; in: string[] };
-  /** `month`: no month after the current one. */
-  range?: 'past';
-  /** With `source`: a name that is not in the list may be typed instead. */
-  unlisted?: boolean;
-  /** With `unique`: the answer may repeat where this other answer differs. */
-  uniqueWith?: string;
-};
-type FormField = {
-  key: string; label: string; type: 'text' | 'textarea' | 'number' | 'select' | 'multiselect' | 'region' | 'list' | 'confirm';
-  options?: Choice[]; other?: boolean; otherOptions?: Choice[]; searchable?: boolean; hint?: string; required?: boolean;
-  countryKey?: string; columns?: Col[]; layout?: 'items'; itemName?: string; summary?: string[]; ids?: boolean; orNone?: string;
-  /** Whether the list holds what happened or what is expected. */
-  basis?: 'actual' | 'projected'; startClosed?: boolean;
-  /** Entries can also be read from a spreadsheet with these columns. */
-  upload?: { columns: string[]; example: string };
-};
-type Form = { section: string; title: string; intro: string; note?: string; fields: FormField[] };
-type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null };
-type Doc = { id: string; filename: string; mime: string; size: number; section: string | null; created_at: string };
-type OnRecord = { businessName: string; clientName: string | null; contactEmail: string | null; contactPhone: string | null; businessCode: string | null };
-type FormsResponse = {
-  businessName: string; business: OnRecord; currency: string; prefill: Record<string, Record<string, unknown>>; regions: Record<string, string[]>;
-  refs: Record<RefSource, RefOption[]>; forms: Form[]; submissions: Submission[]; documents: Doc[];
-};
-/** One of the client's own records, as a dropdown offers it. `ids` are every id the record is known by. */
-type RefOption = { value: string; ids: string[]; name: string; fill?: Record<string, string> };
+// This file is the portal around it: the welcome page, the section menu, the header with the
+// client's progress, each section's page, the review before submission and the confirmation.
 
-/** One entry of a list. A `lines` column holds entries of its own. */
-type Row = { [key: string]: string | Row[] };
-type Values = Record<string, string | string[] | Row[]>;
-/** What a field needs from outside itself: the states of a country, the client's own records, the entries of another section. */
-type Ctx = {
-  token: string; forms: Form[]; regions: Record<string, string[]>;
-  refs: (from: NonNullable<Col['from']>) => string[];
-  options: (source: RefSource) => RefOption[];
-  entries: (section: string, field: string) => Row[];
-};
-const SOURCE: Record<RefSource, { section: string; what: string }> = {
-  ingredients: { section: 'ingredients', what: 'ingredient' },
-  packaging: { section: 'packaging', what: 'packaging item' },
-  recipes: { section: 'recipes', what: 'product' },
-};
-
-const OTHER = 'Other';
-/** What a product pick holds in place of a record's id when the client typed a product that is not in their list. */
-const UNLISTED = 'unlisted';
-const monthName = (period: string) => new Date(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-/**
- * The months a period can be picked from. Actual figures: this month and the five years before
- * it, newest first. Anything else (a projection): from six months back to three years ahead.
- */
-function monthOptions(range: Col['range'], value: string): Choice[] {
-  const periods = range === 'past' ? Array.from({ length: 60 }, (_, i) => periodAgo(i)) : Array.from({ length: 43 }, (_, i) => periodAgo(6 - i));
-  if (isPeriod(value) && !periods.includes(value)) periods.unshift(value);
-  return periods.map((p) => ({ value: p, label: monthName(p) }));
-}
 const TOKEN_KEY = 'egf.onboarding';
+const VIEW_KEY = 'egf.onboarding.view';
+const TAGLINE = 'Building the Engine Behind Operational Excellence for Food Businesses';
 const ACCEPT = '.pdf,.png,.jpg,.jpeg,.csv,.xlsx,.docx';
 const MIME_OK = new Set([
   'application/pdf', 'image/png', 'image/jpeg', 'text/csv',
@@ -99,6 +44,8 @@ function useOnboardingToken(): string | null {
     const fromUrl = inPath ?? url.searchParams.get('token');
     if (fromUrl) {
       try {
+        // A link opened afresh starts at the welcome page, whatever page was open before.
+        if (sessionStorage.getItem(TOKEN_KEY) !== fromUrl) sessionStorage.removeItem(VIEW_KEY);
         sessionStorage.setItem(TOKEN_KEY, fromUrl);
       } catch {
         /* storage blocked: keep using the in-memory value */
@@ -115,136 +62,86 @@ function useOnboardingToken(): string | null {
   }, []);
 }
 
-const str = (v: unknown) => (v == null ? '' : String(v));
-/** A column or field label, with the costing currency's symbol where it is an amount of money. */
-const labelOf = (c: { label: string; money?: boolean }) => (c.money ? `${c.label} (${sym()})` : c.label);
+/** Which page of the portal is open: the welcome, a section, the documents, the review or the confirmation. */
+type View = string;
+const WELCOME = 'welcome', OVERVIEW = 'dashboard', DOCUMENTS = 'documents', REVIEW = 'review', BUSINESS = 'business', NOTICES = 'notifications', SUPPORT = 'support';
+/** Parts of the client portal that open once their results exist. They are named in the menu, and closed until then. */
+const LATER = ['Food Costing', 'Reports', 'Price Management'];
+const storedView = () => { try { return sessionStorage.getItem(VIEW_KEY); } catch { return null; } };
 
-/**
- * A choice as the form holds it. An answer that is not on the list (typed before the list
- * existed, or carried from the business record) becomes "Other" with that text.
- */
-function readChoice(def: { options?: Choice[]; other?: boolean }, raw: unknown, rawOther: unknown): { value: string; other: string } {
-  const v = str(raw);
-  if (v && def.other && v !== OTHER && !def.options?.some((o) => o.value === v)) return { value: OTHER, other: v };
-  return { value: v, other: str(rawOther) };
-}
-
-const cellOf = (row: Row, key: string) => { const v = row[key]; return typeof v === 'string' ? v : ''; };
-const linesOf = (row: Row, key: string) => { const v = row[key]; return Array.isArray(v) ? v : []; };
-/** Nothing typed in it yet. The id an entry carries is not an answer. */
-const blank = (row: Row): boolean => Object.entries(row).every(([k, v]) => k === 'id' || (typeof v === 'string' ? v.trim() === '' : v.every(blank)));
-const newId = () => (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
-/** The record a pick points at: by its id, or failing that by its name, so a rename does not lose it. */
-const resolve = (options: RefOption[], id: string, name: string) =>
-  (id ? options.find((o) => o.ids.includes(id)) : undefined) ?? (name ? options.find((o) => o.ids.includes(`n:${name.trim().toLowerCase()}`)) : undefined);
-
-const emptyRow = (cols: Col[]): Row => Object.fromEntries(cols.flatMap((c): [string, string | Row[]][] =>
-  c.type === 'lines' ? [[c.key, []]] : c.other ? [[c.key, ''], [`${c.key}Other`, '']] : c.source ? [[c.key, ''], [`${c.key}Id`, '']] : [[c.key, '']]));
-
-function toRow(cols: Col[], raw: Record<string, unknown> | null | undefined): Row {
-  const row = emptyRow(cols);
-  if (raw?.id) row.id = str(raw.id);
-  for (const c of cols) {
-    if (c.type === 'lines') {
-      row[c.key] = Array.isArray(raw?.[c.key]) ? (raw![c.key] as Record<string, unknown>[]).map((r) => toRow(c.columns!, r)) : [];
-    } else if (c.type === 'select') {
-      const choice = readChoice(c, raw?.[c.key], raw?.[`${c.key}Other`]);
-      row[c.key] = choice.value;
-      if (c.other) row[`${c.key}Other`] = choice.other;
-    } else {
-      row[c.key] = str(raw?.[c.key]);
-      if (c.source) row[`${c.key}Id`] = str(raw?.[`${c.key}Id`]);
-    }
-  }
-  return row;
-}
-
-/** An entry as it is saved: answers trimmed, empty lines dropped, and nothing kept for a question that no longer applies. */
-function cleanRow(cols: Col[], draft: Row): Row {
-  const out: Row = {};
-  for (const c of cols) {
-    const on = asked(c, draft);
-    if (c.type === 'lines') { out[c.key] = on ? linesOf(draft, c.key).filter((l) => !blank(l)).map((l) => cleanRow(c.columns!, l)) : []; continue; }
-    out[c.key] = on ? cellOf(draft, c.key).trim() : '';
-    if (c.other) out[`${c.key}Other`] = on && out[c.key] === OTHER ? cellOf(draft, `${c.key}Other`).trim() : '';
-    if (c.source) out[`${c.key}Id`] = on && out[c.key] ? cellOf(draft, `${c.key}Id`) : '';
-  }
-  if (cellOf(draft, 'id')) out.id = cellOf(draft, 'id');
-  return out;
-}
-
-function toValues(form: Form, payload: Record<string, unknown> | undefined): Values {
-  const v: Values = {};
-  for (const f of form.fields) {
-    const raw = payload?.[f.key];
-    if (f.type === 'list') {
-      v[f.key] = Array.isArray(raw) ? (raw as Record<string, unknown>[]).map((r) => toRow(f.columns!, r)) : [];
-    } else if (f.type === 'multiselect') {
-      v[f.key] = Array.isArray(raw) ? raw.map(str).filter(Boolean) : [];
-      if (f.other) v[`${f.key}Other`] = str(payload?.[`${f.key}Other`]);
-    } else if (f.type === 'select') {
-      const choice = readChoice(f, raw, payload?.[`${f.key}Other`]);
-      v[f.key] = choice.value;
-      if (f.other) v[`${f.key}Other`] = choice.other;
-    } else {
-      v[f.key] = str(raw);
-    }
-  }
-  return v;
-}
-
-function toPayload(form: Form, v: Values): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(v)) {
-    if (typeof val === 'string') out[key] = val.trim();
-    else if (form.fields.some((f) => f.key === key && f.type === 'list')) out[key] = (val as Row[]).filter((r) => !blank(r));
-    else out[key] = val;
-  }
-  return out;
-}
-
-const statusLabel = (s: Submission | undefined) => (!s ? 'Not started' : s.status === 'pending' ? 'Draft' : s.status === 'waived' ? 'Not needed' : undefined);
+type Leave = (how: 'continue' | 'switch') => Promise<boolean>;
+type SectionHandle = { leave: Leave };
 
 export function Onboarding() {
   const token = useOnboardingToken();
-  const config = useAppConfig();
   const q = useQuery({
     queryKey: ['onboarding', token],
     queryFn: () => api<FormsResponse>('/v1/onboarding/forms', { onboardingToken: token!, auth: false }),
     enabled: !!token,
     retry: false,
   });
-  const [active, setActive] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [view, setViewState] = useState<View>(() => storedView() ?? WELCOME);
+  const [menu, setMenu] = useState(false);
+  const section = useRef<SectionHandle>(null);
+  const config = useAppConfig();
+  const qc = useQueryClient();
+  // The countdown begins once, when the client chooses Get Started. Asking again changes nothing.
+  const start = useMutation({
+    mutationFn: () => api('/v1/onboarding/start', { method: 'POST', onboardingToken: token!, auth: false, body: {} }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['onboarding', token] }),
+  });
+  const now = useServerNow(q.data?.timeline.now, q.dataUpdatedAt);
 
   if (!token) return <LinkProblem reason="missing" />;
   if (q.error) {
     if (q.error instanceof ApiError && (q.error.status === 401 || q.error.status === 403)) {
       return <LinkProblem reason={q.error.status === 403 ? 'closed' : 'invalid'} />;
     }
-    return <div className="public-wrap"><ErrorBanner error={q.error} /></div>;
+    return <Plain><ErrorBanner error={q.error} /></Plain>;
   }
-  if (!q.data) return <div className="public-wrap"><Loading /></div>;
+  if (!q.data) return <Plain><Loading /></Plain>;
 
-  const { forms, submissions, documents, businessName, business, prefill, regions, refs } = q.data;
+  const { forms, submissions, documents, businessName, business, prefill, regions, refs, timeline, problems, engagement } = q.data;
   // Every price in the form is labelled in the costing currency the client chose (or the one on record).
   setCurrency(q.data.currency);
   const bySection = new Map(submissions.map((s) => [s.section, s]));
-  const current = forms.find((f) => f.section === active) ?? forms[0]!;
-  const done = forms.every((f) => ['submitted', 'validated', 'waived'].includes(bySection.get(f.section)?.status ?? ''));
-  const needsChanges = submissions.filter((s) => s.status === 'correction_requested');
-  // Typed answers are never dropped silently when moving to another section or closing the page.
-  const switchTo = (section: string) => {
-    if (section === current.section) return;
-    if (dirty && !window.confirm('You have changes in this section that are not saved. Leave without saving them?')) return;
-    setDirty(false);
-    setActive(section);
+  const stateOf = (f: Form) => sectionState(bySection.get(f.section), problems[f.section]);
+  const states = forms.map(stateOf);
+  const complete = states.filter(isComplete).length;
+  const allSent = states.every(isSent);
+  const changes = forms.filter((_, i) => states[i] === 'changes');
+  const steps = [...forms.map((f) => f.section), DOCUMENTS, REVIEW];
+  // Before the client has started, the link opens on the welcome page. After that, on their dashboard.
+  const open = !timeline.startedAt ? WELCOME : [OVERVIEW, BUSINESS, NOTICES, SUPPORT, ...steps].includes(view) ? view : OVERVIEW;
+  const current = forms.find((f) => f.section === open);
+
+  const show = (next: View) => {
+    try { if (next === WELCOME) sessionStorage.removeItem(VIEW_KEY); else sessionStorage.setItem(VIEW_KEY, next); } catch { /* ignore */ }
+    setViewState(next);
+    setMenu(false);
+    window.scrollTo({ top: 0 });
   };
+  /** Moves to another page. A section saves what was typed first, and may refuse to be left. */
+  const go = async (next: View, how: 'continue' | 'switch' = 'switch') => {
+    if (next === open) return setMenu(false);
+    if (section.current && !(await section.current.leave(how))) return;
+    show(next);
+  };
+  const after = (step: string) => steps[steps.indexOf(step) + 1] ?? REVIEW;
+  const before = (step: string) => steps[steps.indexOf(step) - 1] ?? OVERVIEW;
+  /** Where "Get Started" leads: the first section that still needs something, or the review. */
+  const resume = (changes[0] ?? forms.find((_, i) => !isComplete(states[i]!)))?.section ?? (allSent ? OVERVIEW : REVIEW);
+  const clock = clockAt(timeline, now);
+  const requests = changes.map((f) => ({ form: f, text: bySection.get(f.section)?.requested_changes ?? null }));
+  const notices = noticesOf(timeline, requests);
+  const summaries = <SectionSummaries forms={forms} states={states} bySection={bySection} problems={problems} documents={documents} onEdit={(sec) => go(sec)} />;
+  const percent = Math.round((complete / forms.length) * 100);
+
   const ctx: Ctx = {
     token, forms, regions,
     options: (source) => refs[source] ?? [],
-    entries: (section, field) => {
-      const rows = bySection.get(section)?.payload?.[field];
+    entries: (sec, field) => {
+      const rows = bySection.get(sec)?.payload?.[field];
       return Array.isArray(rows) ? (rows as Row[]) : [];
     },
     refs: (from) => {
@@ -253,74 +150,640 @@ export function Onboarding() {
     },
   };
 
+  if (open === WELCOME) {
+    return <Welcome businessName={businessName} timeline={timeline} clock={clock} complete={complete} total={forms.length} allSent={allSent} changes={changes.length}
+      started={submissions.length > 0} busy={start.isPending} error={start.error}
+      onStart={async () => { try { await start.mutateAsync(); show(submissions.length ? OVERVIEW : resume); } catch { /* shown on the page */ } }} />;
+  }
+
+  const inOnboarding = steps.includes(open);
+  const toOnboarding = steps.includes(resume) ? resume : REVIEW;
+  const initials = businessName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+  const item = (key: string, label: string, sub: string, Icon: typeof Bell, current: boolean, to: string = key) => (
+    <button key={key} type="button" className="onb-step" aria-current={current ? 'page' : undefined} onClick={() => go(to)}>
+      <span className="onb-step-mark plain"><Icon aria-hidden /></span>
+      <span className="onb-step-text"><span>{label}</span><small>{sub}</small></span>
+    </button>
+  );
   return (
-    <div className="public-wrap stack">
-      <header className="stack-sm">
-        <h1>Onboarding for {businessName}</h1>
-        <p className="muted" style={{ maxWidth: '62ch' }}>
-          Fill in each section with what you know today. Your progress is saved, so you can stop and come back with this same link. Your consultant reviews every section before your workspace opens.
-        </p>
-      </header>
-
-      {done && needsChanges.length === 0 && (
-        <Banner tone="ok">
-          Every section has been sent. Your consultant will review it and may ask for changes here. When your workspace is ready, {config.data?.emailEnabled === false ? 'your consultant will give you a link to set your password' : 'you will get an email with a link to set your password'}.
-        </Banner>
-      )}
-      {needsChanges.length > 0 && (
-        <Banner tone="warn">
-          Your consultant asked for changes in {needsChanges.length === 1 ? 'one section' : `${needsChanges.length} sections`}. Update and submit {needsChanges.length === 1 ? 'it' : 'them'} again.
-        </Banner>
-      )}
-
-      <div className="row" style={{ alignItems: 'flex-start', gap: 24 }}>
-        <nav className="panel steps" aria-label="Sections" style={{ flex: '0 0 280px', padding: 6, maxWidth: '100%' }}>
-          {forms.map((f) => {
-            const s = bySection.get(f.section);
-            return (
-              <button key={f.section} aria-current={f.section === current.section ? 'step' : undefined} onClick={() => switchTo(f.section)}>
-                <span>{f.title}</span>
-                <Status value={s?.status ?? 'pending'} label={statusLabel(s)} />
-              </button>
-            );
-          })}
-        </nav>
-        <div className="stack" style={{ flex: '1 1 420px', minWidth: 0 }}>
-          <SectionForm
-            key={current.section} token={token} form={current} submission={bySection.get(current.section)} prefill={prefill[current.section]}
-            onRecord={current.section === 'business_profile' ? business : undefined} ctx={ctx} onDirty={setDirty}
-            next={forms[forms.indexOf(current) + 1]} onNext={(section) => { setDirty(false); setActive(section); window.scrollTo({ top: 0 }); }}
-          />
-          <Documents token={token} forms={forms} documents={documents} />
+    <div className="onb" data-menu={menu || undefined}>
+      <aside className="onb-rail" aria-label="Client portal">
+        <div className="onb-rail-head">
+          <span className="brand"><BrandMark /><span className="brand-text"><span className="brand-name">Ellen Great</span><span className="brand-product">Consulting</span></span></span>
+          <button type="button" className="icon-btn onb-menu-close" aria-label="Close the menu" onClick={() => setMenu(false)}><X aria-hidden /></button>
         </div>
+        <p className="onb-rail-line">{TAGLINE}</p>
+        <nav className="onb-steps" aria-label="Portal">
+          {item(OVERVIEW, 'Dashboard', engagement.label, LayoutDashboard, open === OVERVIEW)}
+          {item('onboarding', 'Onboarding', allSent ? 'Submitted' : `${percent}% complete`, ClipboardCheck, inOnboarding, toOnboarding)}
+          {LATER.map((label) => (
+            <div key={label} className="onb-step locked" aria-disabled="true">
+              <span className="onb-step-mark plain"><Lock aria-hidden /></span>
+              <span className="onb-step-text"><span>{label}</span><small>Not yet available</small></span>
+            </div>
+          ))}
+          {item(BUSINESS, 'My Business', 'Your saved details', Building2, open === BUSINESS)}
+          {item(NOTICES, 'Notifications', notices.length ? `${notices.length} ${notices.length === 1 ? 'message' : 'messages'}` : 'No messages', Bell, open === NOTICES)}
+          {item(SUPPORT, 'Support', 'Get help', LifeBuoy, open === SUPPORT)}
+        </nav>
+        <div className="onb-help">
+          <LifeBuoy aria-hidden />
+          <div><strong>Need help?</strong><span>Our support team is here for you.</span></div>
+          <button type="button" className="btn small" onClick={() => go(SUPPORT)}>Contact Us<ArrowRight aria-hidden /></button>
+        </div>
+      </aside>
+      <button type="button" className="onb-scrim" aria-label="Close the menu" tabIndex={menu ? 0 : -1} onClick={() => setMenu(false)} />
+
+      <div className="onb-main">
+        <header className="onb-top">
+          <button type="button" className="icon-btn onb-menu" aria-label="Open the menu" aria-expanded={menu} onClick={() => setMenu(true)}><Menu aria-hidden /></button>
+          <span className="onb-top-icon" aria-hidden="true"><Store /></span>
+          <div className="onb-top-name">
+            <strong>Welcome, {businessName}!</strong>
+            <span>Your food costing journey, all in one place.</span>
+          </div>
+          <button type="button" className="icon-btn onb-bell" aria-label={`Notifications${requests.length ? `: ${requests.length} need your attention` : ''}`} onClick={() => go(NOTICES)}>
+            <Bell aria-hidden />{requests.length > 0 && <span className="icon-count">{requests.length}</span>}
+          </button>
+          <TopChip clock={clock} />
+          <span className="avatar" aria-hidden="true">{initials}</span>
+        </header>
+        {inOnboarding && (
+          <div className="onb-lead">
+            <div className="onb-banner">
+              <span className="onb-banner-icon" aria-hidden="true"><ClipboardCheck /></span>
+              <div><strong>Welcome to Your Business Onboarding</strong><span>Complete the sections at your own pace and save your progress.</span></div>
+              <span className="onb-banner-step">{current ? `Step ${forms.indexOf(current) + 1} of ${forms.length}` : open === DOCUMENTS ? 'Supporting Documents' : 'Review and Submit'}</span>
+            </div>
+            <Stepper forms={forms} states={states} open={open} onGo={(v) => go(v)} extras={{ documents: documents.length, allSent }} />
+          </div>
+        )}
+
+        {current ? (
+          <SectionForm key={current.section} ref={section} token={token} form={current} number={forms.indexOf(current) + 1} total={forms.length}
+            submission={bySection.get(current.section)} prefill={prefill[current.section]} onRecord={current.section === 'business_profile' ? business : undefined}
+            hasDocument={documents.some((d) => d.section === current.section)} ctx={ctx}
+            nextTitle={forms[forms.indexOf(current) + 1]?.title ?? 'Supporting Documents'}
+            onPrevious={() => go(before(current.section))} onContinue={() => go(after(current.section), 'continue')} />
+        ) : open === DOCUMENTS ? (
+          <Documents token={token} forms={forms} documents={documents} onPrevious={() => go(before(DOCUMENTS))} onContinue={() => go(REVIEW)} />
+        ) : open === OVERVIEW ? (
+          <Dashboard forms={forms} states={states} engagement={engagement} timeline={timeline} clock={clock} percent={percent} complete={complete} total={forms.length}
+            outstanding={forms.map((f, i) => ({ form: f, state: states[i]!, needs: states[i] === 'changes' ? bySection.get(f.section)?.requested_changes ?? null : problems[f.section]?.[0] ?? null })).filter((o) => !isComplete(o.state))}
+            notices={notices} stages={stagesOf(timeline, Object.fromEntries(forms.map((f, i) => [f.section, states[i]!])), allSent)} allSent={allSent}
+            onOpen={(v) => go(v)} onContinue={() => go(resume)} />
+        ) : open === BUSINESS ? (
+          <MyBusiness business={business} summaries={summaries} />
+        ) : open === NOTICES ? (
+          <Notifications notices={notices} onOpen={(v) => go(v)} />
+        ) : open === SUPPORT ? (
+          <Support contact={supportText(config.data)} />
+        ) : (
+          <Review token={token} forms={forms} states={states} bySection={bySection} problems={problems} documents={documents} timeline={timeline}
+            onEdit={(s) => go(s)} onPrevious={() => go(DOCUMENTS)} onSubmitted={() => show(OVERVIEW)} />
+        )}
       </div>
     </div>
   );
 }
 
-function SectionForm({ token, form, submission, prefill, onRecord, ctx, onDirty, next, onNext }: {
-  token: string; form: Form; submission?: Submission; prefill?: Record<string, unknown>; onRecord?: OnRecord; ctx: Ctx;
-  onDirty: (dirty: boolean) => void; next?: Form; onNext: (section: string) => void;
+// ── Welcome ──────────────────────────────────────────────────────────────────
+
+/**
+ * The server's time, kept moving. The time remaining is worked out from the stored deadline and
+ * the server's clock, with the client's device used only to count the seconds since the page
+ * was last read, so a wrong date on a phone does not change the countdown.
+ */
+function useServerNow(serverNow: string | undefined, readAt: number): number {
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const offset = serverNow ? new Date(serverNow).getTime() - readAt : 0;
+  return Math.max(tick, readAt) + offset;
+}
+
+/** Days, hours and minutes remaining, as three figures. */
+function Countdown({ clock, size }: { clock: Extract<Clock, { status: 'running' }>; size?: 'large' | 'hero' }) {
+  const parts: [number, string][] = [[clock.days, clock.days === 1 ? 'day' : 'days'], [clock.hours, clock.hours === 1 ? 'hour' : 'hours'], [clock.minutes, clock.minutes === 1 ? 'minute' : 'minutes']];
+  if (size === 'hero') {
+    // The dashboard counts the seconds too. Only days, hours and minutes are read out, so a screen reader is not interrupted every second.
+    const shown: [number, string][] = [[clock.days, 'Days'], [clock.hours, 'Hours'], [clock.minutes, 'Minutes'], [clock.seconds, 'Seconds']];
+    return (
+      <div className={clock.soon ? 'countdown-hero soon' : 'countdown-hero'} role="timer" aria-label={`Time remaining: ${parts.map(([n, l]) => `${n} ${l}`).join(', ')}`}>
+        {shown.map(([n, label]) => <span key={label} aria-hidden="true"><b>{String(n).padStart(2, '0')}</b><small>{label}</small></span>)}
+      </div>
+    );
+  }
+  return (
+    <div className={['countdown-set', size, clock.soon && 'soon'].filter(Boolean).join(' ')} role="timer"
+      aria-label={`Time remaining: ${parts.map(([n, l]) => `${n} ${l}`).join(', ')}`}>
+      {parts.map(([n, label]) => <span key={label} aria-hidden="true"><b>{n}</b><small>{label}</small></span>)}
+    </div>
+  );
+}
+
+/** The first page a client sees: who it is for, what to do, and one button. The detail is in the invitation email. */
+function Welcome({ businessName, timeline, clock, complete, total, allSent, changes, started, busy, error, onStart }: {
+  businessName: string; timeline: Timeline; clock: Clock; complete: number; total: number; allSent: boolean; changes: number; started: boolean;
+  busy: boolean; error: unknown; onStart: () => void;
+}) {
+  const message = allSent
+    ? 'Your onboarding has been completed and your information is with Ellen Great Consulting for review. You can view your submission status and timeline at any time.'
+    : changes
+      ? `Your consultant has asked for changes in ${changes === 1 ? 'one section' : `${changes} sections`}. Please update ${changes === 1 ? 'it' : 'them'} and submit again.`
+      : started
+        ? 'Welcome back. Your progress has been saved, so you can carry on from where you stopped.'
+        : 'This is your personal onboarding portal. Here you give us the information we need for your food costing and pricing assessment, one section at a time.';
+  const facts = [
+    clock.status === 'not_started' && timeline.days
+      ? <div key="period"><CalendarClock aria-hidden /><dt>Your onboarding period</dt><dd>{timeline.days} {timeline.days === 1 ? 'day' : 'days'}, counted from when you choose Get Started</dd></div> : null,
+    clock.status === 'running' ? <div key="due"><CalendarClock aria-hidden /><dt>Submission deadline</dt><dd>{dateTime(timeline.dueAt)}</dd></div> : null,
+    clock.status === 'reached' ? <div key="reached"><AlertCircle aria-hidden /><dt>Onboarding Deadline Reached</dt><dd>{dateTime(timeline.dueAt)}</dd></div> : null,
+    clock.status === 'completed' ? <div key="done"><CircleCheck aria-hidden /><dt>Onboarding completed</dt><dd>Submitted {dateTime(timeline.submittedAt)}</dd></div> : null,
+    timeline.deliveryDueOn ? <div key="delivery"><CircleCheck aria-hidden /><dt>Results scheduled for delivery by</dt><dd>{date(timeline.deliveryDueOn)}</dd></div> : null,
+  ].filter(Boolean);
+  return (
+    <div className="onb-welcome">
+      <aside className="auth-side">
+        <span className="auth-brand"><BrandMark /><span><strong>Ellen Great Consulting</strong><span>Client onboarding</span></span></span>
+        <p className="auth-line">{TAGLINE}</p>
+      </aside>
+      <main className="onb-welcome-main">
+        <div className="onb-welcome-in">
+          <p className="eyebrow">Food costing engagement</p>
+          <h1>Welcome,<br />{businessName}</h1>
+          <p className="lead">{message}</p>
+          {facts.length > 0 && <dl className="onb-facts">{facts}</dl>}
+          {clock.status === 'running' && <Countdown clock={clock} size="large" />}
+          {started && !allSent && (
+            <div className="onb-progress wide" role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={total} aria-valuenow={complete}
+              aria-valuetext={`${complete} of ${total} sections complete`}>
+              <div className="onb-progress-text"><span>{complete} of {total} sections complete</span></div>
+              <div className="onb-progress-bar"><i style={{ width: `${(complete / total) * 100}%` }} /></div>
+            </div>
+          )}
+          {!!error && <ErrorBanner error={error} />}
+          <div>
+            <Button className="large" busy={busy} onClick={onStart}>
+              {allSent ? 'View Your Onboarding' : changes ? 'Make the Changes' : started ? 'Continue' : 'Get Started'}<ArrowRight aria-hidden />
+            </Button>
+          </div>
+          <p className="muted small">
+            You can save your progress and return with this same link.{timeline.days && !allSent ? ' The time allowed keeps running while you are away; your invitation email explains the engagement terms.' : ''}
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+// ── Dashboard ────────────────────────────────────────────────────────────────
+
+const STAGE_LABEL = { completed: 'Completed', ongoing: 'Ongoing', outstanding: 'Outstanding' } as const;
+type Engagement = FormsResponse['engagement'];
+type Notice = { title: string; text?: string; at?: string | null; tone?: 'warn'; open?: string };
+
+/**
+ * What the client should know, newest first where a time is known: requests for more
+ * information, an update written by the team, changes to the deadline, and the milestones.
+ */
+function noticesOf(timeline: Timeline, changes: { form: Form; text: string | null }[]): Notice[] {
+  const dated: Notice[] = [
+    ...timeline.deadlineChanges.map((c) => ({ title: 'Your submission deadline was changed', text: `The deadline is now ${dateTime(c.to)}.`, at: c.at })),
+    ...(timeline.submittedAt ? [{ title: 'Your onboarding information was submitted', text: 'It is with Ellen Great Consulting for review.', at: timeline.submittedAt }] : []),
+    ...(timeline.startedAt ? [{ title: 'Onboarding started', at: timeline.startedAt }] : []),
+  ].sort((a, b) => new Date(b.at!).getTime() - new Date(a.at!).getTime());
+  return [
+    ...changes.map(({ form, text }): Notice => ({ title: `Additional information requested: ${form.title}`, text: text ?? 'Your consultant has asked for changes in this section.', tone: 'warn', open: form.section })),
+    ...(timeline.note ? [{ title: 'Update from Ellen Great Consulting', text: timeline.note }] : []),
+    ...dated,
+  ];
+}
+
+function NoticeList({ notices, onOpen }: { notices: Notice[]; onOpen: (view: string) => void }) {
+  if (!notices.length) return <p className="records-empty">No notifications or messages yet. Updates from Ellen Great Consulting appear here.</p>;
+  return (
+    <ul className="notices">
+      {notices.map((n, i) => (
+        <li key={i} data-tone={n.tone}>
+          <div>
+            <strong>{n.title}</strong>
+            {n.text && <p style={{ whiteSpace: 'pre-wrap' }}>{n.text}</p>}
+            {n.at && <small>{dateTime(n.at)}</small>}
+          </div>
+          {n.open && <Button variant="secondary" size="small" onClick={() => onOpen(n.open!)}>Open section</Button>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The engagement's status, and the steps it moves through, as the team's work advances it. */
+function EngagementStatus({ engagement }: { engagement: Engagement }) {
+  const extra = engagement.key === 'additional_information_required';
+  return (
+    <section className="onb-card stack">
+      <div className="row-between">
+        <h2>Engagement status</h2>
+        <span className={`badge status-badge ${extra ? 'warn' : engagement.key === 'completed' ? 'good' : 'info'}`}>{engagement.label}</span>
+      </div>
+      <ol className="status-steps" aria-label="Stages of your engagement">
+        {engagement.steps.map((label, i) => (
+          <li key={label} data-state={i < engagement.step ? 'completed' : i === engagement.step ? 'ongoing' : 'outstanding'} aria-current={i === engagement.step ? 'step' : undefined}>
+            <span className="stage-mark">{i < engagement.step ? <Check aria-hidden /> : i + 1}</span>
+            <span>{label}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="muted small">Your status is updated by Ellen Great Consulting as your engagement progresses.</p>
+    </section>
+  );
+}
+
+/** What the chip in the header says about the time: how long is left, or where onboarding stands. */
+function TopChip({ clock }: { clock: Clock }) {
+  if (clock.status === 'not_started' || clock.status === 'no_deadline') return null;
+  let text = ['Onboarding', 'Submitted'];
+  if (clock.status === 'reached') text = ['Onboarding', 'Deadline Reached'];
+  else if (clock.status === 'running') {
+    const { days, hours, minutes } = clock;
+    text = ['Onboarding ends', days ? `in ${days} ${days === 1 ? 'day' : 'days'}` : hours ? `in ${hours} ${hours === 1 ? 'hour' : 'hours'}` : `in ${minutes} min`];
+  }
+  return (
+    <span className={['onb-chip', clock.status === 'reached' || (clock.status === 'running' && clock.soon) ? 'warn' : ''].filter(Boolean).join(' ')}>
+      <CalendarClock aria-hidden /><span>{text[0]}<br />{text[1]}</span>
+    </span>
+  );
+}
+
+/**
+ * The nine sections in a row, each completed, current or still to do, joined by a line. On the
+ * onboarding pages it is also the way between sections, with the documents and the review after them.
+ */
+function Stepper({ forms, states, open, onGo, extras }: {
+  forms: Form[]; states: SectionState[]; open?: string; onGo: (view: string) => void; extras?: { documents: number; allSent: boolean };
+}) {
+  const ref = useRef<HTMLOListElement>(null);
+  // On a narrow screen the row scrolls sideways: keep the current section in view.
+  useEffect(() => { ref.current?.querySelector('[aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }, [open]);
+  // Without a section open (the dashboard), the one being worked on is the first not yet complete.
+  const at = open && forms.some((f) => f.section === open) ? open : open ? null : forms.find((_, i) => !isComplete(states[i]!))?.section ?? null;
+  return (
+    <ol className="stepper" ref={ref} aria-label="Onboarding sections">
+      {forms.map((f, i) => {
+        const s = states[i]!;
+        return (
+          <li key={f.section} data-done={isComplete(s) || undefined} data-state={s}>
+            <button type="button" aria-current={f.section === at ? 'step' : undefined} title={STATE_LABEL[s]} onClick={() => onGo(f.section)}>
+              <span className="stepper-mark">{isComplete(s) ? <Check aria-hidden /> : s === 'changes' ? <AlertCircle aria-hidden /> : i + 1}</span>
+              <span className="stepper-label">{f.title}</span>
+              <span className="visually-hidden">: {STATE_LABEL[s]}</span>
+            </button>
+          </li>
+        );
+      })}
+      {extras && (
+        <>
+          <li data-done={extras.documents > 0 || undefined} className="extra">
+            <button type="button" aria-current={open === DOCUMENTS ? 'step' : undefined} onClick={() => onGo(DOCUMENTS)}>
+              <span className="stepper-mark"><FileText aria-hidden /></span><span className="stepper-label">Supporting Documents</span>
+            </button>
+          </li>
+          <li data-done={extras.allSent || undefined} className="extra">
+            <button type="button" aria-current={open === REVIEW ? 'step' : undefined} onClick={() => onGo(REVIEW)}>
+              <span className="stepper-mark">{extras.allSent ? <Check aria-hidden /> : <ClipboardCheck aria-hidden />}</span><span className="stepper-label">Review and Submit</span>
+            </button>
+          </li>
+        </>
+      )}
+    </ol>
+  );
+}
+
+/** Results that come later, named on the dashboard without any figure until the real one exists. */
+const INSIGHTS: [string, string, typeof Bell][] = [
+  ['Food Costing', 'Your food cost, once your costing is complete', ChefHat],
+  ['Profit Analysis', 'Your profit margin, product by product', TrendingUp],
+  ['Break-Even Point', 'The monthly sales you need to break even', Scale],
+  ['Latest Report', 'Your reports from Ellen Great Consulting', FileText],
+];
+
+/**
+ * The client's home in the portal: the deadline and progress, the nine sections, where things
+ * stand and what to do next, what comes later, the engagement's details, and messages. While
+ * onboarding is open it leads with onboarding; once everything is submitted it confirms that.
+ */
+function Dashboard({ forms, states, engagement, timeline, clock, percent, complete, total, outstanding, notices, stages, allSent, onOpen, onContinue }: {
+  forms: Form[]; states: SectionState[]; engagement: Engagement; timeline: Timeline; clock: Clock; percent: number; complete: number; total: number;
+  outstanding: { form: Form; state: SectionState; needs: string | null }[]; notices: Notice[];
+  stages: ReturnType<typeof stagesOf>; allSent: boolean; onOpen: (view: string) => void; onContinue: () => void;
+}) {
+  const asked = outstanding.find((o) => o.state === 'changes');
+  const status = clock.status === 'completed' && !asked
+    ? { tone: 'good', title: 'Your onboarding has been successfully completed!', action: ['View What You Submitted', BUSINESS] as const, body: (
+        <>
+          <p>Thank you for providing the information required for your food costing engagement with Ellen Great Consulting.</p>
+          <p>Your submitted information will now proceed for review. We will communicate any additional information or clarification required and keep you informed of the next steps.</p>
+          <p>You can continue to access your onboarding portal to view your submission status and progress.</p>
+        </>
+      ) }
+    : asked
+      ? { tone: 'warn', title: 'Additional Information Required', action: [`Open ${asked.form.title}`, asked.form.section] as const,
+          body: <p>{asked.needs ?? 'Your consultant has asked for changes.'} Please update the section and submit it again.</p> }
+      : clock.status === 'reached'
+        ? { tone: 'warn', title: 'Onboarding Deadline Reached', action: ['Continue Onboarding', null] as const,
+            body: <p>Everything you have saved is kept, and you can still complete and submit your information. Ellen Great Consulting will review the situation and contact you. Any additional charges or revised delivery dates follow your agreed engagement terms.</p> }
+        : { tone: 'good', title: 'Your Onboarding is on Track!', action: [complete ? 'Continue Onboarding' : 'Begin Onboarding', null] as const,
+            body: <p>You can complete the remaining sections and submit your information within the given timeframe.</p> };
+  return (
+    <div className="onb-section">
+      <div className="onb-page dash">
+        <section className="dash-hero" aria-label="Onboarding deadline and progress">
+          <div className="dash-hero-clock">
+            <Clock3 aria-hidden />
+            <div>
+              <h2>{clock.status === 'completed' ? 'Onboarding Submitted' : 'Onboarding Deadline'}</h2>
+              {clock.status === 'running' ? <Countdown clock={clock} size="hero" />
+                : <p className="dash-hero-state">{clock.status === 'completed' ? dateTime(timeline.submittedAt) : clock.status === 'reached' ? 'Deadline Reached' : 'To be confirmed'}</p>}
+            </div>
+          </div>
+          <div className="dash-hero-progress">
+            <h2>Progress</h2>
+            <strong>{percent}%</strong>
+            <div className="onb-progress-bar" role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><i style={{ width: `${percent}%` }} /></div>
+            <span>{complete} of {total} sections complete</span>
+          </div>
+          <dl className="dash-hero-dates">
+            <div><dt>Started</dt><dd>{timeline.startedAt ? dateTime(timeline.startedAt) : 'Not started'}</dd></div>
+            <div><dt>Deadline</dt><dd>{timeline.dueAt ? dateTime(timeline.dueAt) : 'To be confirmed'}</dd></div>
+            {timeline.submittedAt && clock.status !== 'completed' && <div><dt>Submitted</dt><dd>{dateTime(timeline.submittedAt)}</dd></div>}
+          </dl>
+        </section>
+
+        <section className="onb-card stepper-card"><Stepper forms={forms} states={states} onGo={onOpen} /></section>
+
+        <section className="onb-card dash-status" data-tone={status.tone}>
+          <span className="dash-status-mark">{status.tone === 'good' ? <Check aria-hidden /> : <AlertCircle aria-hidden />}</span>
+          <div className="dash-status-text"><h2>{status.title}</h2>{status.body}</div>
+          <Button className="large" onClick={() => (status.action[1] ? onOpen(status.action[1]) : onContinue())}>{status.action[0]}<ArrowRight aria-hidden /></Button>
+        </section>
+
+        <section className="onb-card stack">
+          <div className="row-between"><h2>Your Business Insights</h2><span className="muted small">Available when your results are ready</span></div>
+          <div className="insights">
+            {INSIGHTS.map(([title, text, Icon]) => (
+              <div key={title} className="insight" aria-disabled="true">
+                <Icon aria-hidden />
+                <div><strong>{title}</strong><span>{text}</span></div>
+                <span className="badge"><Lock aria-hidden />Not yet available</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <div className="dash-row three">
+          <section className="onb-card stack">
+            <h2>Your Engagement Details</h2>
+            <dl className="kv">
+              <dt>Service</dt><dd>Food Costing Assessment</dd>
+              <dt>Start date</dt><dd>{timeline.startedAt ? date(timeline.startedAt) : 'Not started'}</dd>
+              <dt>Deadline</dt><dd>{timeline.dueAt ? date(timeline.dueAt) : 'To be confirmed'}</dd>
+              {timeline.deliveryDueOn && <><dt>Results by</dt><dd>{date(timeline.deliveryDueOn)}</dd></>}
+              <dt>Status</dt><dd><span className={`badge ${engagement.key === 'additional_information_required' ? 'warn' : engagement.key === 'completed' ? 'good' : 'info'}`}>{engagement.label}</span></dd>
+            </dl>
+            {!allSent && <Guide>Please complete your onboarding within the specified timeframe to ensure timely delivery.</Guide>}
+          </section>
+          <section className="onb-card stack quick">
+            <h2>Quick Actions</h2>
+            <ul>
+              {!allSent && <li><button type="button" onClick={onContinue}><ClipboardCheck aria-hidden />Continue Onboarding</button></li>}
+              <li><button type="button" onClick={() => onOpen(BUSINESS)}><Building2 aria-hidden />View My Business</button></li>
+              <li><button type="button" onClick={() => onOpen(SUPPORT)}><LifeBuoy aria-hidden />Contact Support</button></li>
+              {['Update Ingredient Prices', 'Request Price Change', 'View Your Reports'].map((l) => (
+                <li key={l}><button type="button" disabled title="Opens when your results are ready"><Lock aria-hidden />{l}</button></li>
+              ))}
+            </ul>
+          </section>
+          <section className="onb-card licence">
+            <h2><Crown aria-hidden />Your Licence</h2>
+            <strong>Not yet active</strong>
+            <p>Your access licence begins when your results are delivered and your workspace is opened. Its dates will show here.</p>
+          </section>
+        </div>
+
+        <div className="dash-row two">
+          <section className="onb-card stack">
+            <h2>Outstanding information</h2>
+            {outstanding.length === 0 ? (
+              <p className="records-empty">{allSent ? 'Nothing is outstanding. Everything has been submitted.' : 'Every section is complete. Go to Review and Submit to send your information.'}</p>
+            ) : (
+              <ul className="notices">
+                {outstanding.map(({ form, state, needs }) => (
+                  <li key={form.section} data-tone={state === 'changes' ? 'warn' : undefined}>
+                    <div><strong>{form.title}</strong><p>{needs ?? (state === 'not_started' ? 'Nothing is required here. Open it and continue to confirm.' : 'Open this section to finish it.')}</p></div>
+                    <Button variant="secondary" size="small" aria-label={`Open ${form.title}`} onClick={() => onOpen(form.section)}>Open</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section className="onb-card stack">
+            <div className="row-between">
+              <h2>Notifications and messages</h2>
+              {notices.length > 3 && <Button variant="ghost" size="small" onClick={() => onOpen(NOTICES)}>View all</Button>}
+            </div>
+            <NoticeList notices={notices.slice(0, 3)} onOpen={onOpen} />
+          </section>
+        </div>
+
+        <EngagementStatus engagement={engagement} />
+
+        <section className="onb-card stack-lg">
+          <h2>Your onboarding timeline</h2>
+          <ol className="timeline-stages">
+            {stages.map((st, i) => (
+              <li key={st.title} data-state={st.state}>
+                <span className="stage-mark">{st.state === 'completed' ? <Check aria-hidden /> : i + 1}</span>
+                <span className="stage-text">
+                  {st.goTo ? <button type="button" className="link" onClick={() => onOpen(st.goTo!)}>{st.title}</button> : <strong>{st.title}</strong>}
+                  <small>{st.detail ?? STAGE_LABEL[st.state]}</small>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+// ── My Business, Notifications, Support ──────────────────────────────────────
+
+/** The business's saved details and everything given during onboarding, to look at whenever the client wishes. */
+function MyBusiness({ business, summaries }: { business: OnRecord; summaries: ReactNode }) {
+  return (
+    <div className="onb-section">
+      <div className="onb-page">
+        <PageHead eyebrow="Your portal" title="My Business">
+          <p>The details Ellen Great Consulting holds for your business, and the information you have given. A section your consultant has checked can no longer be changed here, so figures already used in your costing are not altered.</p>
+        </PageHead>
+        <AlreadyOnRecord b={business} />
+        {summaries}
+      </div>
+    </div>
+  );
+}
+
+function Notifications({ notices, onOpen }: { notices: Notice[]; onOpen: (view: string) => void }) {
+  return (
+    <div className="onb-section">
+      <div className="onb-page">
+        <PageHead eyebrow="Your portal" title="Notifications">
+          <p>Messages and requests from Ellen Great Consulting, and the milestones of your onboarding.</p>
+        </PageHead>
+        <section className="onb-card"><NoticeList notices={notices} onOpen={onOpen} /></section>
+      </div>
+    </div>
+  );
+}
+
+function Support({ contact }: { contact: string }) {
+  return (
+    <div className="onb-section">
+      <div className="onb-page">
+        <PageHead eyebrow="Your portal" title="Support">
+          <p>If something in your portal is unclear, or a detail we hold for your business is wrong, we are glad to help.</p>
+        </PageHead>
+        <section className="onb-card stack">
+          <h2>Contact Ellen Great Consulting</h2>
+          <p>For help with your onboarding or your engagement, contact {contact}.</p>
+          <p className="muted small">Your progress is saved, so you can leave this page and return with the same link at any time.</p>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** What each section holds, one card each, with what is still needed and a way to edit where that is allowed. */
+function SectionSummaries({ forms, states, bySection, problems, documents, onEdit }: {
+  forms: Form[]; states: SectionState[]; bySection: Map<string, Submission>; problems: Record<string, string[]>; documents: Doc[]; onEdit: (section: string) => void;
+}) {
+  return (
+    <ol className="review-list">
+      {forms.map((f, i) => {
+        const s = states[i]!;
+        const sub = bySection.get(f.section);
+        const lines = summarise(f, sub?.payload);
+        const wrong = isSent(s) ? [] : problems[f.section] ?? [];
+        return (
+          <li key={f.section} className="onb-card review-card">
+            <div className="review-head">
+              <span className="review-number">{i + 1}</span>
+              <h2>{f.title}</h2>
+              <span className={`badge ${STATE_TONE[s]}`}>{STATE_LABEL[s]}</span>
+              <span className="spacer" />
+              {s !== 'validated' && s !== 'waived' && (
+                <Button variant="secondary" size="small" aria-label={`Edit ${f.title}`} onClick={() => onEdit(f.section)}><Pencil aria-hidden />Edit</Button>
+              )}
+            </div>
+            {s === 'changes' && sub?.requested_changes && <Banner tone="warn"><strong>Changes requested:</strong> {sub.requested_changes}</Banner>}
+            {wrong.length > 0 && (
+              <div className="review-needs">
+                <strong><AlertCircle aria-hidden />Still needed</strong>
+                <ul>{wrong.map((w) => <li key={w}>{w}</li>)}</ul>
+              </div>
+            )}
+            {lines.length > 0 ? (
+              <dl className="review-facts">
+                {lines.map((l) => (
+                  <div key={l.label}>
+                    <dt>{l.label}</dt>
+                    <dd>
+                      {l.value}
+                      {l.names && l.names.length > 0 && <span className="review-names">{l.names.slice(0, 8).join(', ')}{l.names.length > 8 ? ` and ${l.names.length - 8} more` : ''}</span>}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="muted">{s === 'waived' ? 'Not needed for your business.' : 'Nothing entered in this section.'}</p>
+            )}
+          </li>
+        );
+      })}
+      <li className="onb-card review-card">
+        <div className="review-head">
+          <span className="review-number"><FileText aria-hidden /></span>
+          <h2>Supporting Documents</h2>
+          <span className="badge">{documents.length ? `${documents.length} uploaded` : 'Optional'}</span>
+        </div>
+        <p className="muted">{documents.length ? documents.map((d) => d.filename).join(', ') : 'No documents uploaded.'}</p>
+      </li>
+    </ol>
+  );
+}
+
+// ── A section ────────────────────────────────────────────────────────────────
+
+/** The heading every page of the portal opens with. */
+function PageHead({ eyebrow, title, children }: { eyebrow?: string; title: string; children?: ReactNode }) {
+  return (
+    <header className="onb-head">
+      {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+      <h1>{title}</h1>
+      {children}
+    </header>
+  );
+}
+
+/** A light-green panel for guidance that helps the client understand what is wanted. */
+function Guide({ children }: { children: ReactNode }) {
+  return <div className="guide"><Info aria-hidden /><p>{children}</p></div>;
+}
+
+/** Previous, Save Progress and Continue, kept in reach at the foot of the page. */
+function Actions({ onPrevious, save, next, nextLabel = 'Continue', busy }: {
+  onPrevious: () => void; save?: ReactNode; next?: () => void; nextLabel?: ReactNode; busy?: boolean;
+}) {
+  return (
+    <div className="onb-actions">
+      <div className="onb-actions-in">
+        <Button variant="secondary" className="onb-previous" aria-label="Previous" onClick={onPrevious}><ArrowLeft aria-hidden /><span>Previous</span></Button>
+        <span className="spacer" />
+        {save}
+        {next && <Button busy={busy} onClick={next}>{nextLabel}<ArrowRight aria-hidden /></Button>}
+      </div>
+    </div>
+  );
+}
+
+function SectionForm({ ref, token, form, number, total, submission, prefill, onRecord, hasDocument, ctx, nextTitle, onPrevious, onContinue }: {
+  ref: Ref<SectionHandle>; nextTitle: string; token: string; form: Form; number: number; total: number; submission?: Submission; prefill?: Record<string, unknown>;
+  onRecord?: OnRecord; hasDocument: boolean; ctx: Ctx; onPrevious: () => void; onContinue: () => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
   // Nothing saved yet: start from what the business record already holds.
   const [values, setValues] = useState<Values>(() => toValues(form, submission?.payload ?? prefill));
   const [saved, setSaved] = useState(() => JSON.stringify(toValues(form, submission?.payload ?? prefill)));
-  // An entry being typed in an item list that has not been added to the list yet, list by list.
+  // An entry being typed in a list that has not been saved to the list yet, list by list.
   const [pendingBy, setPendingBy] = useState<Record<string, string | null>>({});
   const pending = Object.values(pendingBy).find(Boolean) ?? null;
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [stuck, setStuck] = useState<string | null>(null);
   const dirty = JSON.stringify(values) !== saved || !!pending;
   useEffect(() => {
-    onDirty(dirty);
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dirty]);
   const status = submission?.status;
   const locked = status === 'validated' || status === 'waived';
-  const [justSubmitted, setJustSubmitted] = useState(false);
+  // A section already with the consultant is not quietly taken back: a change to it is sent again.
+  const sent = status === 'submitted';
 
   const save = useMutation({
     // One at a time, in the order they were asked for: a later save never lands before an earlier one.
@@ -328,23 +791,27 @@ function SectionForm({ token, form, submission, prefill, onRecord, ctx, onDirty,
     mutationFn: (v: { submit: boolean; values: Values; quiet?: boolean }) =>
       api(`/v1/onboarding/submissions/${form.section}`, { method: 'PUT', onboardingToken: token, auth: false, body: { payload: toPayload(form, v.values), submit: v.submit } }),
     onSuccess: (_d, v) => {
-      if (!v.quiet) toast(v.submit ? `${form.title} submitted` : 'Draft saved');
+      if (!v.quiet) toast(v.submit ? 'Your changes have been submitted' : 'Progress saved');
       setSaved(JSON.stringify(v.values));
-      setJustSubmitted(v.submit);
-      qc.invalidateQueries({ queryKey: ['onboarding', token] });
+      return qc.invalidateQueries({ queryKey: ['onboarding', token] });
     },
   });
 
-  const set = (key: string, v: string | string[] | Row[]) => setValues((prev) => ({ ...prev, [key]: v }));
+  const set = (key: string, v: string | string[] | Row[]) => {
+    setValues((prev) => ({ ...prev, [key]: v }));
+    setErrors((e) => (key in e ? Object.fromEntries(Object.entries(e).filter(([k]) => k !== key)) : e));
+    setStuck(null);
+  };
   /**
    * An entry added to, changed in or removed from a list is saved straight away, so a long list
-   * is never lost. A section already sent to the consultant is not quietly changed: the client
-   * submits it again.
+   * is never lost. In a section already sent to the consultant the change waits to be submitted.
    */
   const setList = (key: string, rows: Row[]) => {
     const nextValues = { ...values, [key]: rows };
     setValues(nextValues);
-    if (status !== 'submitted') save.mutate({ submit: false, values: nextValues, quiet: true });
+    setErrors({});
+    setStuck(null);
+    if (!sent) save.mutate({ submit: false, values: nextValues, quiet: true });
   };
   /** Entries the server added from a spreadsheet: already saved, so they are shown without being sent again. */
   const setImported = (f: FormField, raw: Record<string, unknown>[]) => {
@@ -355,52 +822,117 @@ function SectionForm({ token, form, submission, prefill, onRecord, ctx, onDirty,
     qc.invalidateQueries({ queryKey: ['onboarding', token] });
   };
 
+  /** What the section still needs, field by field. The server checks the same things when everything is submitted. */
+  const missing = (): Record<string, string> => {
+    const found: Record<string, string> = {};
+    for (const f of form.fields) {
+      const v = values[f.key];
+      if (f.type === 'list') {
+        const group = f.orNone ? form.fields.filter((x) => x.type === 'list' && x.orNone === f.orNone) : [f];
+        const any = group.some((x) => (values[x.key] as Row[]).length > 0);
+        if (f.orNone) {
+          if (values[f.orNone] !== 'yes' && !any && !hasDocument) found[f.orNone] = `Add at least one ${group[0]!.itemName ?? 'entry'} below, or tick this box if you have none.`;
+        } else if (f.required && !any && !hasDocument) {
+          found[f.key] = `Add at least one ${f.itemName ?? 'entry'} to continue. You can also attach a file with your list under Supporting Documents.`;
+        }
+      } else if (f.type === 'multiselect') {
+        const picked = v as string[];
+        if (f.required && !picked.length) found[f.key] = 'Choose at least one.';
+        else if (picked.includes(OTHER) && !str(values[`${f.key}Other`]).trim()) found[`${f.key}Other`] = 'Tell us what it is.';
+      } else if (f.type !== 'confirm') {
+        const text = str(v).trim();
+        if (f.required && !text) found[f.key] = 'Please complete this field.';
+        else if (f.other && text === OTHER && !str(values[`${f.key}Other`]).trim()) found[`${f.key}Other`] = 'Tell us what it is.';
+      }
+    }
+    return found;
+  };
+
+  const leave: Leave = async (how) => {
+    if (locked) return true;
+    if (pending) {
+      if (how === 'switch') return window.confirm(`You have started ${pending} that has not been saved. Leave this section without saving it?`) && (await store(false));
+      // (What was typed in the entry form is dropped; everything else on the page is still saved.)
+      setStuck(`You have started ${pending} that has not been saved yet. Save it, or clear it, before you continue.`);
+      return false;
+    }
+    if (how === 'continue') {
+      const found = missing();
+      setErrors(found);
+      if (Object.keys(found).length) {
+        setStuck('Some items on this page still need an answer. Complete the ones marked, or choose Save Progress and come back to this section later from the menu.');
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.onb-section [aria-invalid="true"], .onb-section .error')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+        return false;
+      }
+    }
+    return store(how === 'continue');
+  };
+  /**
+   * Saves what is on the page if it has changed. `visit`: a section passed through with Continue
+   * is saved even when empty, so it counts as looked at; one only glanced at from the menu is not.
+   */
+  const store = async (visit: boolean): Promise<boolean> => {
+    const changed = JSON.stringify(values) !== saved;
+    if (!changed && (submission || !visit)) return true;
+    try {
+      await save.mutateAsync({ submit: sent, values, quiet: !sent });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  useImperativeHandle(ref, () => ({ leave }));
+
   return (
-    <Panel title={form.title} actions={<Status value={status ?? 'pending'} label={statusLabel(submission)} />}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!pending) save.mutate({ submit: true, values }); }}>
-        <p className="muted" style={{ maxWidth: '68ch' }}>{form.intro}</p>
-        {form.note && <Banner tone="info">{form.note}</Banner>}
+    <form className="onb-section" noValidate onSubmit={(e) => { e.preventDefault(); onContinue(); }}>
+      <div className="onb-page">
+        <header className="section-bar"><h1>{form.title}</h1><span>Section {number} of {total}</span></header>
+        <p className="section-intro">{form.intro}</p>
+        {form.note && <Guide>{form.note}</Guide>}
         {status === 'correction_requested' && submission?.requested_changes && (
-          <Banner tone="warn">
-            Changes requested by your consultant: {submission.requested_changes}
-          </Banner>
+          <Banner tone="warn"><strong>Changes requested by your consultant:</strong> {submission.requested_changes}</Banner>
         )}
         {status === 'validated' && <Banner tone="ok">Your consultant has checked this section. It can no longer be changed here.</Banner>}
         {status === 'waived' && <Banner tone="info">Your consultant has marked this section as not needed for your business.</Banner>}
+        {sent && <Banner tone="info">This section has been submitted. You can still correct it: save your changes here and they are sent to your consultant again.</Banner>}
         {onRecord && <AlreadyOnRecord b={onRecord} />}
 
-        <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className="stack">
+        <fieldset disabled={locked} className="plain onb-fields">
+          {form.fields.some((f) => f.type !== 'list' && f.type !== 'confirm') && (
+            <section className="onb-card">
+              <div className="onb-form">
+                {form.fields.filter((f) => f.type !== 'list' && f.type !== 'confirm').map((f) => (
+                  <ScalarField key={f.key} field={f} values={values} set={set} ctx={ctx} locked={locked} errors={errors} />
+                ))}
+              </div>
+              <p className="req-note"><span className="req" aria-hidden="true">*</span> Required</p>
+            </section>
+          )}
           {form.fields.map((f) =>
             // A list the client has said is empty ("we have none") is not asked for.
             f.type === 'list' && f.orNone && values[f.orNone] === 'yes' ? null
             : f.type === 'confirm' ? (
-              <ConfirmField key={f.key} field={f} checked={values[f.key] === 'yes'} onChange={(on) => set(f.key, on ? 'yes' : '')}
+              <ConfirmField key={f.key} field={f} checked={values[f.key] === 'yes'} onChange={(on) => set(f.key, on ? 'yes' : '')} error={errors[f.key]}
                 blocked={form.fields.some((l) => l.orNone === f.key && (values[l.key] as Row[]).length > 0)} />
             ) : f.type === 'list' && f.layout === 'items' ? (
-              <ItemsField key={f.key} field={f} section={form.section} rows={values[f.key] as Row[]} onChange={(rows) => setList(f.key, rows)}
+              <ItemsField key={f.key} field={f} section={form.section} rows={values[f.key] as Row[]} onChange={(rows) => setList(f.key, rows)} error={errors[f.key]}
                 onPending={(what) => setPendingBy((p) => ({ ...p, [f.key]: what }))} onImported={(rows) => setImported(f, rows)} ctx={ctx} locked={locked} />
-            ) : f.type === 'list' ? null : (
-              <ScalarField key={f.key} field={f} values={values} set={set} ctx={ctx} locked={locked} />
-            ),
+            ) : null,
           )}
         </fieldset>
 
         {save.error && <Banner tone="error">{errorMessage(save.error)}</Banner>}
-        {pending && <Banner tone="warn">You have started {pending} that is not in the list yet. Add it to the list, or cancel it, before you submit.</Banner>}
-        {status === 'submitted' && dirty && !pending && <Banner tone="warn">You have changed this section since you submitted it. Submit it again to send the changes.</Banner>}
-        {!locked && (
-          <div className="row">
-            <Button type="submit" disabled={!!pending} busy={save.isPending && save.variables?.submit === true}>
-              {status === 'submitted' || status === 'correction_requested' ? 'Submit again' : 'Submit section'}
-            </Button>
-            <Button variant="secondary" busy={save.isPending && save.variables?.submit === false && !save.variables.quiet} onClick={() => save.mutate({ submit: false, values })}>Save draft</Button>
-            {justSubmitted && !dirty && next && <Button variant="ghost" onClick={() => onNext(next.section)}>Next: {next.title}</Button>}
-            {submission?.submitted_at && <span className="muted small">Last submitted {date(submission.submitted_at)}</span>}
-          </div>
-        )}
-        {!locked && <p className="muted small">Save a draft at any time and come back later. Submit the section when it is complete.</p>}
-      </form>
-    </Panel>
+        {stuck && <Banner tone="warn">{stuck}</Banner>}
+        {sent && dirty && !pending && <Banner tone="warn">You have changed this section since you submitted it. Choose Submit Changes to send them.</Banner>}
+      </div>
+      <Actions onPrevious={onPrevious} next={onContinue} nextLabel={<span>Continue<span className="onb-next-to"> to {nextTitle}</span></span>}
+        save={!locked && (
+          <Button variant="secondary" disabled={!!pending || (sent && !dirty)} busy={save.isPending && !save.variables?.quiet}
+            onClick={() => { setStuck(null); save.mutate({ submit: sent, values }); }}>
+            <Save aria-hidden />{sent ? 'Submit Changes' : 'Save Progress'}
+          </Button>
+        )} />
+    </form>
   );
 }
 
@@ -410,568 +942,19 @@ function AlreadyOnRecord({ b }: { b: OnRecord }) {
     ['Business name', b.businessName], ['Business ID', b.businessCode], ['Contact person', b.clientName], ['Email', b.contactEmail], ['Phone', b.contactPhone],
   ];
   return (
-    <div className="stack-sm">
-      <h3 style={{ fontSize: 'var(--text-md)' }}>What we already have</h3>
-      <dl className="kv">
-        {rows.filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd>{v}</dd></div>)}
+    <section className="onb-card on-record">
+      <h2>Details we already have</h2>
+      <dl className="record-facts">
+        {rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl>
-      <p className="muted small">If any of this is wrong, tell your consultant. You do not need to enter it again.</p>
-    </div>
+      <p className="muted small">You do not need to enter these again. If any of them is wrong, tell your consultant.</p>
+    </section>
   );
 }
 
-/** A field that is not inside a label: dropdowns that open a list of their own. */
-function Group({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: React.ReactNode }) {
-  return (
-    <div className="field">
-      <span>{label}</span>
-      {children}
-      {error ? <span className="error">{error}</span> : hint ? <span className="hint">{hint}</span> : null}
-    </div>
-  );
-}
+// ── Supporting documents ─────────────────────────────────────────────────────
 
-/** A tick box that answers a whole list: "we have none". It cannot be ticked while the list has entries. */
-function ConfirmField({ field, checked, onChange, blocked }: { field: FormField; checked: boolean; onChange: (on: boolean) => void; blocked: boolean }) {
-  return (
-    <div className="field">
-      <label className="check">
-        <input type="checkbox" checked={checked} disabled={blocked} onChange={(e) => onChange(e.target.checked)} />
-        {field.label}
-      </label>
-      <span className="hint">{blocked ? 'You have entries listed below. Remove them first if you have none after all.' : field.hint}</span>
-    </div>
-  );
-}
-
-function ScalarField({ field: f, values, set, ctx, locked }: { field: FormField; values: Values; set: (key: string, v: string | string[]) => void; ctx: Ctx; locked: boolean }) {
-  const label = f.required ? `${f.label} (required)` : f.label;
-  const value = values[f.key];
-  const otherKey = `${f.key}Other`;
-  const otherLabel = `Other ${f.label.toLowerCase()}`;
-  const other = (picked: boolean) => picked && (
-    f.otherOptions ? (
-      <Group label={otherLabel} hint="Search for the one you use.">
-        <Combobox label={otherLabel} options={f.otherOptions} value={values[otherKey] as string} onChange={(v) => set(otherKey, v)} disabled={locked} />
-      </Group>
-    ) : (
-      <Field label={otherLabel} hint="Tell us in your own words.">
-        <Input value={values[otherKey] as string} maxLength={100} onChange={(e) => set(otherKey, e.target.value)} />
-      </Field>
-    )
-  );
-
-  if (f.type === 'multiselect') {
-    const picked = value as string[];
-    return (
-      <>
-        <Group label={label} hint={f.hint}>
-          <MultiSelect label={f.label} options={f.options ?? []} value={picked} onChange={(v) => set(f.key, v)} disabled={locked} />
-        </Group>
-        {f.other && other(picked.includes(OTHER))}
-      </>
-    );
-  }
-  if (f.type === 'select') {
-    return (
-      <>
-        {f.searchable ? (
-          <Group label={label} hint={f.hint}>
-            <Combobox label={f.label} options={f.options ?? []} value={value as string} disabled={locked}
-              onChange={(v) => {
-                set(f.key, v);
-                // A new country has different states and regions.
-                if (f.key === 'country' && v !== value) set('region', '');
-              }} />
-          </Group>
-        ) : (
-          <Field label={label} hint={f.hint}>
-            <Select value={value as string} onChange={(e) => set(f.key, e.target.value)}>
-              <option value="">Select…</option>
-              {f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-          </Field>
-        )}
-        {f.other && other(value === OTHER)}
-      </>
-    );
-  }
-  if (f.type === 'region') {
-    const country = str(values[f.countryKey ?? 'country']);
-    const list = ctx.regions[country];
-    if (list) {
-      const options = list.map((r) => ({ value: r, label: r }));
-      // An answer typed before the country was chosen stays selectable.
-      if (value && !list.includes(value as string)) options.unshift({ value: value as string, label: value as string });
-      return (
-        <Group label={label} hint="Pick the state or region from the list.">
-          <Combobox label={f.label} options={options} value={value as string} onChange={(v) => set(f.key, v)} disabled={locked} />
-        </Group>
-      );
-    }
-    return (
-      <Field label={label} hint={country ? 'Type the state, region or province.' : 'Choose the country first.'}>
-        <Input value={value as string} maxLength={100} onChange={(e) => set(f.key, e.target.value)} />
-      </Field>
-    );
-  }
-  return (
-    <Field label={label} hint={f.hint}>
-      {f.type === 'textarea' ? (
-        <Textarea value={value as string} maxLength={500} rows={2} onChange={(e) => set(f.key, e.target.value)} />
-      ) : f.type === 'number' ? (
-        <NumberInput value={value as string} onChange={(v) => set(f.key, v)} />
-      ) : (
-        <Input value={value as string} maxLength={200} onChange={(e) => set(f.key, e.target.value)} />
-      )}
-    </Field>
-  );
-}
-
-const NUMBER = /^\d+(\.\d+)?$/;
-/** Whether a question applies to this entry: some are asked only after a particular answer to another. */
-const asked = (c: Col, row: Row) => !c.when || c.when.in.includes(cellOf(row, c.when.key));
-/** The answer to a choice: the choice, or what was typed after picking "Other". */
-const chosen = (c: Col, row: Row) => (c.other && cellOf(row, c.key) === OTHER ? cellOf(row, `${c.key}Other`) : cellOf(row, c.key));
-const articleFor = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
-
-/**
- * What is wrong with one entry, question by question. A problem inside a line is keyed
- * `<lines>.<line number>.<question>`. The server checks the same things again on submit.
- */
-function rowProblems(cols: Col[], row: Row, others: Row[], ctx: Ctx): Record<string, string> {
-  const problems: Record<string, string> = {};
-  for (const c of cols) {
-    if (!asked(c, row)) continue;
-    if (c.type === 'lines') {
-      const lines = linesOf(row, c.key);
-      const used = lines.filter((l) => !blank(l));
-      if (c.required && !used.length) problems[c.key] = `Add at least one ${c.lineName ?? 'line'}`;
-      lines.forEach((line, i) => {
-        if (blank(line)) return;
-        for (const [k, message] of Object.entries(rowProblems(c.columns!, line, used.filter((o) => o !== line), ctx))) problems[`${c.key}.${i}.${k}`] = message;
-      });
-      continue;
-    }
-    const v = cellOf(row, c.key).trim();
-    if (!v) { if (c.required) problems[c.key] = 'This is needed'; continue; }
-    if (c.type === 'number' && !NUMBER.test(v)) problems[c.key] = 'Enter a number';
-    else if (c.type === 'month' && !isPeriod(v)) problems[c.key] = 'Choose a month';
-    else if (c.type === 'month' && c.range === 'past' && v > currentPeriod()) problems[c.key] = 'This month has not come yet. Actual figures cannot be for a future month.';
-    else if (c.positive && Number(v) <= 0) problems[c.key] = 'Must be above 0';
-    else if (c.other && v === OTHER && !cellOf(row, `${c.key}Other`).trim()) problems[`${c.key}Other`] = 'Tell us what it is';
-    else if (c.source && !c.unlisted && !resolve(ctx.options(c.source), cellOf(row, `${c.key}Id`), v)) problems[c.key] = 'This is no longer in your list. Pick another, or add it again.';
-    else if (c.unique && others.some((o) => cellOf(o, c.key).trim().toLowerCase() === v.toLowerCase() && (!c.uniqueWith || cellOf(o, c.uniqueWith) === cellOf(row, c.uniqueWith)))) {
-      const other = c.uniqueWith ? cellOf(row, c.uniqueWith) : '';
-      problems[c.key] = other ? `You have already added this one for ${isPeriod(other) ? monthName(other) : other}` : c.source ? 'You have already added this one' : 'This is already in your list';
-    }
-  }
-  return problems;
-}
-
-/** Stands for a pick whose record has since been removed from the client's list. */
-const LOST = '\u0000lost';
-
-/** One question of an entry, or of a line inside an entry, with its note or what is wrong with the answer. */
-function Question({ c, row, patch, problems, at = '', ctx, notes = true }: {
-  c: Col; row: Row; patch: (changes: Row) => void; problems: Record<string, string>; at?: string; ctx: Ctx; notes?: boolean;
-}) {
-  const label = c.required ? `${labelOf(c)} (required)` : labelOf(c);
-  const value = cellOf(row, c.key);
-  const problem = problems[`${at}${c.key}`];
-  const otherProblem = problems[`${at}${c.key}Other`];
-  const invalid = problem ? true : undefined;
-  const hint = notes ? c.hint : undefined;
-
-  if (c.source) {
-    // A searchable pick from the client's own records. The record's id is kept with its name.
-    const all = ctx.options(c.source);
-    const { section, what } = SOURCE[c.source];
-    const picked = resolve(all, cellOf(row, `${c.key}Id`), value);
-    if (c.unlisted && (cellOf(row, `${c.key}Id`) === UNLISTED || (value && !picked))) {
-      // A product the client sells that is not in their Recipe information: typed, and flagged for the consultant.
-      return (
-        <div className="stack-sm">
-          <Field label={label} hint={`Type the name of the ${what}. It is not in your list, so your consultant will check it before it is used.`} error={problem}>
-            <Input value={value} maxLength={200} aria-invalid={invalid} onChange={(e) => patch({ [c.key]: e.target.value, [`${c.key}Id`]: UNLISTED })} />
-          </Field>
-          {all.length > 0 && <div><Button variant="ghost" size="small" onClick={() => patch({ [c.key]: '', [`${c.key}Id`]: '' })}>Pick from your {what} list instead</Button></div>}
-        </div>
-      );
-    }
-    const options = all.map((o) => ({ value: o.value, label: o.name }));
-    if (value && !picked) options.unshift({ value: LOST, label: `${value} (no longer in your list)` });
-    const empty = all.length > 0 ? undefined
-      : c.unlisted ? `Your ${what} list is empty. Open the list and choose “Type the ${what} name”.`
-      : c.addMissing ? `Your ${what} list is empty. Use “Add a new ${what}” below.`
-      : `Add your ${what}s in the ${ctx.forms.find((f) => f.section === section)?.title ?? section} section first, then come back here.`;
-    return (
-      <Group label={label} hint={empty ?? hint} error={problem}>
-        <Combobox label={c.label} options={options} value={picked?.value ?? (value ? LOST : '')} invalid={!!problem}
-          always={c.unlisted ? { value: UNLISTED, label: `Not in your list? Type the ${what} name` } : undefined}
-          onChange={(v, typed) => {
-            // Not in the list: the name is typed instead, starting from what was searched for.
-            if (c.unlisted && v === UNLISTED) return patch({ [c.key]: typed, [`${c.key}Id`]: UNLISTED });
-            const o = all.find((x) => x.value === v);
-            if (!o) return;
-            // What the record already says about its use (a packaging item's usual quantity) fills the empty answers beside it.
-            const fill = Object.fromEntries(Object.entries(o.fill ?? {}).filter(([k]) => !cellOf(row, k)));
-            patch({ ...fill, [c.key]: o.name, [`${c.key}Id`]: o.value });
-          }} />
-      </Group>
-    );
-  }
-
-  const options = c.type === 'ref' ? ctx.refs(c.from!).map((n) => ({ value: n, label: n })) : c.type === 'month' ? monthOptions(c.range, value) : [...(c.options ?? [])];
-  if (c.type === 'ref' && value && !options.some((o) => o.value === value)) options.unshift({ value, label: value });
-  return (
-    <div className="stack">
-      <Field label={label} hint={c.type === 'ref' && options.length === 0 ? 'Add your ingredients in the Ingredient information section first, then come back here.' : hint} error={problem}>
-        {c.type === 'select' || c.type === 'ref' || c.type === 'month' ? (
-          <Select value={value} aria-invalid={invalid} onChange={(e) => patch({ [c.key]: e.target.value })}>
-            <option value="">Select…</option>
-            {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </Select>
-        ) : c.type === 'number' ? (
-          <NumberInput value={value} aria-invalid={invalid} onChange={(v) => patch({ [c.key]: v })} />
-        ) : c.type === 'textarea' ? (
-          <Textarea value={value} maxLength={1000} rows={2} onChange={(e) => patch({ [c.key]: e.target.value })} />
-        ) : (
-          <Input value={value} maxLength={200} aria-invalid={invalid} onChange={(e) => patch({ [c.key]: e.target.value })} />
-        )}
-      </Field>
-      {c.other && value === OTHER && (
-        <Field label={`Other ${c.label.toLowerCase()}`} hint={notes ? 'Tell us in your own words.' : undefined} error={otherProblem}>
-          <Input value={cellOf(row, `${c.key}Other`)} maxLength={100} aria-invalid={otherProblem ? true : undefined} onChange={(e) => patch({ [`${c.key}Other`]: e.target.value })} />
-        </Field>
-      )}
-    </div>
-  );
-}
-
-/**
- * A short list inside one entry: the ingredients of a recipe, its packaging, its other prices.
- * Each line is picked or typed in place, and any number can be added. Where the lines pick
- * from the client's own records, a record that is missing can be added without leaving.
- */
-function LinesField({ c, row, patch, problems, ctx, onAddMissing }: {
-  c: Col; row: Row; patch: (changes: Row) => void; problems: Record<string, string>; ctx: Ctx; onAddMissing: (ref: Col) => void;
-}) {
-  const sub = c.columns!;
-  const lines = linesOf(row, c.key);
-  const name = c.lineName ?? 'line';
-  const ref = sub.find((s) => s.source && s.addMissing);
-  const setLines = (next: Row[]) => patch({ [c.key]: next });
-  return (
-    <div className="field" style={{ gridColumn: '1 / -1' }}>
-      <span>{c.required ? `${c.label} (required)` : c.label}</span>
-      {c.hint && <span className="hint">{c.hint}</span>}
-      {lines.map((line, i) => (
-        <div key={i} className="line-row">
-          {sub.filter((s) => asked(s, line)).map((s) => (
-            <div key={s.key} className={s.source ? 'line-cell wide' : 'line-cell'}>
-              {/* The note under each question is given once, on the first line. */}
-              <Question c={s} row={line} at={`${c.key}.${i}.`} problems={problems} ctx={ctx} notes={i === 0}
-                patch={(changes) => setLines(lines.map((l, j) => (j === i ? { ...l, ...changes } : l)))} />
-            </div>
-          ))}
-          <Button variant="ghost" size="small" className="line-remove" aria-label={`Remove ${cellOf(line, sub[0]!.key) || `${name} ${i + 1}`}`}
-            onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-            Remove
-          </Button>
-        </div>
-      ))}
-      {problems[c.key] && <span className="error">{problems[c.key]}</span>}
-      <div className="row">
-        <Button variant="secondary" size="small" onClick={() => setLines([...lines, emptyRow(sub)])}>Add {lines.length ? 'another' : articleFor(name)} {name}</Button>
-        {ref && <Button variant="ghost" size="small" onClick={() => onAddMissing(ref)}>Not in your list? Add a new {SOURCE[ref.source!].what}</Button>}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Adds an ingredient or packaging item that turns out to be missing while a recipe is being
- * entered. It is saved in its own section (Ingredient information, Packaging information),
- * with the same questions as there, so it exists once and the recipe only points at it.
- */
-function AddMissing({ source, ctx, onClose, onAdded }: { source: RefSource; ctx: Ctx; onClose: () => void; onAdded: (record: { id: string; name: string }) => void }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const { section, what } = SOURCE[source];
-  const form = ctx.forms.find((f) => f.section === section)!;
-  const field = form.fields.find((f) => f.type === 'list')!;
-  const cols = field.columns!;
-  const [draft, setDraft] = useState<Row>(() => emptyRow(cols));
-  const [problems, setProblems] = useState<Record<string, string>>({});
-  const add = useMutation({
-    mutationFn: (row: Row) => api<{ row: Record<string, string> }>(`/v1/onboarding/submissions/${section}/items`, { method: 'POST', onboardingToken: ctx.token, auth: false, body: { row } }),
-    onSuccess: async ({ row }) => {
-      // The lists are read again first, so the new record is there to be picked.
-      await qc.invalidateQueries({ queryKey: ['onboarding', ctx.token] });
-      toast(`${row.name} added to ${form.title}`);
-      onAdded({ id: row.id!, name: row.name! });
-    },
-  });
-  const submit = () => {
-    const found = rowProblems(cols, draft, ctx.entries(section, field.key), ctx);
-    setProblems(found);
-    if (Object.keys(found).length === 0) add.mutate({ ...cleanRow(cols, draft), id: newId() });
-  };
-  return (
-    <Modal open onClose={onClose} title={`Add a new ${what}`} wide
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button busy={add.isPending} onClick={submit}>Add {what}</Button></>}>
-      {/* Enter adds this record; it must not reach the recipe or the section behind the dialog. */}
-      <div className="stack" onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); e.stopPropagation(); submit(); } }}>
-        <p className="muted">This is saved in your {form.title} section, so you only enter it once. You can then pick it here.</p>
-        <div className="grid-form">
-          {cols.filter((c) => asked(c, draft)).map((c) => (
-            <div key={c.key} style={c.type === 'textarea' ? { gridColumn: '1 / -1' } : undefined}>
-              <Question c={c} row={draft} problems={problems} ctx={ctx}
-                patch={(changes) => {
-                  setDraft((d) => ({ ...d, ...changes }));
-                  setProblems((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !(k in changes))));
-                }} />
-            </div>
-          ))}
-        </div>
-        {add.error && <Banner tone="error">{errorMessage(add.error)}</Banner>}
-      </div>
-    </Modal>
-  );
-}
-
-/**
- * A list filled in one entry at a time: a form with a note under every field, and the entries
- * added so far listed above it, each of which can be changed or removed.
- */
-function ItemsField({ field, section, rows, onChange, onPending, onImported, ctx, locked }: {
-  field: FormField; section: string; rows: Row[]; onChange: (rows: Row[]) => void; onPending: (what: string | null) => void;
-  onImported: (rows: Record<string, unknown>[]) => void; ctx: Ctx; locked: boolean;
-}) {
-  const cols = field.columns!;
-  const item = field.itemName ?? 'entry';
-  const plural = item.endsWith('y') ? `${item.slice(0, -1)}ies` : `${item}s`;
-  const article = articleFor(item);
-  /** A new entry opens with one empty line wherever lines are required, so the first pick is in view. */
-  const fresh = (): Row => ({ ...emptyRow(cols), ...Object.fromEntries(cols.filter((c) => c.type === 'lines' && c.required).map((c) => [c.key, [emptyRow(c.columns!)]])) });
-  // The form is open on an empty list, so the first thing the client sees is where to start.
-  const [editing, setEditing] = useState<number | 'new' | null>(rows.length === 0 && !locked && !field.startClosed ? 'new' : null);
-  const [draft, setDraft] = useState<Row>(fresh);
-  const [problems, setProblems] = useState<Record<string, string>>({});
-  // The lines, and the pick within them, that a missing record is being added for.
-  const [adding, setAdding] = useState<{ lines: Col; ref: Col } | null>(null);
-  const editor = useRef<HTMLDivElement>(null);
-  const started = editing !== null && (editing !== 'new' ? JSON.stringify(draft) !== JSON.stringify({ ...emptyRow(cols), ...rows[editing] }) : !blank(draft));
-  useEffect(() => {
-    onPending(started ? `${article} ${item}` : null);
-    return () => onPending(null);
-  }, [started]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const open = (which: number | 'new') => {
-    setDraft(which === 'new' ? fresh() : { ...emptyRow(cols), ...rows[which] });
-    setProblems({});
-    setEditing(which);
-    requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>('input, select, textarea')?.focus());
-  };
-  const commit = () => {
-    const found = rowProblems(cols, draft, rows.filter((_, i) => i !== editing), ctx);
-    setProblems(found);
-    if (Object.keys(found).length) {
-      requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
-      return;
-    }
-    const clean = cleanRow(cols, draft);
-    if (editing === 'new') {
-      // An entry other sections can point at keeps an id of its own from the start.
-      onChange([...rows, field.ids ? { ...clean, id: newId() } : clean]);
-      open('new'); // straight on to the next one
-    } else {
-      onChange(rows.map((r, i) => (i === editing ? clean : r)));
-      setEditing(null);
-    }
-  };
-  const patch = (changes: Row) => {
-    setDraft((d) => ({ ...d, ...changes }));
-    // What was wrong with an answer is forgotten once the answer changes.
-    setProblems((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !Object.keys(changes).some((c) => k === c || k.startsWith(`${c}.`)))));
-  };
-  /** The record just added is picked in the first line still waiting for one, or in a new line. */
-  const pickAdded = (record: { id: string; name: string }) => {
-    if (!adding) return;
-    const { lines: l, ref } = adding;
-    const pick = { [ref.key]: record.name, [`${ref.key}Id`]: record.id };
-    setDraft((d) => {
-      const lines = linesOf(d, l.key);
-      const at = lines.findIndex((line) => !cellOf(line, ref.key));
-      return { ...d, [l.key]: at >= 0 ? lines.map((line, i) => (i === at ? { ...line, ...pick } : line)) : [...lines, { ...emptyRow(l.columns!), ...pick }] };
-    });
-    setAdding(null);
-  };
-
-  // The first summary column names the entry and the second sits under it in small type, so the list stays narrow.
-  const [title, sub, ...rest] = (field.summary ?? cols.slice(0, 4).map((c) => c.key)).map((k) => cols.find((c) => c.key === k)).filter((c): c is Col => !!c);
-  const summary = [title!, ...rest];
-  const cell = (c: Col, row: Row) => {
-    if (c.type === 'lines') {
-      const n = linesOf(row, c.key).length;
-      return n ? `${n} ${c.lineName ?? 'line'}${n === 1 ? '' : 's'}` : '';
-    }
-    const v = chosen(c, row);
-    if (!v) return '';
-    if (c.type === 'month') return isPeriod(v) ? monthName(v) : v;
-    if (c.money) return `${sym()}${plain(v, 2)}`;
-    // A quantity reads with its unit: "2 Bag", "25 Kilogram (kg)".
-    const unit = c.key.endsWith('Qty') ? cols.find((u) => u.key === `${c.key.slice(0, -3)}Unit`) : undefined;
-    return unit && chosen(unit, row) ? `${v} ${chosen(unit, row)}` : v;
-  };
-  const nameOf = (r: Row) => cell(title!, r) || `this ${item}`;
-
-  return (
-    <div className="stack">
-      <div className="row-between">
-        <h3 style={{ fontSize: 'var(--text-md)' }}>
-          {field.label}{' '}
-          {field.basis && <Status value={field.basis === 'projected' ? 'pending' : 'active'} label={field.basis === 'projected' ? 'Projected' : 'Actual'} />}
-        </h3>
-        <span className="muted small">{rows.length} added</span>
-      </div>
-      {field.hint && <p className="muted small" style={{ maxWidth: '68ch' }}>{field.hint}</p>}
-
-      {rows.length > 0 && (
-        <div className="table-wrap panel">
-          <table className="table cards compact">
-            <thead>
-              <tr>
-                {summary.map((c) => <th key={c.key} className={c.type === 'number' ? 'num' : undefined}>{labelOf(c)}</th>)}
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i} style={editing === i ? { background: 'var(--surface-2)' } : undefined}>
-                  {summary.map((c, j) => (
-                    <td key={c.key} className={c.type === 'number' ? 'num' : undefined} data-label={j ? c.label : undefined}>
-                      {j ? cell(c, r) : <><strong>{cell(c, r)}</strong>{sub && cell(sub, r) && <div className="small muted">{cell(sub, r)}</div>}</>}
-                    </td>
-                  ))}
-                  <td className="num cell-actions">
-                    {!locked && (
-                      <>
-                        <Button variant="ghost" size="small" aria-label={`Edit ${nameOf(r)}`} onClick={() => open(i)}>Edit</Button>
-                        <Button variant="ghost" size="small" aria-label={`Remove ${nameOf(r)}`}
-                          onClick={() => {
-                            if (!window.confirm(`Remove ${nameOf(r)} from your list?`)) return;
-                            setEditing(null);
-                            onChange(rows.filter((_, j) => j !== i));
-                          }}>
-                          Remove
-                        </Button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {editing !== null ? (
-        // Enter adds the entry; it must not send the whole section.
-        <div className="item-editor" ref={editor} onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); commit(); } }}>
-          <h3 style={{ fontSize: 'var(--text-md)' }}>{editing === 'new' ? `Add ${article} ${item}` : `Change ${nameOf(draft)}`}</h3>
-          <div className="grid-form">
-            {cols.filter((c) => asked(c, draft)).map((c) =>
-              c.type === 'lines' ? (
-                <LinesField key={c.key} c={c} row={draft} patch={patch} problems={problems} ctx={ctx} onAddMissing={(ref) => setAdding({ lines: c, ref })} />
-              ) : (
-                <div key={c.key} style={c.type === 'textarea' ? { gridColumn: '1 / -1' } : undefined}>
-                  <Question c={c} row={draft} patch={patch} problems={problems} ctx={ctx} />
-                </div>
-              ),
-            )}
-          </div>
-          {Object.keys(problems).length > 0 && <Banner tone="error">Some answers above need attention before this {item} can be added.</Banner>}
-          <div className="row">
-            <Button variant="secondary" onClick={commit}>{editing === 'new' ? 'Add to list' : 'Save changes'}</Button>
-            {(rows.length > 0 || started) && <Button variant="ghost" onClick={() => setEditing(null)}>{editing === 'new' && !started ? 'Done adding' : 'Cancel'}</Button>}
-          </div>
-          {adding && <AddMissing source={adding.ref.source!} ctx={ctx} onClose={() => setAdding(null)} onAdded={pickAdded} />}
-        </div>
-      ) : (
-        !locked && <div><Button variant="secondary" onClick={() => open('new')}>Add {rows.length ? 'another' : article} {item}</Button></div>
-      )}
-      {field.upload && !locked && <UploadEntries field={field} section={section} ctx={ctx} blocked={started} onImported={(added) => { setEditing(null); onImported(added); }} />}
-      {rows.length === 0 && editing === null && !field.startClosed && (
-        <Empty title={`No ${plural} added`}>
-          {field.orNone ? `Add ${article} ${item}, or tick the box above if you have none.` : field.required ? `Add at least one ${item}, or attach a file with your list below.` : 'This section can be submitted with nothing in it.'}
-        </Empty>
-      )}
-    </div>
-  );
-}
-
-/**
- * Reads entries from a spreadsheet instead of typing them: an Excel or CSV file with one row
- * for each entry. The server checks every row as it checks a typed one, and adds none of them
- * if any is wrong. The template lists the client's own products, ready for the figures.
- */
-function UploadEntries({ field, section, ctx, blocked, onImported }: {
-  field: FormField; section: string; ctx: Ctx; blocked: boolean; onImported: (rows: Record<string, unknown>[]) => void;
-}) {
-  const toast = useToast();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const columns = field.upload!.columns;
-  const run = useMutation({
-    mutationFn: (csv: string) => api<{ added: number; unmatched: string[]; blank: number; rows: Record<string, unknown>[] }>(
-      `/v1/onboarding/submissions/${section}/import`, { csv, onboardingToken: ctx.token, auth: false }),
-    onSuccess: (r) => {
-      toast(`${r.added} ${r.added === 1 ? 'record' : 'records'} added from your file${r.unmatched.length ? `. ${r.unmatched.length} ${r.unmatched.length === 1 ? 'product is' : 'products are'} not in your list and will be checked by your consultant` : ''}`);
-      onImported(r.rows);
-    },
-  });
-  const bad: { row: number; problem: string }[] | undefined = run.error instanceof ApiError ? run.error.body?.rows : undefined;
-  const template = useMemo(() => {
-    const quote = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-    const products = ctx.options('recipes').map((o) => o.name);
-    const lines = products.length ? products.map((name) => `${periodAgo(1)},${quote(name)},,`) : [field.upload!.example];
-    return `data:text/csv;charset=utf-8,${encodeURIComponent([columns.join(','), ...lines].join('\r\n') + '\r\n')}`;
-  }, [ctx, columns, field.upload]);
-  return (
-    <div className="stack-sm" style={{ borderTop: '1px solid var(--line)', paddingTop: 16 }}>
-      <h3 style={{ fontSize: 'var(--text-md)' }}>Or upload a spreadsheet</h3>
-      <p className="muted small" style={{ maxWidth: '68ch' }}>
-        An Excel (.xlsx) or CSV file with one row for each product and month, under the column names <code>{columns.join(', ')}</code>. The period is the month, written like {periodAgo(1)}.
-        Rows are added to the list above. If any row has a problem, nothing is added and you are told which.
-      </p>
-      <input ref={fileRef} type="file" hidden accept={IMPORT_ACCEPT}
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (!file) return;
-          setFileError(null);
-          run.reset();
-          try { run.mutate(await fileToCsv(file)); } catch (err) { setFileError(errorMessage(err)); }
-        }} />
-      <div className="row">
-        <Button variant="secondary" size="small" busy={run.isPending} disabled={blocked} onClick={() => fileRef.current?.click()}>Upload a spreadsheet</Button>
-        <a className="btn ghost small" href={template} download="sales-template.csv">Download a template</a>
-      </div>
-      {blocked && <span className="muted small">Add or cancel the record you have started before uploading a file.</span>}
-      {fileError && <Banner tone="error">{fileError}</Banner>}
-      {run.error && (
-        <Banner tone="error">
-          {errorMessage(run.error)}
-          {bad && <ul>{bad.slice(0, 20).map((r) => <li key={r.row}>Row {r.row}: {r.problem}</li>)}{bad.length > 20 && <li>and {bad.length - 20} more</li>}</ul>}
-        </Banner>
-      )}
-    </div>
-  );
-}
-
-function Documents({ token, forms, documents }: { token: string; forms: Form[]; documents: Doc[] }) {
+function Documents({ token, forms, documents, onPrevious, onContinue }: { token: string; forms: Form[]; documents: Doc[]; onPrevious: () => void; onContinue: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1005,47 +988,51 @@ function Documents({ token, forms, documents }: { token: string; forms: Form[]; 
   const titleOf = (s: string | null) => forms.find((f) => f.section === s)?.title ?? 'General';
 
   return (
-    <Panel title="Supporting documents">
-      <div className="stack">
-        <p className="muted">Invoices, price lists, menus or sales records help your consultant check the numbers. PDF, images, CSV, Excel or Word, up to 10 MB each.</p>
-        <div className="grid-form">
-          <Field label="File">
-            <input ref={fileRef} type="file" accept={ACCEPT} className="input" />
-          </Field>
-          <Field label="Relates to">
-            <Select value={section} onChange={(e) => setSection(e.target.value)}>
-              <option value="">General</option>
-              {forms.map((f) => <option key={f.section} value={f.section}>{f.title}</option>)}
-            </Select>
-          </Field>
-        </div>
-        {(problem || upload.error) && <Banner tone="error">{problem ?? errorMessage(upload.error)}</Banner>}
-        <div>
-          <Button variant="secondary" busy={upload.isPending} onClick={onPick}>Upload document</Button>
-        </div>
-        {documents.length === 0 ? (
-          <Empty title="No documents yet">Uploads are optional, but they speed up the review.</Empty>
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr><th>File</th><th>Relates to</th><th className="num">Size</th><th>Uploaded</th></tr>
-              </thead>
-              <tbody>
-                {documents.map((d) => (
-                  <tr key={d.id}>
-                    <td>{d.filename}</td>
-                    <td>{titleOf(d.section)}</td>
-                    <td className="num">{formatSize(d.size)}</td>
-                    <td>{date(d.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+    <div className="onb-section">
+      <div className="onb-page">
+        <PageHead eyebrow="Optional" title="Supporting Documents">
+          <p>Invoices, price lists, menus or sales records help your consultant check the numbers. PDF, images, CSV, Excel or Word, up to 10 MB each.</p>
+        </PageHead>
+        <section className="onb-card stack-lg">
+          <h2>Upload a document</h2>
+          <div className="onb-form">
+            <label className="field">
+              <span className="field-label">File</span>
+              <input ref={fileRef} type="file" accept={ACCEPT} className="input" />
+            </label>
+            <label className="field">
+              <span className="field-label">Relates to</span>
+              <Select value={section} onChange={(e) => setSection(e.target.value)}>
+                <option value="">General</option>
+                {forms.map((f) => <option key={f.section} value={f.section}>{f.title}</option>)}
+              </Select>
+              <span className="hint">Choose the section the document supports, if there is one.</span>
+            </label>
           </div>
-        )}
+          {(problem || upload.error) && <Banner tone="error">{problem ?? errorMessage(upload.error)}</Banner>}
+          <div><Button variant="secondary" busy={upload.isPending} onClick={onPick}>Upload document</Button></div>
+          <div className="stack">
+            <div className="records-head"><h3>Uploaded documents</h3><span className="badge">{documents.length}</span></div>
+            {documents.length === 0 ? (
+              <p className="records-empty">Nothing uploaded yet. Documents are optional, but they speed up the review.</p>
+            ) : (
+              <ul className="records">
+                {documents.map((d) => (
+                  <li key={d.id} className="record">
+                    <div className="record-title"><strong>{d.filename}</strong><span>{titleOf(d.section)}</span></div>
+                    <dl className="record-facts">
+                      <div><dt>Size</dt><dd>{formatSize(d.size)}</dd></div>
+                      <div><dt>Uploaded</dt><dd>{date(d.created_at)}</dd></div>
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
       </div>
-    </Panel>
+      <Actions onPrevious={onPrevious} next={onContinue} nextLabel="Review and Submit" />
+    </div>
   );
 }
 
@@ -1053,6 +1040,82 @@ function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// ── Review and submit ────────────────────────────────────────────────────────
+
+const STATE_TONE: Record<SectionState, string> = {
+  not_started: '', in_progress: 'warn', ready: 'good', submitted: 'info', validated: 'good', waived: 'info', changes: 'warn',
+};
+
+/**
+ * Everything the client has given, section by section, before it is sent. A section that
+ * still needs something says what, and nothing is sent until every section is ready.
+ */
+function Review({ token, forms, states, bySection, problems, documents, timeline, onEdit, onPrevious, onSubmitted }: {
+  token: string; forms: Form[]; states: SectionState[]; bySection: Map<string, Submission>; problems: Record<string, string[]>; documents: Doc[];
+  timeline: Timeline; onEdit: (section: string) => void; onPrevious: () => void; onSubmitted: () => void;
+}) {
+  const qc = useQueryClient();
+  const sending = forms.filter((_, i) => !isSent(states[i]!));
+  const blocked = sending.filter((f) => (problems[f.section] ?? []).length > 0);
+  const resending = sending.length > 0 && sending.every((f) => bySection.get(f.section)?.status === 'correction_requested');
+  const submit = useMutation({
+    mutationFn: () => api('/v1/onboarding/submit', { method: 'POST', onboardingToken: token, auth: false, body: {} }),
+    onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['onboarding', token] }); onSubmitted(); },
+  });
+  return (
+    <div className="onb-section">
+      <div className="onb-page">
+        <PageHead eyebrow="The last step" title="Review and Submit">
+          <p>
+            {sending.length === 0
+              ? 'Your information has been submitted. This is what Ellen Great Consulting has received from you.'
+              : 'Look over what you have given in each section. Choose Edit to correct anything, then submit your information when it is all ready.'}
+          </p>
+        </PageHead>
+        {sending.length === 0 && <Banner tone="ok">Everything has been submitted and is with Ellen Great Consulting for review. If anything needs correcting, your consultant will ask for changes here.</Banner>}
+
+        <SectionSummaries forms={forms} states={states} bySection={bySection} problems={problems} documents={documents} onEdit={onEdit} />
+
+        {sending.length > 0 && (
+          <section className="onb-card submit-card">
+            <h2>{resending ? 'Submit your changes' : 'Submit your information'}</h2>
+            <p>
+              Submitting sends your information to Ellen Great Consulting for review. It does not mean that your food costing has been completed or approved.
+              {timeline.dueAt ? ` Your submission deadline is ${dateTime(timeline.dueAt)}.` : ''}
+            </p>
+            {blocked.length > 0 && (
+              <Banner tone="warn">
+                {blocked.length === 1 ? 'One section still needs' : `${blocked.length} sections still need`} something before you can submit: {blocked.map((f) => f.title).join(', ')}.
+              </Banner>
+            )}
+            {submit.error && <Banner tone="error">{errorMessage(submit.error)}</Banner>}
+            <div>
+              <Button className="large" disabled={blocked.length > 0} busy={submit.isPending} onClick={() => submit.mutate()}>
+                {resending ? 'Submit Changes' : 'Submit Information'}<ArrowRight aria-hidden />
+              </Button>
+            </div>
+          </section>
+        )}
+      </div>
+      <Actions onPrevious={onPrevious} />
+    </div>
+  );
+}
+
+// ── When the link cannot be used ─────────────────────────────────────────────
+
+/** A plain page with the Ellen Great bar, for the moments before the portal can be shown. */
+function Plain({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <header className="public-top">
+        <span className="brand"><BrandMark /><span className="brand-text"><span className="brand-name">Ellen Great</span><span className="brand-product">Client onboarding</span></span></span>
+      </header>
+      <div className="public-wrap">{children}</div>
+    </>
+  );
 }
 
 function LinkProblem({ reason }: { reason: 'missing' | 'invalid' | 'closed' }) {
@@ -1070,7 +1133,7 @@ function LinkProblem({ reason }: { reason: 'missing' | 'invalid' | 'closed' }) {
     closed: 'Onboarding for this business is finished and your workspace is open. Sign in with the email and password you set up instead.',
   }[reason];
   return (
-    <div className="public-wrap">
+    <Plain>
       <div className="panel">
         <div className="panel-body stack">
           <h1>{reason === 'closed' ? 'Onboarding is complete' : reason === 'missing' ? 'Open your onboarding link' : 'This link does not work'}</h1>
@@ -1080,6 +1143,6 @@ function LinkProblem({ reason }: { reason: 'missing' | 'invalid' | 'closed' }) {
           )}
         </div>
       </div>
-    </div>
+    </Plain>
   );
 }

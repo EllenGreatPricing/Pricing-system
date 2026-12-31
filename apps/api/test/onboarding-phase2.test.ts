@@ -201,7 +201,7 @@ describe('validated recipes reach the existing records', () => {
     await h.call('POST', `/v1/submissions/${sub('recipes')}/validate`, { token: h.superToken });
     const early = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
     expect(early.status).toBe(409);
-    expect(early.body.message).toContain('Ingredient information and Packaging information');
+    expect(early.body.message).toContain('Ingredient Information and Packaging Information');
 
     // The consultant renames an ingredient after it is in the workspace: the recipe still finds it.
     for (const s of ['business_profile', 'ingredients', 'ingredient_yield', 'packaging']) await h.call('POST', `/v1/submissions/${sub(s)}/validate`, { token: h.superToken });

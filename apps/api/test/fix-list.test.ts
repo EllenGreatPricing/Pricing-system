@@ -80,6 +80,13 @@ describe('H1: email', () => {
     expect(link.body.url).toContain('/onboard/');
     const rows = (await h.db.transaction((q) => q.query(`SELECT status, sent_at FROM notifications WHERE business_id = '${b.body.id}' AND template = 'onboarding_link'`))).rows;
     expect(rows).toEqual([{ status: 'skipped', sent_at: null }]);
+    // The invitation uses the client's wording, greets the business and carries its link in both bodies.
+    const invite = h.mailer.outbox.find((m) => m.to === 'mail@client.test' && m.template === 'onboarding_link')!;
+    expect(invite.subject).toBe('Your food costing onboarding with Ellen Great Consulting');
+    expect(invite.text.startsWith('Hello Mail Test,\n\nWe are pleased to begin your food costing engagement with Ellen Great Consulting.')).toBe(true);
+    expect(invite.text).toContain(`Start Your Onboarding: ${link.body.url}`);
+    expect(invite.html).toContain(`<a href="${link.body.url}"`);
+    expect(invite.html).toContain('>Start Your Onboarding</a>');
     const forgot = await h.call('POST', '/v1/auth/password/forgot', { body: { email: 'nobody@example.test', accountType: 'client' } });
     expect(forgot.body.emailEnabled).toBe(false);
     expect(forgot.body.message).not.toMatch(/has been sent/);
@@ -356,7 +363,7 @@ describe('F2: the activation gate counts the full list of sections', () => {
     const act = await h.call('POST', `${biz.url}/activate`, { token: h.superToken, body: LICENCE });
     expect(act.status).toBe(409);
     expect(act.body.code).toBe('ONBOARDING_INCOMPLETE');
-    expect(act.body.message).toContain('Operating expenses, Product sales information');
+    expect(act.body.message).toContain('Operating Expenses, Product Sales Information');
     expect(act.body.fields).toBeUndefined();
     expect(act.body.details).toEqual({ sections: { operating_costs: 'pending', sales_history: 'not_started' } });
   });
@@ -768,7 +775,7 @@ describe('M9: notifications', () => {
     const inbox = await h.call('GET', '/v1/notifications', { token: watcher.token });
     expect(inbox.status).toBe(200);
     expect(inbox.body.items.map((n: any) => n.event)).toEqual(['information_submitted', 'client_assigned']);
-    expect(inbox.body.items[0]).toMatchObject({ business_name: 'Notice Kitchen', payload: { sectionTitle: 'Business profile' }, read_at: null });
+    expect(inbox.body.items[0]).toMatchObject({ business_name: 'Notice Kitchen', payload: { sectionTitle: 'Business Profile' }, read_at: null });
     expect(inbox.body.unread).toBe(2);
     // Nobody else's inbox, and nothing internal in the payload.
     expect((await h.call('GET', '/v1/notifications', { token: consultant.token })).body.items.some((n: any) => n.business_id === b.body.id)).toBe(false);

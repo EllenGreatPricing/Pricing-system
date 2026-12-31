@@ -5,7 +5,6 @@ import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react
 import { ApiError, isStale, onSessionChange, useSessionKind } from './lib/api';
 import { useMe, type ClientMe, type Scope } from './lib/scope';
 import { BandSlotProvider, Loading, PageBand, ToastProvider } from './components/ui';
-import { BrandMark } from './components/Brand';
 import { ConfirmProvider } from './components/Confirm';
 import { loginPath, supportText, useAppConfig } from './lib/config';
 import { setSectionTitle } from './lib/title';
@@ -86,17 +85,6 @@ function RouteError() {
 }
 
 /** Slim branded bar for pages used before an account exists. */
-function PublicFrame({ children }: { children: React.ReactNode }) {
-  return (
-    <>
-      <header className="public-top">
-        <span className="brand"><BrandMark /><span className="brand-text"><span className="brand-name">Ellen Great</span><span className="brand-product">Client onboarding</span></span></span>
-      </header>
-      {children}
-    </>
-  );
-}
-
 /** U5: names the browser tab after the deepest route that gives a title. Loads the system settings (time zone) too. */
 function Root() {
   const matches = useMatches();
@@ -164,7 +152,7 @@ const router = createBrowserRouter([{ element: <Root />, errorElement: <RouteErr
   { path: '/reset-password', element: <ResetPassword />, handle: t('Set your password') },
   // Each business gets its own link, <address>/onboard/<token>. The older /onboarding?token= links still open.
   ...['/onboard', '/onboard/:token', '/onboarding'].map((path) => (
-    { path, element: <OnlyFor side="client"><PublicFrame><Onboarding /></PublicFrame></OnlyFor>, handle: t('Onboarding') }
+    { path, element: <OnlyFor side="client"><Onboarding /></OnlyFor>, handle: t('Onboarding') }
   )),
   // Task B: the private link a client pays an approved food costing request through.
   { path: '/pay/:token', element: <OnlyFor side="client"><Pay /></OnlyFor>, handle: t('Payment') },

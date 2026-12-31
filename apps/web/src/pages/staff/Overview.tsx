@@ -403,6 +403,102 @@ const workspaceHelp = (s: string) =>
     archived: 'Closed. Data is kept.',
   })[s] ?? '';
 
+type DeadlineChange = { at: string; byName: string | null; from: string | null; to: string; reason: string };
+type OnboardingTime = {
+  onboarding_days?: number | null; onboarding_started_at?: string | null; onboarding_due_at?: string | null; onboarding_submitted_at?: string | null;
+  onboarding_deadline_log?: DeadlineChange[] | null; onboarding_client_note?: string | null; delivery_due_on?: string | null;
+};
+/** "6 days 4 hours", or null once the moment has passed. */
+function remaining(until: string): string | null {
+  const minutes = Math.floor((new Date(until).getTime() - Date.now()) / 60_000);
+  if (minutes <= 0) return null;
+  const d = Math.floor(minutes / 1440), h = Math.floor((minutes % 1440) / 60);
+  return d ? `${d} ${d === 1 ? 'day' : 'days'} ${h} ${h === 1 ? 'hour' : 'hours'}` : `${h} ${h === 1 ? 'hour' : 'hours'} ${minutes % 60} min`;
+}
+
+/**
+ * The client's onboarding time: the days they are given, when they started, the deadline and
+ * what is left, when they submitted, and every change to the deadline. The countdown starts
+ * when the client chooses Get Started in their portal, not when the link is sent.
+ */
+function Timeframe({ b }: { b: Business }) {
+  const toast = useToast();
+  const refresh = useRefresh(b.id);
+  const t = b as Business & OnboardingTime;
+  const delivery = t.delivery_due_on?.slice(0, 10) ?? '';
+  const initial = { days: t.onboarding_days ? String(t.onboarding_days) : '', deliveryDueOn: delivery, note: t.onboarding_client_note ?? '' };
+  const [form, setForm] = useState(initial);
+  useEffect(() => setForm(initial), [t.onboarding_days, delivery, t.onboarding_client_note]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = JSON.stringify(form) !== JSON.stringify(initial);
+  const save = useMutation({
+    mutationFn: () => api(`/v1/businesses/${b.id}/timeframe`, { method: 'PUT', body: { onboardingDays: form.days ? Number(form.days) : null, deliveryDueOn: form.deliveryDueOn || null, clientNote: form.note } }),
+    onSuccess: () => { toast('Onboarding timeframe saved'); refresh(); },
+  });
+  const [extend, setExtend] = useState<{ dueOn: string; reason: string } | null>(null);
+  const move = useMutation({
+    mutationFn: () => api(`/v1/businesses/${b.id}/onboarding-deadline`, { method: 'POST', body: extend }),
+    onSuccess: () => { toast('Deadline changed'); setExtend(null); refresh(); },
+  });
+  const left = t.onboarding_due_at ? remaining(t.onboarding_due_at) : null;
+  const log = t.onboarding_deadline_log ?? [];
+  return (
+    <div className="stack">
+      <dl className="kv">
+        <dt>Started</dt><dd>{t.onboarding_started_at ? dateTime(t.onboarding_started_at) : 'Not started. The countdown begins when the client chooses Get Started.'}</dd>
+        {t.onboarding_started_at && <><dt>Deadline</dt><dd>{t.onboarding_due_at ? dateTime(t.onboarding_due_at) : 'None. Set the number of days below.'}</dd></>}
+        {t.onboarding_due_at && !t.onboarding_submitted_at && (
+          <><dt>Time remaining</dt><dd>{left ?? <Status value="warning" label="Onboarding Deadline Reached" />}</dd></>
+        )}
+        {t.onboarding_submitted_at && <><dt>Submitted</dt><dd>{dateTime(t.onboarding_submitted_at)} <Status value="done" label="Completed" /></dd></>}
+      </dl>
+      <div className="grid-form">
+        <Field label="Onboarding period (days)" hint={t.onboarding_due_at ? 'The deadline is already set. To move it, use Change deadline.' : 'How many days the client has, counted from when they start.'}>
+          <Input type="number" min={1} max={365} value={form.days} disabled={!!t.onboarding_due_at} onChange={(e) => setForm({ ...form, days: e.target.value.replace(/\D/g, '') })} />
+        </Field>
+        <Field label="Delivery date given to the client" hint="Give the date that already allows for internal planning time. The client sees this date only.">
+          <Input type="date" value={form.deliveryDueOn} onChange={(e) => setForm({ ...form, deliveryDueOn: e.target.value })} />
+        </Field>
+      </div>
+      <Field label="Update shown to the client" hint="Optional. Appears in their portal under “Update from Ellen Great Consulting”.">
+        <Textarea value={form.note} maxLength={2000} rows={2} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+      </Field>
+      <div className="row">
+        <Button variant="secondary" size="small" disabled={!changed} busy={save.isPending} onClick={() => save.mutate()}>Save</Button>
+        {t.onboarding_started_at && !t.onboarding_submitted_at && (
+          <Button variant="secondary" size="small" onClick={() => setExtend({ dueOn: '', reason: '' })}>{t.onboarding_due_at ? 'Change deadline' : 'Set deadline'}</Button>
+        )}
+        <span className="muted small">Section-by-section progress is on the Onboarding tab.</span>
+      </div>
+      {save.error && <ErrorBanner error={save.error} />}
+      {log.length > 0 && (
+        <div className="stack-sm">
+          <h4 style={{ margin: 0, fontSize: 'var(--text-sm)' }}>Deadline changes</h4>
+          <ol className="timeline">
+            {[...log].reverse().map((c, i) => (
+              <li key={i}>
+                <strong>{c.from ? `${dateTime(c.from)} to ${dateTime(c.to)}` : `Set to ${dateTime(c.to)}`}</strong>
+                <span>{c.reason}</span>
+                <span className="muted small">{c.byName ?? 'Staff'}, {dateTime(c.at)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      <Modal open={!!extend} onClose={() => setExtend(null)} title="Change the onboarding deadline"
+        footer={<><Button variant="ghost" onClick={() => setExtend(null)}>Cancel</Button><Button busy={move.isPending} disabled={!extend?.dueOn || (extend?.reason.trim().length ?? 0) < 3} onClick={() => move.mutate()}>Save deadline</Button></>}>
+        {extend && (
+          <div className="stack">
+            <p className="muted">The new deadline falls on the day you choose, at the time of day the client started. The change and its reason are recorded. Any additional charges or revised delivery date follow the agreed engagement terms.</p>
+            <Field label="New deadline (day)"><Input type="date" value={extend.dueOn} onChange={(e) => setExtend({ ...extend, dueOn: e.target.value })} /></Field>
+            <Field label="Reason" hint="For example, approved extension after the client’s supplier delay."><Textarea value={extend.reason} maxLength={500} rows={2} onChange={(e) => setExtend({ ...extend, reason: e.target.value })} /></Field>
+            {move.error && <ErrorBanner error={move.error} />}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
 function OnboardingLink({ b }: { b: Business }) {
   const toast = useToast();
   const refresh = useRefresh(b.id);
@@ -422,7 +518,8 @@ function OnboardingLink({ b }: { b: Business }) {
       <div className="stack">
         {open ? (
           <>
-            <p className="muted">Creates a private link to the onboarding forms and emails it to {b.contact_email}. Sending a new link cancels any earlier one. Links last 14 days.</p>
+            <Timeframe b={b} />
+            <p className="muted">Creates a private link to the onboarding forms and emails it to {b.contact_email}. Sending a new link cancels any earlier one. The link stays open to the client through onboarding and after they submit, until the workspace is activated.</p>
             <div><Button variant="secondary" busy={send.isPending} onClick={() => send.mutate()}>{link ? 'Send a new link' : 'Send onboarding link'}</Button></div>
             {link && (
               <>

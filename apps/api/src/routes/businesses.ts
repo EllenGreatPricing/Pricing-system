@@ -9,12 +9,15 @@ import { patchRow } from '../lib/rows';
 import { createBusiness } from '../lib/business';
 import { createPasswordToken } from './auth';
 import { notifyStaff, sendEmail } from '../lib/notify';
+import { onboardingInvite } from '../lib/emails';
 import { advanceEngagement, effectiveLicenceSql } from '../lib/engagement';
 import { sectionsOutstanding } from './onboarding';
 import type { Queryable } from '../db/types';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../errors';
 
-const ONBOARDING_LINK_DAYS = 14;
+// The client keeps their link through the deadline and after submitting. It closes when the
+// workspace is activated or a newer link replaces it.
+const ONBOARDING_LINK_DAYS = 365;
 /** L10: an ISO 4217 code the runtime knows, such as NGN or GHS. */
 const KNOWN_CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code such as NGN')
@@ -237,11 +240,62 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       });
     });
 
+  // ── Onboarding timeframe ─────────────────────────────────────────────
+  // The days a client is given for onboarding, the delivery date they are told, and an update
+  // shown to them in their portal. The countdown itself starts when the client chooses Get
+  // Started. The delivery date is the one given to the client; no internal buffer is kept here.
+  const TIMEFRAME = `onboarding_days, onboarding_started_at, onboarding_due_at, onboarding_submitted_at, onboarding_deadline_log, onboarding_client_note,
+    delivery_due_on::text AS delivery_due_on`;
+  route(app, 'PUT', '/v1/businesses/:id/timeframe', { auth: 'staff', right: 'onboarding.manage', business: BIZ }, async (req) => {
+    const body = parse(z.object({
+      onboardingDays: z.number().int().min(1).max(365).nullable(), deliveryDueOn: isoDate.nullable(), clientNote: z.string().max(2000).nullable().optional(),
+    }), req.body);
+    return req.tx(async (q) => {
+      const before = (await q.query(`SELECT ${TIMEFRAME} FROM businesses WHERE id = $1 FOR UPDATE`, [req.businessId])).rows[0];
+      if (!before) throw notFound('Business');
+      // A client who started before any duration was set gets their deadline from the day they started.
+      // Once a deadline exists, changing the days does not move it: that is an extension, with a reason.
+      const after = (await q.query(
+        `UPDATE businesses SET onboarding_days = $2, delivery_due_on = $3, onboarding_client_note = CASE WHEN $5 THEN $4 ELSE onboarding_client_note END,
+           onboarding_due_at = CASE WHEN onboarding_due_at IS NULL AND onboarding_started_at IS NOT NULL AND $2::int IS NOT NULL
+                                    THEN onboarding_started_at + make_interval(days => $2::int) ELSE onboarding_due_at END
+         WHERE id = $1 RETURNING ${TIMEFRAME}`,
+        [req.businessId, body.onboardingDays, body.deliveryDueOn, body.clientNote?.trim() || null, body.clientNote !== undefined])).rows[0];
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.timeframe', entity: 'businesses', entityId: req.businessId, before, after });
+      return after;
+    });
+  });
+
+  // The deadline is moved, forwards or back, by the team, with the reason. Every change is kept
+  // on the business and in the activity log. A client who has not started has no deadline yet.
+  route(app, 'POST', '/v1/businesses/:id/onboarding-deadline', { auth: 'staff', right: 'onboarding.manage', business: BIZ }, async (req) => {
+    const body = parse(z.object({ dueOn: isoDate, reason: z.string().trim().min(3, 'Give the reason for the change').max(500) }), req.body);
+    const staff = requireStaff(req);
+    return req.tx(async (q) => {
+      const before = (await q.query(`SELECT ${TIMEFRAME} FROM businesses WHERE id = $1 FOR UPDATE`, [req.businessId])).rows[0];
+      if (!before) throw notFound('Business');
+      if (!before.onboarding_started_at) throw conflict('The client has not started onboarding, so there is no deadline to change. Set the number of days instead.', 'NOT_STARTED');
+      // The new deadline falls on the chosen day, at the time of day the countdown began.
+      const after = (await q.query(
+        `UPDATE businesses SET
+           onboarding_due_at = (($2::date + (onboarding_started_at AT TIME ZONE 'UTC')::time) AT TIME ZONE 'UTC'),
+           onboarding_deadline_log = onboarding_deadline_log || jsonb_build_object(
+             'at', now(), 'by', $3::text, 'byName', (SELECT full_name FROM staff_accounts WHERE id = $3::uuid), 'from', onboarding_due_at,
+             'to', (($2::date + (onboarding_started_at AT TIME ZONE 'UTC')::time) AT TIME ZONE 'UTC'), 'reason', $4::text)
+         WHERE id = $1 RETURNING ${TIMEFRAME}`,
+        [req.businessId, body.dueOn, staff.id, body.reason])).rows[0];
+      if (new Date(after.onboarding_due_at).getTime() <= Date.now()) throw badRequest('Choose a day that has not passed', { dueOn: 'In the past' });
+      await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'business.onboarding_deadline', entity: 'businesses', entityId: req.businessId,
+        before: { onboarding_due_at: before.onboarding_due_at }, after: { onboarding_due_at: after.onboarding_due_at, reason: body.reason } });
+      return after;
+    });
+  });
+
   // ── Onboarding link ──────────────────────────────────────────────────
   route(app, 'POST', '/v1/businesses/:id/onboarding-link', { auth: 'staff', right: 'onboarding.manage', business: BIZ }, async (req, reply) => {
     const token = randomToken();
     const result = await req.tx(async (q) => {
-      const b = (await q.query('SELECT business_name, contact_email, workspace_status FROM businesses WHERE id = $1', [req.businessId])).rows[0];
+      const b = (await q.query('SELECT business_name, contact_email, workspace_status, onboarding_days, delivery_due_on::text AS delivery_due_on FROM businesses WHERE id = $1', [req.businessId])).rows[0];
       if (!b) throw notFound('Business');
       if (b.workspace_status !== 'pending') throw conflict('This workspace is already activated; onboarding is closed');
       await q.query('UPDATE onboarding_links SET revoked_at = now() WHERE business_id = $1 AND revoked_at IS NULL AND used_at IS NULL', [req.businessId]);
@@ -256,7 +310,7 @@ export function businessRoutes(app: FastifyInstance, { mailer, config, storage }
       // Short and branded: <address>/onboard/<this business's own token>.
       const url = `${config.APP_BASE_URL}/onboard/${token}`;
       const mail = await sendEmail(q, mailer, {
-        to: b.contact_email, template: 'onboarding_link', subject: `Onboarding for ${b.business_name}`, text: `Start onboarding: ${url}`,
+        to: b.contact_email, template: 'onboarding_link', ...onboardingInvite(b.business_name, url, { onboardingDays: b.onboarding_days, deliveryDueOn: b.delivery_due_on }),
         businessId: req.businessId, payload: { businessName: b.business_name, expiresAt: link.expires_at },
       });
       await audit(q, { ...req.auditActor(), businessId: req.businessId, action: 'onboarding.link', entity: 'onboarding_links', entityId: link.id, after: { emailDelivered: mail.delivered } });

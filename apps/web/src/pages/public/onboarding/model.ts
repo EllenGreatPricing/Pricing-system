@@ -27,7 +27,7 @@ export type FormField = {
   /** Entries can also be read from a spreadsheet with these columns. */
   upload?: { columns: string[]; example: string };
 };
-export type Form = { section: string; title: string; intro: string; note?: string; fields: FormField[] };
+export type Form = { section: string; title: string; intro: string; note?: string; why?: string; tip?: string; fields: FormField[] };
 export type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null };
 export type Doc = { id: string; filename: string; mime: string; size: number; section: string | null; created_at: string };
 export type OnRecord = { businessName: string; clientName: string | null; contactEmail: string | null; contactPhone: string | null; businessCode: string | null };

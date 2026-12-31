@@ -34,6 +34,9 @@ describe('review and one submission', () => {
       'Business Profile', 'Ingredient Information', 'Ingredient Yield Information', 'Packaging Information', 'Recipe Information',
       'Other Direct Production Costs', 'Operating Expenses', 'Product Sales Information', 'Projected Sales',
     ]);
+    // Every section says why it is asked for and gives a tip.
+    expect(f.forms.every((x: any) => x.why && x.tip)).toBe(true);
+    expect(f.forms[2].why).toBe('It helps us understand your actual yield, reduce waste and calculate accurate costs.');
     // Sections that may be left empty need nothing; the others say what is missing.
     expect(f.problems.ingredient_yield).toEqual([]);
     expect(f.problems.packaging).toEqual([]);

@@ -1060,6 +1060,13 @@ li[data-state='ongoing'] .stage-text small { color: var(--forest-700); font-weig
 .stepper button[aria-current] { color: var(--ink); font-weight: 650; }
 .stepper button:hover .stepper-label { text-decoration: underline; }
 .stepper-card { padding: 20px 16px; }
+/* Why the section is asked for, and a tip for filling it in. */
+.tips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.tip { display: flex; gap: 14px; align-items: flex-start; padding: 16px 20px; border-radius: var(--r-md); background: var(--ok-wash); border: 1px solid var(--ok-border); color: var(--ok-text); }
+.tip > svg { width: 28px; height: 28px; flex: none; color: var(--forest-700); }
+.tip strong { display: block; font-weight: 650; color: var(--forest-950); }
+.tip p { margin-top: 2px; color: var(--ink-2); }
+@media (max-width: 720px) { .tips { grid-template-columns: minmax(0, 1fr); } .tip { padding: 14px 16px; } }
 /* A section's title, on a forest bar. */
 .section-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px; border-radius: var(--r-lg); background: var(--forest-900); color: var(--on-forest); }
 .section-bar h1 { color: var(--white); font-family: var(--font); font-size: var(--text-xl); font-weight: 650; letter-spacing: -0.01em; }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, ArrowRight, Bell, Building2, CalendarClock, Check, ChefHat, ChevronDown, CircleCheck, ClipboardCheck, Clock3, Crown, FileText, Info, LayoutDashboard, LifeBuoy, Lock, LogOut, Menu, Pencil, Save, Scale, Search, Settings as SettingsIcon, Store, TrendingUp, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Bell, Building2, CalendarClock, Check, ChefHat, ChevronDown, CircleCheck, CircleHelp, ClipboardCheck, Clock3, Crown, FileText, Info, LayoutDashboard, LifeBuoy, Lightbulb, Lock, LogOut, Menu, Pencil, Save, Scale, Search, Settings as SettingsIcon, Store, TrendingUp, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { date, dateTime, setCurrency } from '../../lib/format';
 import { BrandMark } from '../../components/Brand';
@@ -1040,6 +1040,12 @@ function SectionForm({ ref, token, form, number, total, submission, prefill, onR
         <header className="section-bar"><h1>{form.title}</h1><span>Section {number} of {total}</span></header>
         <p className="section-intro">{form.intro}</p>
         {form.note && <Guide>{form.note}</Guide>}
+        {(form.why || form.tip) && (
+          <div className="tips">
+            {form.why && <div className="tip"><CircleHelp aria-hidden /><div><strong>Why do we need this information?</strong><p>{form.why}</p></div></div>}
+            {form.tip && <div className="tip"><Lightbulb aria-hidden /><div><strong>Quick Tip</strong><p>{form.tip}</p></div></div>}
+          </div>
+        )}
         {status === 'correction_requested' && submission?.requested_changes && (
           <Banner tone="warn"><strong>Changes requested by your consultant:</strong> {submission.requested_changes}</Banner>
         )}

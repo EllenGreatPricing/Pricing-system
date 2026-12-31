@@ -85,7 +85,16 @@ export const SOURCES: Record<RefSource, { section: string; field: string; what: 
   packaging: { section: 'packaging', field: 'items', what: 'packaging item' },
   recipes: { section: 'recipes', field: 'recipes', what: 'product' },
 };
-export type Form = { section: string; title: string; intro: string; note?: string; fields: FormField[] };
+export type Form = {
+  section: string; title: string; intro: string; note?: string;
+  /**
+   * Two short panels shown with the section: why the information is asked for, and a tip for
+   * giving it. The yield section's wording is Ellen Great Consulting's; the rest was drafted
+   * in the same manner on 31 Dec 2026 and awaits their approval.
+   */
+  why?: string; tip?: string;
+  fields: FormField[];
+};
 
 export const OTHER = 'Other';
 const choices = (labels: string[]): Choice[] => labels.map((l) => ({ value: l, label: l }));
@@ -208,6 +217,8 @@ function expenseColumns(range?: 'past'): Col[] {
 export const ONBOARDING_FORMS: Form[] = [
   {
     section: 'business_profile', title: 'Business Profile',
+    why: "It tells us how and where your business operates, so your food costing is prepared in the right currency and for the way you sell.",
+    tip: "If you sell in more than one way, select every one that applies.",
     intro: 'Tell us about the business. Anything we already hold is shown here, so you only add what is missing.',
     fields: [
       { key: 'businessType', label: 'Business type / category', type: 'select', searchable: true, other: true, required: true, options: choices(BUSINESS_TYPES),
@@ -224,6 +235,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'ingredients', title: 'Ingredient Information',
+    why: "The price you pay for each ingredient is the starting point for the cost of every product you make.",
+    tip: "Have your most recent supplier invoices or receipts to hand, and enter each ingredient as you normally buy it.",
     intro: 'List the ingredients you currently purchase and use, as you buy them today. Add them one at a time; each one is saved as you go.',
     fields: [{
       key: 'ingredients', label: 'Ingredients', type: 'list', layout: 'items', itemName: 'ingredient', required: true,
@@ -247,6 +260,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'ingredient_yield', title: 'Ingredient Yield Information',
+    why: "It helps us understand your actual yield, reduce waste and calculate accurate costs.",
+    tip: "If you are unsure, use the most common unit for your business, for example kg, g or litres.",
     intro: 'Only for ingredients that lose weight or quantity when they are prepared. If none of yours do, leave this section empty and continue.',
     note: 'Some ingredients lose part of their weight or quantity during cleaning, trimming, peeling or preparation. This information is only required where applicable. You do not need to complete this section for every ingredient.',
     fields: [{
@@ -272,6 +287,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'packaging', title: 'Packaging Information',
+    why: "Packaging is part of what each product costs you, so it is counted alongside the ingredients.",
+    tip: "Count the individual pieces you get for the price you pay, for example 2 cartons of 500 is 1,000 pieces.",
     intro: 'List the packaging you buy: containers, bags, cups and the like. Packaging is kept apart from ingredients. If you use none, leave this section empty and continue.',
     fields: [{
       key: 'items', label: 'Packaging items', type: 'list', layout: 'items', itemName: 'packaging item',
@@ -299,6 +316,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'recipes', title: 'Recipe Information',
+    why: "It shows what goes into each product and how much one batch produces, so we can work out the cost of each unit you sell.",
+    tip: "Enter the quantities for one normal batch, as you measure them today. You do not need to describe how the product is prepared.",
     intro: 'Add the products you make and sell, one at a time, each with the ingredients and packaging it uses. Each one is saved as you go.',
     note: 'Please provide information based on the recipes and measurements currently used in your business. You are not required to develop new recipes or change your existing measurements. The information will be used by Ellen Great Consulting to carry out the food costing.',
     fields: [{
@@ -353,6 +372,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'direct_costs', title: 'Other Direct Production Costs',
+    why: "Some costs arise only because a particular product is made. Including them gives the full cost of that product.",
+    tip: "If a cost is not tied to one product, such as rent or general salaries, enter it under Operating Expenses instead.",
     intro: 'Costs you pay only because a particular product or batch is made, on top of its ingredients and packaging: for example, someone paid to fry one batch. Rent, power and general staff salaries are operating costs, not direct production costs, and do not belong here.',
     note: 'Your consultant reviews every cost entered here and decides how it is classified. General staff salaries are ordinarily treated as an operating cost unless they can be tied directly to making a product.',
     fields: [
@@ -378,6 +399,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'operating_costs', title: 'Operating Expenses',
+    why: "These are the costs of running the business that every product must help to cover.",
+    tip: "Enter each expense as you pay it, with how often you pay it. You do not need to convert anything to a monthly figure.",
     intro: 'The costs of running the business that do not belong to one product: rent, power, salaries, transport and the like. Add them one at a time; each one is saved as you go.',
     note: 'Enter each expense as you pay it: the amount, and how often you pay it. You do not need to work out monthly figures or decide whether a cost is fixed or variable. Your consultant reviews every expense and decides how it is classified.',
     fields: [
@@ -397,6 +420,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'sales_history', title: 'Product Sales Information',
+    why: "It shows which products sell and how much they bring in, so your costs can be compared with your actual sales.",
+    tip: "Monthly totals for each product are enough. If you have many months of records, you can upload a spreadsheet instead of typing them.",
     intro: 'What each product actually sold: the quantity and the money taken, for each month you have records for. Totals for the month are all we need, not customer names or individual transactions.',
     note: 'Three months or more of sales history helps most, where you have it. If you have less, give what you have: the food costing can still go ahead. Enter actual sales only. What you expect to sell belongs in Projected Sales.',
     fields: [
@@ -421,6 +446,8 @@ export const ONBOARDING_FORMS: Form[] = [
   },
   {
     section: 'projected_figures', title: 'Projected Sales',
+    why: "Where there are no reliable records yet, your expectations let us estimate the share of running costs each product must cover.",
+    tip: "Give your best realistic estimate for a typical month, and note what it is based on.",
     intro: 'For a new business, or one without reliable sales and expense records yet: what you expect to sell and to spend in a month. If you have given actual records in the two sections before this one, leave this section empty and continue.',
     note: 'Everything entered here is a projection and is labelled as one. It is kept apart from your actual sales and expenses and is never added to them.',
     fields: [{

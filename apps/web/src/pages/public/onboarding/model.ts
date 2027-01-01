@@ -53,6 +53,8 @@ export type Values = Record<string, string | string[] | Row[]>;
 /** What a field needs from outside itself: the states of a country, the client's own records, the entries of another section. */
 export type Ctx = {
   token: string; forms: Form[]; regions: Record<string, string[]>;
+  /** The team is changing the answers for the client: nothing is sent with the client's link, and the wording is not addressed to the client. */
+  staff?: boolean;
   refs: (from: NonNullable<Col['from']>) => string[];
   options: (source: RefSource) => RefOption[];
   entries: (section: string, field: string) => Row[];

@@ -148,3 +148,104 @@ describe('countdown and deadline', () => {
     expect(new Date(set.body.onboarding_due_at).getTime() - new Date(set.body.onboarding_started_at).getTime()).toBe(7 * 86_400_000);
   });
 });
+
+describe('the team changes a client’s answers', () => {
+  const put = (id: string, section: string, body: object, token = h.superToken) => h.call('PUT', `/v1/businesses/${id}/submissions/${section}`, { token, body });
+  const read = async (id: string) => (await h.call('GET', `/v1/businesses/${id}/submissions`, { token: h.superToken })).body;
+
+  it('saves a change to a draft, keeps its state, and records who changed what', async () => {
+    const b = await start('Edit Kitchen', 'edit@client.test');
+    await b.save('business_profile', PROFILE);
+    const before = (await read(b.id)).submissions.find((s: any) => s.section === 'business_profile');
+    const r = await put(b.id, 'business_profile', { payload: { ...PROFILE, city: 'Lekki' }, rowVersion: before.row_version });
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('pending');
+    // The client sees the changed answer in their portal.
+    expect((await b.forms()).submissions.find((s: any) => s.section === 'business_profile').payload.city).toBe('Lekki');
+    const log = await h.call('GET', `/v1/audit?business_id=${b.id}&action=submission.staff_edit`, { token: h.superToken });
+    const entry = log.body.items.find((e: any) => e.action === 'submission.staff_edit');
+    expect(entry.before.city).toBe('Ikeja');
+    expect(entry.after.city).toBe('Lekki');
+    // A save made from an older copy is refused, not written over the newer one.
+    const stale = await put(b.id, 'business_profile', { payload: PROFILE, rowVersion: before.row_version });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('STALE_VERSION');
+  });
+
+  it('starts a section the client has not opened, and gives the dropdowns the client’s own records', async () => {
+    const b = await start('Start Kitchen', 'startfor@client.test');
+    const r = await put(b.id, 'ingredients', { payload: INGREDIENTS, rowVersion: 0 });
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('pending');
+    const data = await read(b.id);
+    expect(data.refs.ingredients.map((o: any) => o.name)).toEqual(['Rice']);
+    expect(data.regions.NG).toContain('Lagos');
+    expect(data.sections.find((s: any) => s.section === 'ingredients').status).toBe('pending');
+  });
+
+  it('keeps a submitted section complete, and passes every change on to the costing records', async () => {
+    const b = await start('Closed Kitchen', 'closed@client.test');
+    await b.save('business_profile', PROFILE);
+    await b.save('ingredients', INGREDIENTS);
+    await b.save('recipes', RECIPES);
+    await b.save('direct_costs', { none: 'yes' });
+    await b.save('operating_costs', { none: 'yes' });
+    await b.save('sales_history', { none: 'yes' });
+    expect((await h.call('POST', '/v1/onboarding/submit', { headers: b.headers, body: {} })).status).toBe(200);
+    // Submitted: emptying a required list is refused, a correction is accepted and stays submitted.
+    expect((await put(b.id, 'ingredients', { payload: { ingredients: [] } })).status).toBe(400);
+    const fixed = await put(b.id, 'ingredients', { payload: { ingredients: [{ ...INGREDIENTS.ingredients[0], price: '21000' }] } });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.status).toBe('submitted');
+    // The correction is on the ingredient record, and in the recipe that uses it: 2 kg of 10 kg at 21,000.
+    const url = `/v1/businesses/${b.id}`;
+    const ingredients = async () => (await h.call('GET', `${url}/ingredients`, { token: h.superToken })).body.items as any[];
+    const recipe = async () => (await h.call('GET', `${url}/recipes`, { token: h.superToken })).body.items[0];
+    expect(fixed.body.sync.changes.updated).toEqual(['Ingredient: Rice']);
+    expect(fixed.body.sync.affected.map((a: any) => a.name)).toEqual(['Jollof rice']);
+    expect((await ingredients()).map((i) => [i.name, i.price])).toEqual([['Rice', '21000.0000']]);
+    expect((await recipe()).ingredient_cost).toBe('4200.0000');
+
+    // Validated, and the costing approved: the section stays open to the team, and the approved version is kept.
+    const sub = (await read(b.id)).submissions.find((s: any) => s.section === 'ingredients');
+    expect((await h.call('POST', `/v1/submissions/${sub.id}/validate`, { token: h.superToken })).status).toBe(200);
+    const dish = await recipe();
+    expect((await h.call('POST', `/v1/recipes/${dish.id}/approve`, { token: h.superToken, body: { rowVersion: dish.row_version } })).status).toBe(200);
+    const still = await put(b.id, 'ingredients', { payload: { ingredients: [{ ...INGREDIENTS.ingredients[0], price: '22000' }, { name: 'Pepper', category: 'Vegetables', purchaseQty: '1', purchaseUnit: 'Kilogram (kg)', price: '3000' }] } });
+    expect(still.status).toBe(200);
+    expect(still.body.status).toBe('validated');
+    expect(still.body.sync.changes).toEqual({ added: ['Ingredient: Pepper'], updated: ['Ingredient: Rice'], removed: [] });
+    expect(still.body.sync.affected).toEqual([expect.objectContaining({ name: 'Jollof rice', status: 'approved', changedSinceApproval: true })]);
+    expect((await ingredients()).map((i) => [i.name, i.price])).toEqual([['Pepper', '3000.0000'], ['Rice', '22000.0000']]);
+    const versions = (await h.call('GET', `/v1/recipes/${dish.id}/versions`, { token: h.superToken })).body;
+    expect(JSON.stringify(versions)).toContain('4200'); // the approved figures, as approved
+    expect((await recipe()).ingredient_cost).toBe('4400.0000');
+    // The price history shows each change made through onboarding.
+    const rice = (await ingredients()).find((i) => i.name === 'Rice');
+    expect((await h.call('GET', `/v1/ingredients/${rice.id}/prices`, { token: h.superToken })).body.items.map((p: any) => p.price)).toEqual(['22000.0000', '21000.0000', '20000.0000']);
+
+    // An ingredient a recipe still uses is kept when its entry is taken out; an unused one is retired.
+    const removed = await put(b.id, 'ingredients', { payload: { ingredients: [{ name: 'Salt', category: 'Spices and Seasonings', purchaseQty: '1', purchaseUnit: 'Kilogram (kg)', price: '500' }] } });
+    expect(removed.status).toBe(200);
+    expect(removed.body.sync.changes.removed).toEqual(['Ingredient: Pepper']);
+    expect(removed.body.sync.skipped).toEqual([expect.objectContaining({ item: 'Rice', reason: expect.stringContaining('still used in Jollof rice') })]);
+    expect((await ingredients()).map((i) => i.name)).toEqual(['Rice', 'Salt']);
+    expect((await ingredients()).map((i) => i.from_onboarding)).toEqual([true, true]);
+
+    // Earlier submissions and changes: each version, who made it, and what changed in it.
+    const history = (await h.call('GET', `${url}/onboarding-history`, { token: h.superToken })).body.items.filter((v: any) => v.section === 'ingredients');
+    expect(history.map((v: any) => [v.action, v.actor_type, v.status])).toEqual([
+      ['team_edit', 'staff', 'validated'], ['team_edit', 'staff', 'validated'], ['validated', 'staff', 'validated'], ['team_edit', 'staff', 'submitted'], ['submitted', 'onboarding', 'submitted'],
+    ]);
+    expect(history[0].actor_name).toBe('Owner');
+    expect(history[3].changes).toEqual(['Ingredients: changed Rice (Current purchase price 20000 → 21000)']);
+    expect(history[1].changes).toEqual(['Ingredients: changed Rice (Current purchase price 21000 → 22000)', 'Ingredients: added Pepper']);
+    expect(history[0].changes.join(' | ')).toContain('took out');
+    const first = (await h.call('GET', `${url}/onboarding-history/${history[4].id}`, { token: h.superToken })).body;
+    expect(first.payload.ingredients).toEqual([expect.objectContaining({ name: 'Rice', price: '20000' })]);
+    // A waived section is closed too, and the link's own token cannot use the staff route.
+    await h.call('POST', `/v1/businesses/${b.id}/submissions/packaging/waive`, { token: h.superToken, body: { reason: 'No packaging' } });
+    expect((await put(b.id, 'packaging', { payload: { items: [] } })).body.code).toBe('SECTION_WAIVED');
+    expect((await h.call('PUT', `/v1/businesses/${b.id}/submissions/ingredients`, { headers: b.headers, body: { payload: INGREDIENTS } })).status).toBe(401);
+  });
+});

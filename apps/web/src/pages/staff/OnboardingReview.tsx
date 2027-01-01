@@ -1,24 +1,53 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { dateTime, humanize } from '../../lib/format';
+import { Pencil } from 'lucide-react';
 import { can } from '../../lib/scope';
 import { useConfirm } from '../../components/Confirm';
 import { Banner, Button, Empty, ErrorBanner, Field, Loading, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
 import { businessKey, useWorkspace } from './BusinessWorkspace';
 import { Answers, ReviewNotes, type OnboardingForm, type ReviewNote } from './OnboardingAnswers';
+import { SectionEditor, syncSummary, type SyncResult } from './OnboardingEdit';
+import { str, type Ctx, type Form, type RefOption, type RefSource, type Row } from '../public/onboarding/model';
 
-type Submission = { id: string; section: string; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null; validated_at: string | null; imported_at: string | null };
+type Submission = { id: string; section: string; row_version: number; payload: Record<string, unknown>; status: string; requested_changes: string | null; submitted_at: string | null; validated_at: string | null; imported_at: string | null };
 type Doc = { id: string; filename: string; mime: string; size: string; section: string | null; uploaded_by_type: string; client_visible: boolean; created_at: string; deleted_at: string | null; deleted_by: string | null };
+/** Where each section's records are read in the costing modules. */
+const MODULE: Record<string, { tab: string; label: string }> = {
+  business_profile: { tab: '', label: 'Overview' }, ingredients: { tab: 'ingredients', label: 'Ingredients' }, ingredient_yield: { tab: 'ingredients', label: 'Ingredients' },
+  packaging: { tab: 'recipes', label: 'Recipes & pricing' }, recipes: { tab: 'recipes', label: 'Recipes & pricing' }, direct_costs: { tab: 'recipes', label: 'Recipes & pricing' },
+  operating_costs: { tab: 'overhead', label: 'Overhead' }, sales_history: { tab: 'sales', label: 'Sales' }, projected_figures: { tab: 'overhead', label: 'Overhead' },
+};
+type SyncState = Record<string, { connected: number; notes: ReviewNote[] }>;
 type SectionState = {
   section: string; title: string; status: string; submissionId: string | null; submittedAt: string | null; validatedAt: string | null;
   requestedChanges: string | null; waivedReason: string | null; waivedAt: string | null; importedAt: string | null;
 };
 
 export function OnboardingReview() {
-  const { business: b } = useWorkspace();
+  const { business: b, me } = useWorkspace();
   const key = ['submissions', b.id];
-  const q = useQuery({ queryKey: key, queryFn: () => api<{ submissions: Submission[]; sections: SectionState[]; documents: Doc[]; forms: OnboardingForm[]; reviewNotes: Record<string, ReviewNote[]> }>(`/v1/businesses/${b.id}/submissions`) });
+  const q = useQuery({ queryKey: key, queryFn: () => api<{
+    submissions: Submission[]; sections: SectionState[]; documents: Doc[]; forms: OnboardingForm[]; reviewNotes: Record<string, ReviewNote[]>;
+    refs: Record<RefSource, RefOption[]>; regions: Record<string, string[]>; prefill: Record<string, Record<string, unknown>>; sync: SyncState;
+  }>(`/v1/businesses/${b.id}/submissions`) });
+  // A costing module sends the team here to add or change a record: ?edit=ingredients opens that section.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('edit');
+  // The section whose answers are open for the team to change. One at a time.
+  const [editing, setEditing] = useState<string | null>(null);
+  const unsaved = useRef(false);
+  useEffect(() => {
+    if (!asked || !q.data) return;
+    const st = q.data.sections.find((x) => x.section === asked);
+    if (st && st.status !== 'waived' && can.has(me, 'onboarding.manage')) setEditing(asked);
+    setParams((p) => { p.delete('edit'); return p; }, { replace: true });
+  }, [asked, !!q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (editing) requestAnimationFrame(() => document.getElementById(`onb-section-${editing}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  }, [editing]);
 
   if (q.error) return <ErrorBanner error={q.error} />;
   if (!q.data) return <Loading />;
@@ -28,6 +57,25 @@ export function OnboardingReview() {
   const done = sections.filter((s) => s.status === 'validated' || s.status === 'waived').length;
   const waiting = sections.filter((s) => s.status === 'submitted').length;
   const open = sections.filter((s) => s.status !== 'validated' && s.status !== 'waived');
+  const mayEdit = can.has(me, 'onboarding.manage');
+  /** The team can add to or change a section at any time, unless it is marked not applicable. */
+  const editable = (st: SectionState) => mayEdit && st.status !== 'waived';
+  const startEdit = (section: string) => {
+    if (editing && editing !== section && unsaved.current && !window.confirm('Another section has changes that are not saved. Leave it without saving?')) return;
+    setEditing(section);
+  };
+  const forms = q.data.forms as unknown as Form[];
+  const payloadOf = (section: string) => q.data.submissions.find((s) => s.section === section)?.payload;
+  // What the client's form draws on, for the team: the client's own records and the entries of their other sections.
+  const ctx: Ctx = {
+    token: '', staff: true, forms, regions: q.data.regions,
+    options: (source) => q.data.refs[source] ?? [],
+    entries: (sec, field) => { const rows = payloadOf(sec)?.[field]; return Array.isArray(rows) ? (rows as Row[]) : []; },
+    refs: (from) => {
+      const rows = payloadOf(from.section)?.[from.field];
+      return Array.isArray(rows) ? [...new Set(rows.map((r) => str((r as Record<string, unknown>)?.[from.column]).trim()).filter(Boolean))] : [];
+    },
+  };
 
   return (
     <div className="stack">
@@ -37,19 +85,35 @@ export function OnboardingReview() {
           ? b.workspace_status === 'pending' && ' Everything is done, so the workspace can be activated from the Overview tab.'
           : b.workspace_status === 'pending' && ` Before activation: ${open.map((s) => s.title).join(', ')}.`}
       </Banner>
-      <SectionList sections={sections} businessId={b.id} editable={b.workspace_status === 'pending'} />
-      <ImportToWorkspace subs={subs} businessId={b.id} titles={Object.fromEntries(sections.map((x) => [x.section, x.title]))} />
-      {subs.map((s) => (
-        <SectionReview key={s.id} s={s} title={sections.find((x) => x.section === s.section)?.title ?? humanize(s.section)} businessId={b.id}
-          form={q.data.forms.find((f) => f.section === s.section)} notes={q.data.reviewNotes[s.section]} />
-      ))}
+      <SectionList sections={sections} businessId={b.id} editable={b.workspace_status === 'pending'} onEdit={(st) => (editable(st) ? () => startEdit(st.section) : undefined)} />
+      <ModulesPanel sections={sections} sync={q.data.sync} businessId={b.id} mayRun={mayEdit} />
+      {sections.map((st) => {
+        const s = subs.find((x) => x.section === st.section);
+        const form = forms.find((f) => f.section === st.section);
+        const editor = editing === st.section && form
+          ? <SectionEditor key={st.section} businessId={b.id} form={form} submission={s} prefill={q.data.prefill[st.section]} ctx={ctx} onDone={() => setEditing(null)} onDirty={(d) => { unsaved.current = d; }} />
+          : null;
+        // A section nobody has started has nothing to show until the team begins it for the client.
+        if (!s && !editor) return null;
+        return (
+          <div key={st.section} id={`onb-section-${st.section}`} style={{ scrollMarginTop: 88 }}>
+            {s ? (
+              <SectionReview s={s} title={st.title} businessId={b.id} form={q.data.forms.find((f) => f.section === s.section)} notes={q.data.reviewNotes[s.section]}
+                editor={editor} onEdit={editable(st) ? () => startEdit(st.section) : undefined} sync={q.data.sync[st.section]} linked={!!st.importedAt} />
+            ) : (
+              <Panel title={<div className="row"><h3>{st.title}</h3><Status value="not_started" /></div>}>{editor}</Panel>
+            )}
+          </div>
+        );
+      })}
+      <History businessId={b.id} forms={q.data.forms} />
       <Documents docs={q.data.documents} businessId={b.id} sections={sections} />
     </div>
   );
 }
 
 /** Every section at a glance, with "not applicable" for a section this business has nothing for (F2). */
-function SectionList({ sections, businessId, editable }: { sections: SectionState[]; businessId: string; editable: boolean }) {
+function SectionList({ sections, businessId, editable, onEdit }: { sections: SectionState[]; businessId: string; editable: boolean; onEdit: (s: SectionState) => (() => void) | undefined }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [waiving, setWaiving] = useState<SectionState | null>(null);
@@ -85,6 +149,7 @@ function SectionList({ sections, businessId, editable }: { sections: SectionStat
                       : s.validatedAt ? `Validated ${dateTime(s.validatedAt)}` : s.submittedAt ? `Submitted ${dateTime(s.submittedAt)}` : 'Draft, not submitted'}
                 </td>
                 <td className="num">
+                  {onEdit(s) && <Button variant="ghost" size="small" onClick={onEdit(s)}>{s.status === 'not_started' ? 'Enter information' : 'Add or edit'}</Button>}
                   {editable && s.status !== 'validated' && s.status !== 'waived' && (
                     <Button variant="ghost" size="small" onClick={() => { waive.reset(); setReason(''); setWaiving(s); }}>Mark not applicable</Button>
                   )}
@@ -111,56 +176,50 @@ function SectionList({ sections, businessId, editable }: { sections: SectionStat
   );
 }
 
-type ImportResult = { sections: string[]; created: { profile?: number; ingredients: number; yields?: number; yieldFlags?: number; packaging?: number; products: number; recipeLines?: number; packagingLines?: number; directCosts?: number; expenses: number; projectedExpenses?: number; revenueMonths: number; salesLines?: number; salesUnmatched?: number; projections?: number }; skipped: { section: string; item: string; reason: string }[] };
-
-/** Spec 1.2: validated answers go into the workspace so nobody types them a second time. */
-function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; businessId: string; titles: Record<string, string> }) {
-  const title = (section: string) => titles[section] ?? humanize(section);
-  const n = (count: number | undefined, one: string, many = `${one}s`) => `${count ?? 0} ${count === 1 ? one : many}`;
+/**
+ * Onboarding is where this business's information is entered; the costing modules read it.
+ * What is submitted or saved here reaches them by itself. This says where that stands.
+ */
+function ModulesPanel({ sections, sync, businessId, mayRun }: { sections: SectionState[]; sync: SyncState; businessId: string; mayRun: boolean }) {
   const qc = useQueryClient();
-  const ready = subs.filter((s) => s.status === 'validated' && !s.imported_at);
-  const imported = subs.filter((s) => s.imported_at);
+  const toast = useToast();
   const run = useMutation({
-    mutationFn: () => api<ImportResult>(`/v1/businesses/${businessId}/onboarding-import`, { method: 'POST' }),
-    onSuccess: () => qc.invalidateQueries(),
+    mutationFn: () => api<SyncResult>(`/v1/businesses/${businessId}/onboarding-import`, { method: 'POST' }),
+    onSuccess: (r) => { toast(syncSummary(r) || 'The modules are up to date'); qc.invalidateQueries(); },
   });
-  if (ready.length === 0 && imported.length === 0 && !run.data) return null;
-  const r = run.data;
+  const linked = sections.filter((s) => s.importedAt && s.status !== 'waived');
+  if (linked.length === 0) return null;
+  const notes = linked.flatMap((s) => (sync[s.section]?.notes ?? []).map((n) => ({ ...n, title: s.title })));
+  const base = `/staff/businesses/${businessId}`;
   return (
-    <Panel title="Carry answers into the workspace">
+    <Panel title="In the costing modules" actions={mayRun && <Button variant="secondary" size="small" busy={run.isPending} onClick={() => run.mutate()}>Update the modules</Button>}>
       <div className="stack">
-        <p className="muted" style={{ maxWidth: '68ch' }}>
-          Writes the validated sections onto this business’s own records: the business profile and costing currency, the ingredient list with any yield information, the packaging list,
-          products with their ingredient and packaging lines and today’s selling price, the direct production costs of each product, actual operating expenses and actual product sales.
-          Projected expenses and projected business figures are kept apart, as projections, and are never added to the actual figures.
-          A recipe line is tied to the ingredient or packaging record the client picked, not to a new one. Each section is carried over once, and a name that already exists is never added a second time.
-          Anything that cannot be read safely is listed for you to enter by hand; nothing is guessed.
+        <p className="muted" style={{ maxWidth: '70ch' }}>
+          Information submitted by the client, or added and changed here by the team, is passed to the costing modules as soon as it is saved. Each record is kept once:
+          to add or correct an ingredient, recipe, packaging item or expense, edit its section here.
         </p>
-        {ready.length > 0 ? (
-          <div className="row">
-            <Button busy={run.isPending} onClick={() => run.mutate()}>Carry over {ready.length} validated section{ready.length === 1 ? '' : 's'}</Button>
-            <span className="small muted">{ready.map((s) => title(s.section)).join(', ')}</span>
-          </div>
-        ) : (
-          !r && <p className="small muted">Carried over: {imported.map((s) => title(s.section)).join(', ')}.</p>
-        )}
+        <ul className="plain-list">
+          {linked.map((s) => {
+            const m = MODULE[s.section]!;
+            const n = sync[s.section]?.connected ?? 0;
+            return (
+              <li key={s.section} className="row" style={{ gap: 8 }}>
+                <strong>{s.title}</strong>
+                <span className="muted small">
+                  {s.section === 'business_profile' ? 'on the business record' : `${n} record${n === 1 ? '' : 's'}`}
+                  {(sync[s.section]?.notes.length ?? 0) > 0 && `, ${sync[s.section]!.notes.length} to look at`}
+                </span>
+                <Link className="small" to={m.tab ? `${base}/${m.tab}` : base}>Open {m.label}</Link>
+              </li>
+            );
+          })}
+        </ul>
         <ErrorBanner error={run.error} />
-        {r && (
-          <Banner tone={r.skipped.length ? 'warn' : 'ok'}>
-            {r.created.profile ? 'Updated the business profile. ' : ''}Added {n(r.created.ingredients, 'ingredient')}, {n(r.created.packaging, 'packaging item')}, {n(r.created.products, 'product')}, {n(r.created.salesLines, 'actual sales line')} and {n(r.created.expenses, 'actual expense')}.
-            {r.created.revenueMonths > 0 && ` Recorded ${n(r.created.revenueMonths, 'month', 'months')} of revenue.`}
-            {(r.created.salesUnmatched ?? 0) > 0 && ` ${n(r.created.salesUnmatched, 'sales line')} could not be matched to a product: review ${r.created.salesUnmatched === 1 ? 'it' : 'them'} on the Sales tab.`}
-            {((r.created.projections ?? 0) > 0 || (r.created.projectedExpenses ?? 0) > 0) && ` Kept as projections, on the Overhead tab: ${n(r.created.projections, 'month', 'months')} of projected figures and ${n(r.created.projectedExpenses, 'projected expense')}.`}
-            {(r.created.yields ?? 0) > 0 && ` Recorded a measured yield on ${n(r.created.yields, 'ingredient')}.`}
-            {(r.created.yieldFlags ?? 0) > 0 && ` ${n(r.created.yieldFlags, 'ingredient')} flagged “Yield to decide” on the Ingredients tab: decide whether to measure or estimate.`}
-            {r.created.products > 0 && ` The products carry ${n(r.created.recipeLines, 'ingredient line')} and ${n(r.created.packagingLines, 'packaging line')}: check each on the Recipes tab.`}
-            {(r.created.directCosts ?? 0) > 0 && ` Put ${n(r.created.directCosts, 'direct production cost')} on the products they belong to, each as a cost of one batch.`}{r.created.expenses > 0 && ' Expenses are not yet classified as fixed or variable: do that on the Overhead tab.'}
-            {r.skipped.length > 0 && (
-              <>
-                <div style={{ marginTop: 8 }}>For your attention:</div>
-                <ul>{r.skipped.map((s, i) => <li key={i}>{title(s.section)}, {s.item}: {s.reason}</li>)}</ul>
-              </>
-            )}
+        {run.data?.failed && <Banner tone="error">{run.data.failed}</Banner>}
+        {notes.length > 0 && (
+          <Banner tone="warn">
+            Not in the modules as they stand. Correct the entry in its section and it follows:
+            <ul>{notes.map((n, i) => <li key={i}><strong>{n.title}, {n.item}:</strong> {n.note}</li>)}</ul>
           </Banner>
         )}
       </div>
@@ -168,7 +227,78 @@ function ImportToWorkspace({ subs, businessId, titles }: { subs: Submission[]; b
   );
 }
 
-function SectionReview({ s, title, businessId, form, notes }: { s: Submission; title: string; businessId: string; form?: OnboardingForm; notes?: ReviewNote[] }) {
+const ACTION: Record<string, string> = {
+  submitted: 'Submitted', corrected: 'Sent again after a request for changes', changed: 'Changed by the client', team_edit: 'Changed by the team',
+  validated: 'Validated', changes_requested: 'Changes requested', waived: 'Marked not applicable', required_again: 'Required again',
+};
+type Version = { id: string; section: string; title: string; action: string; actor_type: string; actor_name: string | null; status: string; changes: string[]; created_at: string };
+
+/** Earlier submissions and changes: every version kept of each section, who made it, when, and what changed. */
+function History({ businessId, forms }: { businessId: string; forms: OnboardingForm[] }) {
+  const [open, setOpen] = useState(false);
+  const [section, setSection] = useState('');
+  const [viewing, setViewing] = useState<Version | null>(null);
+  const list = useQuery({ queryKey: ['submissions', businessId, 'history'], enabled: open, queryFn: () => api<{ items: Version[] }>(`/v1/businesses/${businessId}/onboarding-history`) });
+  const one = useQuery({ queryKey: ['submissions', businessId, 'history', viewing?.id], enabled: !!viewing, queryFn: () => api<Version & { payload: Record<string, unknown> }>(`/v1/businesses/${businessId}/onboarding-history/${viewing!.id}`) });
+  const items = (list.data?.items ?? []).filter((v) => !section || v.section === section);
+  const who = (v: Version) => (v.actor_type === 'staff' ? v.actor_name ?? 'The team' : 'The client');
+  return (
+    <Panel title="Earlier submissions and changes" actions={<Button variant="ghost" size="small" onClick={() => setOpen((o) => !o)}>{open ? 'Hide' : 'Show'}</Button>} flush={open}>
+      {!open ? <p className="muted small">Every version of each section: who submitted or changed it, when, and what changed.</p> : (
+        <>
+          <div className="filters">
+            <Select value={section} onChange={(e) => setSection(e.target.value)} aria-label="Section">
+              <option value="">All sections</option>
+              {forms.map((f) => <option key={f.section} value={f.section}>{f.title}</option>)}
+            </Select>
+          </div>
+          <ErrorBanner error={list.error} />
+          {!list.data ? <div className="panel-body"><Loading /></div> : items.length === 0 ? <Empty title="Nothing recorded yet">A version is kept each time a section is submitted, changed, validated or sent back.</Empty> : (
+            <div className="table-wrap">
+              <table className="table cards">
+                <thead><tr><th>When</th><th>Section</th><th>What happened</th><th>By</th><th>What changed</th><th /></tr></thead>
+                <tbody>
+                  {items.map((v) => (
+                    <tr key={v.id}>
+                      <td className="small" data-label="When">{dateTime(v.created_at)}</td>
+                      <td data-label="Section">{v.title}</td>
+                      <td data-label="What happened">{ACTION[v.action] ?? humanize(v.action)}</td>
+                      <td data-label="By">{who(v)}</td>
+                      <td className="small" data-label="What changed">
+                        {v.changes.length === 0 ? <span className="muted">—</span> : <ul className="plain-list">{v.changes.slice(0, 6).map((c, i) => <li key={i}>{c}</li>)}{v.changes.length > 6 && <li className="muted">and {v.changes.length - 6} more</li>}</ul>}
+                      </td>
+                      <td className="num"><Button variant="ghost" size="small" onClick={() => setViewing(v)}>View answers</Button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      <Modal open={!!viewing} onClose={() => setViewing(null)} wide title={viewing ? `${viewing.title}, as at ${dateTime(viewing.created_at)}` : ''}
+        footer={<Button variant="secondary" onClick={() => setViewing(null)}>Close</Button>}>
+        {viewing && (
+          <div className="stack">
+            <p className="muted small">{ACTION[viewing.action] ?? humanize(viewing.action)} by {who(viewing)}. These are the answers as they were then; the current ones are on the page behind.</p>
+            {viewing.changes.length > 0 && <ul className="small">{viewing.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+            <ErrorBanner error={one.error} />
+            {!one.data ? <Loading /> : <Answers form={forms.find((f) => f.section === viewing.section)} payload={one.data.payload} />}
+          </div>
+        )}
+      </Modal>
+    </Panel>
+  );
+}
+
+function SectionReview({ s, title, businessId, form, notes, editor, onEdit, sync, linked }: {
+  s: Submission; title: string; businessId: string; form?: OnboardingForm; notes?: ReviewNote[];
+  /** The section's form, open for the team to change the answers. Shown in place of the answers. */
+  editor: React.ReactNode; onEdit?: () => void;
+  /** How this section stands in its costing module. */
+  sync?: SyncState[string]; linked: boolean;
+}) {
+  const module = MODULE[s.section];
   const qc = useQueryClient();
   const toast = useToast();
   const [asking, setAsking] = useState(false);
@@ -190,10 +320,15 @@ function SectionReview({ s, title, businessId, form, notes }: { s: Submission; t
   return (
     <Panel
       title={<div className="row"><h3>{title}</h3><Status value={s.status} label={s.status === 'waived' ? 'Not applicable' : undefined} /></div>}
-      actions={s.status === 'submitted' && (
+      actions={!editor && (onEdit || s.status === 'submitted') && (
         <>
-          <Button variant="secondary" size="small" onClick={() => setAsking(true)}>Request changes</Button>
-          <Button size="small" busy={validate.isPending} onClick={() => validate.mutate()}>Validate</Button>
+          {onEdit && <Button variant="ghost" size="small" onClick={onEdit}><Pencil aria-hidden />Add or edit</Button>}
+          {s.status === 'submitted' && (
+            <>
+              <Button variant="secondary" size="small" onClick={() => setAsking(true)}>Request changes</Button>
+              <Button size="small" busy={validate.isPending} onClick={() => validate.mutate()}>Validate</Button>
+            </>
+          )}
         </>
       )}
     >
@@ -201,10 +336,19 @@ function SectionReview({ s, title, businessId, form, notes }: { s: Submission; t
         <p className="muted small">
           {s.submitted_at ? `Submitted ${dateTime(s.submitted_at)}` : 'Saved as a draft, not submitted yet'}
           {s.validated_at && `. Validated ${dateTime(s.validated_at)}`}
+          {linked && module && s.status !== 'waived' && (
+            <>. {s.section === 'business_profile' ? 'On the business record' : `${sync?.connected ?? 0} record${sync?.connected === 1 ? '' : 's'} in the costing modules`}: <Link to={module.tab ? `/staff/businesses/${businessId}/${module.tab}` : `/staff/businesses/${businessId}`}>open {module.label}</Link></>
+          )}
         </p>
+        {!editor && linked && (sync?.notes.length ?? 0) > 0 && (
+          <Banner tone="warn">
+            Not in {module?.label ?? 'the modules'} as they stand:
+            <ul>{sync!.notes.map((n, i) => <li key={i}><strong>{n.item}:</strong> {n.note}</li>)}</ul>
+          </Banner>
+        )}
         {s.status === 'correction_requested' && s.requested_changes && <Banner tone="warn">You asked for: {s.requested_changes}</Banner>}
-        {s.status !== 'validated' && s.status !== 'waived' && <ReviewNotes notes={notes} />}
-        <Answers form={form} payload={s.payload} />
+        {s.status !== 'validated' && s.status !== 'waived' && !editor && <ReviewNotes notes={notes} />}
+        {editor ?? <Answers form={form} payload={s.payload} />}
         {validate.error && <ErrorBanner error={validate.error} />}
       </div>
       <Modal open={asking} onClose={() => setAsking(false)} title={`Request changes to ${title.toLowerCase()}`}

@@ -7,7 +7,7 @@ import { date, naira, plain, unitCost, unitLabel } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/title';
 import { Banner, BandDetail, Button, ErrorBanner, Loading, Panel, Status, useToast } from '../../components/ui';
 import { useConfirm } from '../../components/Confirm';
-import { costProblem, dimensionOf, measured, packText, ReadOnlyNotice, unitName, useRecalc, useRetire, type Ingredient, type PackLevel } from './shared';
+import { costProblem, dimensionOf, FromOnboarding, measured, onboardingPath, packText, ReadOnlyNotice, unitName, useRecalc, useRetire, type Ingredient, type PackLevel } from './shared';
 import { MergeModal } from './IngredientDialogs';
 import { IngredientForm } from './IngredientForm';
 
@@ -79,8 +79,10 @@ export function IngredientDetailView({ scope, ingredientId }: { scope: Scope; in
           <>
             {staff && <Button variant="ghost" onClick={askRetire} busy={retire.isPending}>Retire</Button>}
             {staff && <Button variant="ghost" onClick={() => setOpen('merge')}>Merge into…</Button>}
-            {staff && <Button variant="secondary" onClick={() => setOpen('edit')}>Edit ingredient</Button>}
-            <Button onClick={() => setOpen('price')}>Update price</Button>
+            {staff && <Button variant="secondary" onClick={() => setOpen('edit')}>{i.from_onboarding ? 'Costing details' : 'Edit ingredient'}</Button>}
+            {scope.kind === 'staff' && i.from_onboarding
+              ? <Link className="btn" to={onboardingPath(scope.businessId, 'ingredients')}>Edit in onboarding</Link>
+              : <Button onClick={() => setOpen('price')}>Update price</Button>}
           </>
         )}
         figures={[

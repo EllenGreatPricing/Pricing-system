@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { naira, plain, sym } from '../../lib/format';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select } from '../../components/ui';
 import { useConfirm } from '../../components/Confirm';
-import { isDecimal, isPositive, opt, useRecalc, useRetire } from './shared';
+import { FromOnboarding, isDecimal, isPositive, onboardingPath, opt, useRecalc, useRetire } from './shared';
 
 /**
  * Fix list M7: packaging bought for the whole business (containers, bags, labels), costed once
@@ -17,6 +18,8 @@ export type PackagingItem = {
   category?: string | null;
   /** How many one product, or one batch, normally takes: what the client said at onboarding. */
   usual_qty?: string | null; usual_per?: 'product' | 'batch' | null;
+  /** Tied to an entry of the client's onboarding, which is where it is changed. */
+  from_onboarding?: boolean;
 };
 
 export const packagingKey = (businessId: string) => ['packaging-items', businessId];
@@ -55,7 +58,7 @@ export function PackagingPanel({ businessId }: { businessId: string }) {
       actions={
         <>
           <label className="check small"><input type="checkbox" checked={showRetired} onChange={(e) => setShowRetired(e.target.checked)} /> Show retired</label>
-          <Button variant="secondary" size="small" onClick={() => setEditing('new')}>Add packaging item</Button>
+          <Link className="btn secondary small" to={onboardingPath(businessId, 'packaging')}>Add or edit packaging</Link>
         </>
       }
       flush
@@ -69,7 +72,7 @@ export function PackagingPanel({ businessId }: { businessId: string }) {
         </div>
       )}
       {list.error ? <div className="panel-body"><ErrorBanner error={list.error} /></div> : !list.data ? <div className="panel-body"><Loading /></div> : list.data.items.length === 0 ? (
-        <Empty title="No packaging items yet">Add containers, bags and labels once with their purchase price. Recipes then pick them, and a price change updates every recipe that uses them.</Empty>
+        <Empty title="No packaging items yet">Containers, bags and labels appear here once the client submits Packaging Information, or the team enters it for them in onboarding. Recipes pick them from this list, and a price change updates every recipe that uses them.</Empty>
       ) : (
         <div className="table-wrap">
           <table className="table">
@@ -78,7 +81,7 @@ export function PackagingPanel({ businessId }: { businessId: string }) {
               {list.data.items.map((k) => (
                 <tr key={k.id}>
                   <td>
-                    <strong>{k.name}</strong>
+                    <strong>{k.name}</strong>{k.from_onboarding && <> <FromOnboarding /></>}
                     {(k.category || k.supplier) && <div className="small muted">{[k.category, k.supplier].filter(Boolean).join(' · ')}</div>}
                     {k.usual_qty && <div className="small muted">Usually {plain(k.usual_qty, 3)} per {k.usual_per ?? 'product'}</div>}
                   </td>
@@ -87,7 +90,9 @@ export function PackagingPanel({ businessId }: { businessId: string }) {
                   <td className="num">{naira(k.cost_per_unit, 4)}</td>
                   <td className="num">{k.used_in_recipes} {k.used_in_recipes === 1 ? 'recipe' : 'recipes'}</td>
                   <td className="num cell-actions">
-                    <Button variant="ghost" size="small" onClick={() => setEditing(k)}>Edit</Button>
+                    {k.from_onboarding
+                      ? <Link className="btn ghost small" to={onboardingPath(businessId, 'packaging')}>Edit in onboarding</Link>
+                      : <Button variant="ghost" size="small" onClick={() => setEditing(k)}>Edit</Button>}
                     <Button
                       variant="ghost"
                       size="small"

@@ -6,7 +6,8 @@ import { date, dateTime, humanize, minorMoney } from '../../lib/format';
 import { can } from '../../lib/scope';
 import { CopyField, LinkNotice } from '../../components/LinkNotice';
 import { useUnsavedChanges } from '../../lib/unsaved';
-import { Banner, Button, ErrorBanner, Field, Input, Modal, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
+import { ChartColumn, ChefHat, ClipboardList, FileText, Receipt, ShoppingBasket, TrendingUp } from 'lucide-react';
+import { Banner, Button, ErrorBanner, Field, Input, Modal, ModuleCards, Panel, Select, Status, Textarea, useToast, type Module } from '../../components/ui';
 import { businessKey, useWorkspace, type Business } from './BusinessWorkspace';
 import { businessesKey } from './StaffLayout';
 
@@ -52,11 +53,27 @@ function useRefresh(id: string) {
 
 export function Overview() {
   const { business: b, me } = useWorkspace();
+  // The pages of this business, as cards to start from, like the modules on the staff home page.
+  const base = `/staff/businesses/${b.id}`;
+  const pages: Module[] = [
+    { to: `${base}/onboarding`, label: 'Onboarding', text: 'The client’s answers, section by section, and their documents', icon: ClipboardList, tone: 'green' },
+    { to: `${base}/ingredients`, label: 'Ingredients', text: 'What the business buys and what each unit costs', icon: ShoppingBasket, tone: 'blue' },
+    { to: `${base}/recipes`, label: 'Recipes & pricing', text: 'What each product costs and what it should sell for', icon: ChefHat, tone: 'orange' },
+    { to: `${base}/overhead`, label: 'Overhead', text: 'Operating expenses and the overhead rate', icon: Receipt, tone: 'purple' },
+    { to: `${base}/sales`, label: 'Sales', text: 'What was sold, month by month', icon: TrendingUp, tone: 'teal' },
+    { to: `${base}/analysis`, label: 'Analysis', text: 'Margins, break-even and where the money goes', icon: ChartColumn, tone: 'indigo' },
+    { to: `${base}/reports`, label: 'Reports', text: 'Prepare, approve and hand over the client’s reports', icon: FileText, tone: 'rose' },
+  ];
   return (
     <div className="stack">
       {b.workspace_status === 'archived' && (
         <Banner tone="warn">This workspace is archived. The client cannot sign in to make changes. Restore it to continue work.</Banner>
       )}
+      <ModuleCards items={pages} label={`Pages of ${b.business_name}`} />
+      <div style={{ marginTop: 12 }}>
+        <h2>Business details</h2>
+        <p className="muted">Contact details, the people on this business, its workspace, onboarding link and licence.</p>
+      </div>
       <Review b={b} editable={can.editBusiness(me)} seesRequests={can.has(me, 'requests.view')} />
       <div className="grid-2">
         <Details b={b} editable={can.editBusiness(me)} />

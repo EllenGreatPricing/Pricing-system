@@ -109,6 +109,28 @@ describe('Phase 1: registration, onboarding and activation (spec 1.7, 1.8)', () 
   });
 });
 
+describe('Phase 2A: onboarding is the source of the costing records', () => {
+  it('what the client submitted is already in the modules, with nothing entered again', async () => {
+    const names = async (path: string, key = 'name') => (await h.call('GET', `${B()}/${path}`, { token: consultant.token })).body.items.map((x: any) => x[key]);
+    expect(await names('ingredients')).toEqual(['Test ingredient']);
+    expect(await names('recipes')).toEqual(['Test dish']);
+    expect(await names('expenses', 'description')).toEqual(['Shop rent']);
+    expect(await names('sales?period=2026-10', 'product_name')).toEqual(['Test dish']);
+  });
+
+  it('the placeholder records are retired, so the figures below are the specification\'s own', async () => {
+    const items = async (path: string) => (await h.call('GET', `${B()}/${path}`, { token: consultant.token })).body.items as any[];
+    for (const r of await items('recipes')) expect((await h.call('POST', `/v1/recipes/${r.id}/retire`, { token: consultant.token, body: {} })).status).toBe(200);
+    for (const i of await items('ingredients')) expect((await h.call('POST', `/v1/ingredients/${i.id}/retire`, { token: consultant.token, body: {} })).status).toBe(200);
+    for (const e of await items('expenses')) expect((await h.call('POST', `/v1/expenses/${e.id}/retire`, { token: consultant.token, body: {} })).status).toBe(200);
+    for (const x of await items('sales?period=2026-10')) expect((await h.call('POST', `/v1/sales/${x.id}/void`, { token: consultant.token })).status).toBe(200);
+    // Nothing brings them back: an entry is written again only when it changes.
+    expect((await h.call('POST', `${B()}/onboarding-import`, { token: h.superToken })).status).toBe(200);
+    expect(await items('recipes')).toEqual([]);
+    expect(await items('ingredients')).toEqual([]);
+  });
+});
+
 describe('Phase 2: costing and pricing with the specification\'s figures', () => {
   it('2.1.5: a carton of 4 × 5 L for ₦52,000 is ₦2,600 per litre, ₦2.60 per ml', async () => {
     const r = await h.call('POST', `${B()}/ingredients`, { token: consultant.token, body: { name: 'Vegetable oil', category: 'Oils', purchaseUnit: 'l', packCount: '4', qtyPerPack: '5', standardUnit: 'ml', price: '52000', supplier: 'Mile 12' } });

@@ -41,6 +41,9 @@ const refuseRetired = (row: { archived_at?: unknown }) => {
  */
 const route: typeof guardRoute = (app, method, url, access, handler) =>
   guardRoute(app, method, url, method === 'GET' || 'right' in access ? access : { ...access, right: 'costing.edit' }, handler);
+/** Whether a record is tied to an entry of the client's onboarding, which is then where it is changed. */
+const FROM_ONBOARDING = (alias: string, table: string) =>
+  `EXISTS (SELECT 1 FROM onboarding_sync os WHERE os.target_table = '${table}' AND os.target_id = ${alias}.id AND os.removed_at IS NULL AND os.applied) AS from_onboarding`;
 /** Marks a POST that saves nothing, so it needs no editing right. */
 const READ_ONLY = { right: undefined } as const;
 
@@ -248,6 +251,27 @@ async function updateIngredient(q: Queryable, req: FastifyRequest, id: string, b
   await audit(q, { ...req.auditActor(), businessId: cur.business_id, action: 'ingredient.update', entity: 'ingredients', entityId: id, before, after });
   return { ingredient: (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0], recalculated };
 }
+/**
+ * An ingredient's onboarding entry changed: its name, category, purchase and price are written
+ * onto the record as any other edit is, so recipes are recalculated and the price history gains
+ * a row. What the team set for costing (yield, density, what one piece weighs) is left alone.
+ */
+export async function updateIngredientFromOnboarding(
+  q: Queryable, actor: { actorType: 'staff' | 'client' | 'onboarding' | 'anonymous'; actorId: string | null; ip?: string }, id: string,
+  input: { name: string; category: string | null; purchaseUnit: string; packCount: string; qtyPerPack: string; standardUnit: string; price: string; customUnit?: string; customUnitQty?: string; customUnitContent?: string; supplier?: string | null },
+  today: string,
+) {
+  const cur = (await q.query<{ row_version: number }>('SELECT row_version FROM ingredients WHERE id = $1', [id])).rows[0];
+  if (!cur) throw notFound('Ingredient');
+  const body = parse(ingredientPatch, {
+    name: input.name, category: input.category, purchaseUnit: input.purchaseUnit, packCount: input.packCount, qtyPerPack: input.qtyPerPack, standardUnit: input.standardUnit,
+    price: input.price, customUnit: input.customUnit ?? null, customUnitQty: input.customUnitQty ?? null, customUnitContent: input.customUnitContent ?? null,
+    ...(input.supplier ? { supplier: input.supplier } : {}), rowVersion: cur.row_version,
+  });
+  const as = { actor: { kind: 'staff' }, auditActor: () => ({ ip: '', ...actor }) } as unknown as FastifyRequest;
+  return updateIngredient(q, as, id, body, today);
+}
+
 /** The same value once numbers are read as numbers: "10" and "10.000000". */
 const sameValue = (a: unknown, b: unknown) => {
   if (a === null || a === undefined || b === null || b === undefined) return (a ?? null) === (b ?? null);
@@ -270,7 +294,7 @@ export function costingRoutes(app: FastifyInstance, deps: AppDeps) {
     return req.tx(async (q) => {
       const like = f.search ? `%${f.search}%` : null;
       const items = (await q.query(
-        `SELECT i.*, (SELECT max(p.created_at) FROM ingredient_prices p WHERE p.ingredient_id = i.id) AS last_costed_at
+        `SELECT i.*, ${FROM_ONBOARDING('i', 'ingredients')}, (SELECT max(p.created_at) FROM ingredient_prices p WHERE p.ingredient_id = i.id) AS last_costed_at
          FROM ingredients i WHERE i.business_id = $1 AND ($4::text IS NULL OR i.name ILIKE $4) AND (i.archived_at IS NOT NULL) = $5
            AND ($6::text IS NULL OR lower(i.category) = lower($6)) ORDER BY lower(i.name) LIMIT $2 OFFSET $3`,
         [req.businessId, f.limit, f.offset, like, f.retired, f.category ?? null])).rows;
@@ -332,7 +356,7 @@ export function costingRoutes(app: FastifyInstance, deps: AppDeps) {
   route(app, 'GET', '/v1/ingredients/:id', entity('ingredients'), async (req) => {
     const id = (req.params as { id: string }).id;
     return req.tx(async (q) => {
-      const ingredient = (await q.query('SELECT * FROM ingredients WHERE id = $1', [id])).rows[0];
+      const ingredient = (await q.query(`SELECT i.*, ${FROM_ONBOARDING('i', 'ingredients')} FROM ingredients i WHERE i.id = $1`, [id])).rows[0];
       if (!ingredient) throw notFound('Ingredient');
       return { ingredient, recipes: (await q.query(LINKED_RECIPES, [id])).rows, history: await priceHistory(q, id) };
     });
@@ -577,7 +601,7 @@ export function costingRoutes(app: FastifyInstance, deps: AppDeps) {
   }
 
   async function loadRecipe(q: Queryable, id: string) {
-    const recipe = (await q.query('SELECT * FROM recipes WHERE id = $1', [id])).rows[0];
+    const recipe = (await q.query(`SELECT r.*, ${FROM_ONBOARDING('r', 'recipes')} FROM recipes r WHERE r.id = $1`, [id])).rows[0];
     if (!recipe) throw notFound('Recipe');
     const lines = (await q.query(`SELECT l.*, i.name AS ingredient_name, i.usable_unit_cost AS ingredient_unit_cost, i.standard_unit AS ingredient_unit FROM recipe_lines l JOIN ingredients i ON i.id = l.ingredient_id WHERE l.recipe_id = $1 ORDER BY l.position NULLS LAST, i.name, l.id`, [id])).rows;
     const directCosts = (await q.query('SELECT * FROM direct_cost_items WHERE recipe_id = $1 ORDER BY kind, description', [id])).rows;
@@ -593,7 +617,7 @@ export function costingRoutes(app: FastifyInstance, deps: AppDeps) {
       // Pricing joined in so list screens don't need one request per recipe.
       items: (
         await q.query(
-          `SELECT r.*, b.business_name, (SELECT count(*)::int FROM recipe_lines l WHERE l.recipe_id = r.id) AS ingredient_count, CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object(
+          `SELECT r.*, ${FROM_ONBOARDING('r', 'recipes')}, b.business_name, (SELECT count(*)::int FROM recipe_lines l WHERE l.recipe_id = r.id) AS ingredient_count, CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object(
              'id', p.id, 'row_version', p.row_version, 'stale', p.stale, 'calc_errors', p.calc_errors,
              'evaluated_price_type', p.evaluated_price_type, 'profitability_status', p.profitability_status,
              -- money and rates as text, like every other endpoint (JSON numbers would lose exactness)
@@ -933,7 +957,7 @@ export function costingRoutes(app: FastifyInstance, deps: AppDeps) {
 
   scoped(app, 'GET', '/expenses', { client: false }, async (req) => {
     const f = parse(z.object({ retired }), req.query);
-    return req.tx(async (q) => ({ items: (await q.query('SELECT * FROM expenses WHERE business_id = $1 AND (archived_at IS NOT NULL) = $2 ORDER BY period DESC, description', [req.businessId, f.retired])).rows }));
+    return req.tx(async (q) => ({ items: (await q.query(`SELECT e.*, ${FROM_ONBOARDING('e', 'expenses')} FROM expenses e WHERE e.business_id = $1 AND (e.archived_at IS NOT NULL) = $2 ORDER BY e.period DESC, e.description`, [req.businessId, f.retired])).rows }));
   });
 
   scoped(app, 'POST', '/expenses', { client: false }, async (req, reply) => {
@@ -1011,8 +1035,8 @@ export function costingRoutes(app: FastifyInstance, deps: AppDeps) {
   // Read on their own and labelled as projections; no total here includes an actual expense.
   scoped(app, 'GET', '/projections', { client: false }, async (req) =>
     req.tx(async (q) => {
-      const figures = (await q.query('SELECT * FROM projected_figures WHERE business_id = $1 ORDER BY period', [req.businessId])).rows;
-      const expenses = (await q.query('SELECT * FROM projected_expenses WHERE business_id = $1 ORDER BY period, description', [req.businessId])).rows;
+      const figures = (await q.query('SELECT * FROM projected_figures WHERE business_id = $1 AND archived_at IS NULL ORDER BY period', [req.businessId])).rows;
+      const expenses = (await q.query('SELECT * FROM projected_expenses WHERE business_id = $1 AND archived_at IS NULL ORDER BY period, description', [req.businessId])).rows;
       const monthly = expenses.reduce((sum, e) => sum.plus(e.monthly_amount ?? 0), new D(0));
       return { basis: 'projected' as const, figures, expenses, expensesMonthlyTotal: monthly.toFixed(4), expensesNotConverted: expenses.filter((e) => e.monthly_amount === null).length };
     }));
@@ -1267,7 +1291,7 @@ function packagingRoutes(app: FastifyInstance) {
     return req.tx(async (q) => ({
       items: (
         await q.query(
-          `SELECT k.*, (SELECT count(DISTINCT d.recipe_id)::int FROM direct_cost_items d JOIN recipes r ON r.id = d.recipe_id
+          `SELECT k.*, ${FROM_ONBOARDING('k', 'packaging_items')}, (SELECT count(DISTINCT d.recipe_id)::int FROM direct_cost_items d JOIN recipes r ON r.id = d.recipe_id
                         WHERE d.packaging_item_id = k.id AND r.archived_at IS NULL) AS used_in_recipes
            FROM packaging_items k WHERE k.business_id = $1 AND (k.archived_at IS NOT NULL) = $2 ORDER BY lower(k.name)`, [req.businessId, f.retired])
       ).rows,

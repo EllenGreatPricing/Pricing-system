@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
+import { Link } from 'react-router';
 import { basePath, type Scope } from '../../lib/scope';
 import { naira, plain, sym, unitCost, unitLabel } from '../../lib/format';
 import { Banner, Button, ErrorBanner, Field, Input, Modal, NumberInput, Select, Textarea } from '../../components/ui';
 import {
-  costProblem, dimensionOf, INGREDIENT_CATEGORIES, isDecimal, isPositive, measured, opt, trimZeros, unitName, UNITS, useSettled,
+  costProblem, dimensionOf, INGREDIENT_CATEGORIES, isDecimal, isPositive, measured, onboardingPath, opt, trimZeros, unitName, UNITS, useSettled,
   type Ingredient, type PackLevel, type Recalculated,
 } from './shared';
 import { useUnsavedChanges } from '../../lib/unsaved';
@@ -115,6 +116,8 @@ export function IngredientForm({ scope, ingredient, name, priceOnly: asked, onCl
 }) {
   const client = scope.kind === 'client';
   const priceOnly = !!ingredient && (!!asked || client);
+  // For the team, what the client's onboarding holds (name, category, purchase, price) is changed there, so it is kept once.
+  const sourced = scope.kind === 'staff' && !!ingredient?.from_onboarding;
   const base = basePath(scope);
   const [start] = useState(() => initial(ingredient));
   const [f, setF] = useState<Form>(() => (priceOnly ? { ...start, priceDate: today() } : name ? { ...start, name } : start));
@@ -221,19 +224,25 @@ export function IngredientForm({ scope, ingredient, name, priceOnly: asked, onCl
           </Banner>
         )}
         {client && ingredient && <Banner tone="info">Record your latest purchase here. Ask your consultant to change anything else.</Banner>}
+        {sourced && scope.kind === 'staff' && (
+          <Banner tone="info">
+            The name, category, purchase and price of this ingredient come from the client’s onboarding and are changed there.{' '}
+            <Link to={onboardingPath(scope.businessId, 'ingredients')}>Edit Ingredient Information</Link>. The costing details below are set here.
+          </Banner>
+        )}
 
         {!priceOnly && (
           <section>
             <h4>Ingredient</h4>
             <div className="grid-form">
-              <Field label="Ingredient name" error={fe?.name}><Input value={f.name} onChange={(e) => set({ name: e.target.value })} autoFocus={!ingredient} /></Field>
+              <Field label="Ingredient name" error={fe?.name}><Input value={f.name} disabled={sourced} onChange={(e) => set({ name: e.target.value })} autoFocus={!ingredient} /></Field>
               <Field label="Category" error={fe?.category}>
-                <Select value={f.category} onChange={(e) => set({ category: e.target.value })}>
+                <Select value={f.category} disabled={sourced} onChange={(e) => set({ category: e.target.value })}>
                   <option value="">Choose a category</option>
                   {INGREDIENT_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
                 </Select>
               </Field>
-              {f.category === 'Other' && <Field label="Which category" hint="Optional"><Input value={f.categoryTyped} maxLength={100} onChange={(e) => set({ categoryTyped: e.target.value })} /></Field>}
+              {f.category === 'Other' && <Field label="Which category" hint="Optional"><Input value={f.categoryTyped} maxLength={100} disabled={sourced} onChange={(e) => set({ categoryTyped: e.target.value })} /></Field>}
               <Field label="Supplier" hint="Optional"><Input value={f.supplier} onChange={(e) => set({ supplier: e.target.value })} /></Field>
             </div>
           </section>
@@ -242,29 +251,29 @@ export function IngredientForm({ scope, ingredient, name, priceOnly: asked, onCl
         <section>
           <h4>Purchase</h4>
           <div className="grid-form">
-            <Field label="Purchase quantity"><NumberInput value={f.qty} onChange={(v) => buy({ qty: v })} /></Field>
+            <Field label="Purchase quantity"><NumberInput value={f.qty} disabled={sourced} onChange={(v) => buy({ qty: v })} /></Field>
             <Field label="Purchase unit" hint={pack ? undefined : 'How it is sold to you'}>
-              <Select value={f.unit.pick} disabled={priceOnly} onChange={(e) => buy({ unit: { pick: e.target.value, typed: '' } })}>
+              <Select value={f.unit.pick} disabled={priceOnly || sourced} onChange={(e) => buy({ unit: { pick: e.target.value, typed: '' } })}>
                 {MEASURES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 {PACKS.map((p) => <option key={p} value={p}>{capital(p)}</option>)}
                 <option value={OTHER}>Other</option>
               </Select>
             </Field>
-            {f.unit.pick === OTHER && <Field label="Name of the unit"><Input value={f.unit.typed} maxLength={20} disabled={priceOnly} placeholder="e.g. crate" onChange={(e) => buy({ unit: { pick: OTHER, typed: e.target.value } })} /></Field>}
-            <Field label={`Purchase price (${sym()})`} hint="For the whole purchase" error={fe?.price}><NumberInput value={f.price} autoFocus={priceOnly} onChange={(v) => buy({ price: v })} /></Field>
+            {f.unit.pick === OTHER && <Field label="Name of the unit"><Input value={f.unit.typed} maxLength={20} disabled={priceOnly || sourced} placeholder="e.g. crate" onChange={(e) => buy({ unit: { pick: OTHER, typed: e.target.value } })} /></Field>}
+            <Field label={`Purchase price (${sym()})`} hint="For the whole purchase" error={fe?.price}><NumberInput value={f.price} autoFocus={priceOnly && !sourced} disabled={sourced} onChange={(v) => buy({ price: v })} /></Field>
             <Field label="Date of purchase" error={fe?.priceDate}><Input type="date" value={f.priceDate} max={today()} onChange={(e) => { setDated(true); set({ priceDate: e.target.value }); }} /></Field>
             {priceOnly && <Field label="Supplier" hint="Optional"><Input value={f.supplier} onChange={(e) => set({ supplier: e.target.value })} /></Field>}
           </div>
           {levels.map((l, k) => (
             <div className="pack-step" key={k}>
               <span>One <strong>{names[k] || 'unit'}</strong> holds</span>
-              <NumberInput aria-label={`Quantity one ${names[k]} holds`} value={l.qty} onChange={(v) => setLevel(k, { qty: v })} />
-              <Select aria-label={`Unit one ${names[k]} holds`} value={l.unit.pick} disabled={priceOnly} onChange={(e) => setLevel(k, { unit: { pick: e.target.value, typed: '' } })}>
+              <NumberInput aria-label={`Quantity one ${names[k]} holds`} value={l.qty} disabled={sourced} onChange={(v) => setLevel(k, { qty: v })} />
+              <Select aria-label={`Unit one ${names[k]} holds`} value={l.unit.pick} disabled={priceOnly || sourced} onChange={(e) => setLevel(k, { unit: { pick: e.target.value, typed: '' } })}>
                 {MEASURES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
                 {['container', ...PACKS].filter((p) => !names.slice(0, k + 1).includes(p)).map((p) => <option key={p} value={p}>{capital(p)}</option>)}
                 <option value={OTHER}>Other</option>
               </Select>
-              {l.unit.pick === OTHER && <Input aria-label="Name of the unit" value={l.unit.typed} maxLength={20} disabled={priceOnly} placeholder="e.g. tub" onChange={(e) => setLevel(k, { unit: { pick: OTHER, typed: e.target.value } })} />}
+              {l.unit.pick === OTHER && <Input aria-label="Name of the unit" value={l.unit.typed} maxLength={20} disabled={priceOnly || sourced} placeholder="e.g. tub" onChange={(e) => setLevel(k, { unit: { pick: OTHER, typed: e.target.value } })} />}
             </div>
           ))}
         </section>

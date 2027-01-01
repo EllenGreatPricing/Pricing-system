@@ -84,7 +84,10 @@ await call('POST', '/v1/auth/password/reset', { body: { token: tokenFor(CLIENT),
 // Ingredients.
 const ing: Record<string, string> = {};
 const add = async (key: string, body: object) => { ing[key] = (await call('POST', `${B}/ingredients`, { token: t, body })).ingredient.id; };
-await add('rice', { name: 'Long grain rice', category: 'Grains and Cereals', purchase: { qty: '1', unit: 'bag', contains: [{ qty: '50', unit: 'kg' }] }, standardUnit: 'g', price: '92000', supplier: 'Mile 12 market' });
+// The rice is already an ingredient record: it came from the client's onboarding (phase 2A), so it is not added again.
+const fromOnboarding = async (path: string, name: string) => (await call('GET', `${B}/${path}`, { token: t })).items.find((x: any) => x.name === name);
+ing.rice = (await fromOnboarding('ingredients', 'Long grain rice')).id;
+// The rest stand in for records made before onboarding fed the modules; a team adds new ones in the client's onboarding.
 await add('oil', { name: 'Vegetable oil', category: 'Oils and Fats', purchase: { qty: '1', unit: 'carton', contains: [{ qty: '4', unit: 'container' }, { qty: '5', unit: 'l' }] }, standardUnit: 'l', price: '52000', supplier: 'Mile 12 market' });
 await add('chicken', { name: 'Chicken (whole)', category: 'Meat and Poultry', purchaseUnit: 'kg', qtyPerPack: '1', standardUnit: 'g', price: '6500', usableQty: '700', yieldMethod: 'measured' });
 await add('beef', { name: 'Beef (suya cut)', category: 'Meat and Poultry', purchase: { qty: '10', unit: 'kg' }, standardUnit: 'g', price: '90000', yieldTest: { originalQty: '10', usableQty: '8', unit: 'kg' } });
@@ -96,7 +99,10 @@ await add('suya', { name: 'Suya spice (yaji)', category: 'Seasonings and Spices'
 
 // Recipes.
 const recipe = async (body: object) => (await call('POST', `${B}/recipes`, { token: t, body })).recipe.id as string;
-const jollof = await recipe({
+// The jollof is already a product, made from the client's Recipe Information: the team completes its costing here.
+const given = await fromOnboarding('recipes', 'Jollof rice with chicken');
+const complete = async (body: object) => (await call('PATCH', `/v1/recipes/${given.id}`, { token: t, body: { ...body, rowVersion: given.row_version } })).recipe.id as string;
+const jollof = await complete({
   name: 'Jollof rice with chicken', category: 'Rice Dishes', batchSize: '3', batchUnit: 'kg', expectedOutput: '10', productionUnit: 'kg', expectedSaleableOutput: '19', portionQty: '500', portionUnit: 'g',
   lines: [
     { ingredientId: ing.rice, qty: '3', unit: 'kg' }, { ingredientId: ing.oil, qty: '600', unit: 'ml' }, { ingredientId: ing.tomato, qty: '840', unit: 'g' },
@@ -126,7 +132,9 @@ const rate = await call('POST', `${B}/overhead-rate/calculate`, { token: t, body
 await call('POST', `${B}/overhead-rate/approve`, { token: t, body: { overheadRateId: rate.overheadRate.id } });
 
 // Pricing: current menu prices, one of which is below cost.
-await call('PUT', `/v1/recipes/${jollof}/pricing`, { token: t, body: { targetMargin: '0.25', roundingStep: '100', roundingMode: 'up', currentPrice: '4500', evaluatedPriceType: 'rounded' } });
+// The jollof already has a pricing record, holding the selling price the client gave at onboarding.
+const jollofPricing = (await call('GET', `/v1/recipes/${jollof}`, { token: t })).pricing;
+await call('PUT', `/v1/recipes/${jollof}/pricing`, { token: t, body: { targetMargin: '0.25', roundingStep: '100', roundingMode: 'up', currentPrice: '4500', evaluatedPriceType: 'rounded', rowVersion: jollofPricing.row_version } });
 await call('PUT', `/v1/recipes/${suya}/pricing`, { token: t, body: { targetMargin: '0.25', roundingStep: '100', roundingMode: 'up', currentPrice: '6000', evaluatedPriceType: 'current' } });
 await call('PUT', `/v1/recipes/${soup}/pricing`, { token: t, body: { targetMargin: '0.2', roundingStep: '50', roundingMode: 'nearest', currentPrice: '3500', evaluatedPriceType: 'current' } });
 

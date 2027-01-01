@@ -38,7 +38,7 @@ export const RIGHTS = [
   },
   {
     key: 'onboarding.manage', group: 'staff', label: 'Run onboarding',
-    detail: 'Send onboarding links, ask for corrections, validate or waive sections and carry the answers into the workspace.',
+    detail: 'Send onboarding links, ask for corrections, validate or waive sections, and add or change a client’s onboarding information, which the costing modules then use.',
     defaults: { admin: true, consultant: true },
   },
   {

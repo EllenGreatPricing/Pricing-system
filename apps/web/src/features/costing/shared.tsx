@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { useMutation } from '@tanstack/react-query';
 import { api, errorMessage } from '../../lib/api';
 import { Banner, useToast } from '../../components/ui';
@@ -140,6 +141,8 @@ export type Ingredient = {
   calc_errors: { code: string; message: string }[] | null;
   stale: boolean;
   row_version: number;
+  /** Tied to an entry of the client's onboarding, which is where it is changed. */
+  from_onboarding?: boolean;
 };
 
 export type Pricing = {
@@ -222,6 +225,8 @@ export type Recipe = {
   calc_errors: { code: string; message: string }[] | null;
   stale: boolean;
   row_version: number;
+  /** Tied to an entry of the client's onboarding, which is where it is changed. */
+  from_onboarding?: boolean;
 };
 
 export type LabourCheck = {
@@ -297,6 +302,36 @@ export function useRecalc() {
   );
   const cls = useCallback((...candidate: (string | null | undefined)[]) => (candidate.some((c) => c && ids.has(c)) ? 'recalc' : undefined), [ids]);
   return { mark, cls };
+}
+
+/** Where the team adds or changes a record: the section of the client's onboarding it comes from. */
+export const onboardingPath = (businessId: string, section: string) => `/staff/businesses/${businessId}/onboarding?edit=${section}`;
+
+/**
+ * The costing modules read a business's information from its onboarding; they do not take it a
+ * second time. This is the way from a module to the section where a record is added or changed.
+ */
+export function OnboardingSource({ scope, section, what, add = 'Add or edit in onboarding' }: { scope: Scope; section: string; what: string; add?: string }) {
+  if (scope.kind !== 'staff') return null;
+  return (
+    <div className="source-note">
+      <span>{what} come from the client’s onboarding. Add or change one there and it is updated here.</span>
+      <Link className="btn secondary small" to={onboardingPath(scope.businessId, section)}>{add}</Link>
+    </div>
+  );
+}
+export const FromOnboarding = () => <span className="badge info" title="This record comes from the client’s onboarding. Change it there.">From onboarding</span>;
+
+/** A saved record's full details, opened under its row in a list. */
+export function RecordDetails({ items, children }: { items: [label: string, value: ReactNode][]; children?: ReactNode }) {
+  return (
+    <div className="record-details">
+      <dl className="kv">
+        {items.map(([label, value]) => <div key={label} style={{ display: 'contents' }}><dt>{label}</dt><dd>{value === null || value === undefined || value === '' ? <span className="muted">Not given</span> : value}</dd></div>)}
+      </dl>
+      {children}
+    </div>
+  );
 }
 
 export function ReadOnlyNotice({ scope }: { scope: Scope }) {

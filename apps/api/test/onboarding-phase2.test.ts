@@ -110,7 +110,9 @@ describe('the recipe form', () => {
     const section = forms.submissions.find((s: any) => s.section === 'ingredients');
     expect(section.status).toBe('submitted'); // still with the consultant, now with four ingredients
     expect(section.payload.ingredients.map((r: any) => r.name)).toEqual(['Flour', 'Minced beef', 'Vegetable oil', 'Sugar']);
-    expect(forms.refs.ingredients.find((o: any) => o.name === 'Sugar').value).toBe(added.body.row.id);
+    // The list is with the consultant, so the new entry is an ingredient record at once; the dropdown offers that record, known by the entry's id too.
+    const sugarRecord = (await h.call('GET', `${b.url}/ingredients`, { token: h.superToken })).body.items.find((i: any) => i.name === 'Sugar');
+    expect(forms.refs.ingredients.find((o: any) => o.name === 'Sugar')).toMatchObject({ value: sugarRecord.id, ids: expect.arrayContaining([added.body.row.id]) });
     // Packaging works the same way, even before that section has been started.
     expect((await add('packaging', PACKAGING.items[0]!)).status).toBe(201);
     expect((await b.forms()).refs.packaging.map((o: any) => o.name)).toEqual(['Pie bag']);
@@ -196,17 +198,12 @@ describe('validated recipes reach the existing records', () => {
     expect(review.body.reviewNotes.recipes).toEqual([expect.objectContaining({ item: 'Meat pie', note: expect.stringContaining('Box of 6 at 8000') })]);
     expect(review.body.reviewNotes.direct_costs.map((n: any) => n.item)).toEqual(['Classify each cost', 'Frying hand']);
 
-    // Recipes wait for the lists they pick from: validated alone, they are not carried over.
+    // Phase 2A: everything submitted is in its module already; validating changes none of it.
     const sub = (section: string) => review.body.submissions.find((s: any) => s.section === section).id;
-    await h.call('POST', `/v1/submissions/${sub('recipes')}/validate`, { token: h.superToken });
-    const early = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
-    expect(early.status).toBe(409);
-    expect(early.body.message).toContain('Ingredient Information and Packaging Information');
-
-    // The consultant renames an ingredient after it is in the workspace: the recipe still finds it.
-    for (const s of ['business_profile', 'ingredients', 'ingredient_yield', 'packaging']) await h.call('POST', `/v1/submissions/${sub(s)}/validate`, { token: h.superToken });
+    for (const s of ['business_profile', 'ingredients', 'ingredient_yield', 'packaging', 'recipes']) await h.call('POST', `/v1/submissions/${sub(s)}/validate`, { token: h.superToken });
     const first = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
-    expect(first.body.created).toMatchObject({ ingredients: 3, packaging: 2, products: 1, recipeLines: 2, packagingLines: 2, directCosts: 0 });
+    expect(first.body.created).toMatchObject({ ingredients: 3, packaging: 2, products: 1, recipeLines: 2, packagingLines: 2, directCosts: 2 });
+    expect(first.body.changes).toEqual({ added: [], updated: [], removed: [] });
     expect(first.body.skipped.map((s: any) => s.reason)).toEqual([
       expect.stringContaining('“Vegetable oil” is measured in ladle'), expect.stringContaining('Also sold as Box of 6 at 8000'),
     ]);
@@ -231,17 +228,30 @@ describe('validated recipes reach the existing records', () => {
     expect(pie.pricing).toMatchObject({ current_price: '1500.0000' });
     expect(pie.packaging_cost).toBe('1800.0000'); // 28 × 50 + 2 × 200
 
-    // Direct costs follow once they are validated, onto the same product.
+    // Direct costs are on the same product.
     await h.call('POST', `/v1/submissions/${sub('direct_costs')}/validate`, { token: h.superToken });
-    const second = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
-    expect(second.body.created).toMatchObject({ products: 0, directCosts: 2 });
     const after = (await h.call('GET', `/v1/recipes/${recipes[0].id}`, { token: h.superToken })).body;
     expect(after).toMatchObject({ labour_cost: '3000.0000', other_cost: '1200.0000', batch_direct_cost: '21600.0000' }); // 15,600 + 1,800 + 3,000 + 1,200
     expect(after.directCosts.find((d: any) => d.kind === 'labour').description).toBe('Frying hand (Temporary Production Labour; one helper per batch)');
     expect(after.notes).toContain('Client note on “Frying hand”: Paid in cash');
     // They are costs of the product, not operating expenses.
     expect((await h.call('GET', `${b.url}/expenses`, { token: h.superToken })).body.items).toHaveLength(0);
-    expect((await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken })).status).toBe(409);
+  });
+
+  it('a recipe given before its ingredients gains its lines when they arrive', async () => {
+    const b = await start('Late Bakery', 'late@client.test');
+    // The team enters the recipe for the client before the ingredient list is in.
+    expect((await h.call('PUT', `${b.url}/submissions/recipes`, { token: h.superToken, body: { payload: { recipes: [{ ...PIE, packaging: [], otherPrices: [] }] } } })).status).toBe(200);
+    const recipe = async () => {
+      const r = (await h.call('GET', `${b.url}/recipes`, { token: h.superToken })).body.items[0];
+      return (await h.call('GET', `/v1/recipes/${r.id}`, { token: h.superToken })).body;
+    };
+    expect((await recipe()).lines).toEqual([]);
+    const notes = (await h.call('GET', `${b.url}/submissions`, { token: h.superToken })).body.sync.recipes.notes.map((n: any) => n.note).join(' ');
+    expect(notes).toContain('Ingredient “Flour” is not in the workspace');
+    await b.put('ingredients', INGREDIENTS);
+    expect((await recipe()).lines.map((l: any) => l.ingredient_name)).toEqual(['Flour', 'Minced beef']);
+    expect((await h.call('GET', `${b.url}/recipes`, { token: h.superToken })).body.items).toHaveLength(1);
   });
 
   it('ties a recipe line to an ingredient that was renamed after the client picked it', async () => {

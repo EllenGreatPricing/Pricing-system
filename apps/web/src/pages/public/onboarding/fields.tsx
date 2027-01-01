@@ -338,7 +338,7 @@ function LinesField({ c, row, patch, problems, ctx, onAddMissing }: {
       {problems[c.key] && <span className="error" role="alert">{problems[c.key]}</span>}
       <div className="row">
         <Button variant="secondary" size="small" onClick={() => setLines([...lines, emptyRow(sub)])}><Plus aria-hidden />Add {lines.length ? 'another' : articleFor(name)} {name}</Button>
-        {ref && <Button variant="ghost" size="small" onClick={() => onAddMissing(ref)}>Not in your list? Add a new {SOURCE[ref.source!].what}</Button>}
+        {ref && !ctx.staff && <Button variant="ghost" size="small" onClick={() => onAddMissing(ref)}>Not in your list? Add a new {SOURCE[ref.source!].what}</Button>}
       </div>
     </div>
   );
@@ -532,12 +532,12 @@ export function ItemsField({ field, section, rows, onChange, onPending, onImport
         !locked && <div><Button variant="secondary" onClick={() => open('new')}><Plus aria-hidden />Add {rows.length ? 'another' : article} {item}</Button></div>
       )}
       {error && <span className="error" role="alert">{error}</span>}
-      {field.upload && !locked && <UploadEntries field={field} section={section} ctx={ctx} blocked={started} onImported={(added) => { rest(); onImported(added); }} />}
+      {field.upload && !locked && !ctx.staff && <UploadEntries field={field} section={section} ctx={ctx} blocked={started} onImported={(added) => { rest(); onImported(added); }} />}
 
       {(rows.length > 0 || !field.startClosed) && (
         <div className="stack">
           <div className="records-bar">
-            <List aria-hidden /><h3>Your Saved {plural.replace(/^./, (c) => c.toUpperCase())}</h3>
+            <List aria-hidden /><h3>{ctx.staff ? 'Saved' : 'Your Saved'} {plural.replace(/^./, (c) => c.toUpperCase())}</h3>
             <span className="badge">{rows.length}</span>
           </div>
           {rows.length === 0 ? (
@@ -568,7 +568,7 @@ export function ItemsField({ field, section, rows, onChange, onPending, onImport
                           <Button variant="ghost" size="small" className="edit-soft" aria-label={`Edit ${nameOf(r)}`} onClick={() => open(i)}><Pencil aria-hidden />Edit</Button>
                           <Button variant="ghost" size="small" className="delete-soft" aria-label={`Delete ${nameOf(r)}`} title="Delete"
                             onClick={() => {
-                              if (!window.confirm(`Delete ${nameOf(r)} from your list?`)) return;
+                              if (!window.confirm(`Delete ${nameOf(r)} from ${ctx.staff ? 'the client’s' : 'your'} list?`)) return;
                               if (editing !== null && editing !== 'new') rest();
                               onChange(rows.filter((_, j) => j !== i));
                             }}>

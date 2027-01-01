@@ -1,16 +1,20 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage } from '../../lib/api';
 import { basePath, canEdit, type Scope } from '../../lib/scope';
 import { currentPeriod, isPeriod, monthLabel, naira, plain, sym } from '../../lib/format';
 import { fileToCsv, IMPORT_ACCEPT } from '../../lib/spreadsheet';
 import { Banner, Button, Empty, ErrorBanner, Field, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
-import { ReadOnlyNotice, isDecimal, trimZeros, type Recipe } from './shared';
+import { FromOnboarding, onboardingPath, ReadOnlyNotice, isDecimal, trimZeros, type Recipe } from './shared';
 
 type Sale = {
   id: string; product_id: string | null; product_name: string; period: string; qty_sold: string; revenue: string;
   matched: boolean; reviewed: boolean; row_version: number;
+  /** Tied to a record of the client's onboarding (Product Sales Information), which is where its figures are changed. */
+  from_onboarding?: boolean;
 };
+type Projections = { figures: { id: string; period: string; monthly_revenue: string; monthly_expenses: string; assumptions: string | null }[] };
 
 export function SalesView({ scope }: { scope: Scope }) {
   const base = basePath(scope);
@@ -59,7 +63,7 @@ export function SalesView({ scope }: { scope: Scope }) {
         <Banner tone="info">{unreviewed} matched line{unreviewed === 1 ? ' has' : 's have'} not been reviewed. Menu engineering skips unreviewed sales.</Banner>
       )}
       <Panel
-        title="Sales by product"
+        title={staff ? <div className="row"><h3>Sales by product</h3><Status value="active" label="Actual" /></div> : 'Sales by product'}
         actions={
           <>
             <Field label="Month">
@@ -97,7 +101,7 @@ export function SalesView({ scope }: { scope: Scope }) {
                 {items.map((s) => (
                   <tr key={s.id} style={!s.matched ? { background: 'var(--warn-wash)' } : undefined}>
                     <td>{monthLabel(s.period)}</td>
-                    <td>{s.product_name}</td>
+                    <td>{s.product_name}{staff && s.from_onboarding && <> <FromOnboarding /></>}</td>
                     <td className="num">{plain(s.qty_sold)}</td>
                     <td className="num">{naira(s.revenue)}</td>
                     <td style={{ minWidth: 180 }}>
@@ -124,7 +128,9 @@ export function SalesView({ scope }: { scope: Scope }) {
                     </td>
                     {staff && (
                       <td className="num">
-                        <Button variant="ghost" size="small" onClick={() => setEditing(s)}>Correct</Button>
+                        {scope.kind === 'staff' && s.from_onboarding
+                          ? <Link className="btn ghost small" to={onboardingPath(scope.businessId, 'sales_history')}>Edit in onboarding</Link>
+                          : <Button variant="ghost" size="small" onClick={() => setEditing(s)}>Correct</Button>}
                         <Button variant="ghost" size="small" onClick={() => { if (confirm(`Remove the ${monthLabel(s.period)} sales line for ${s.product_name}? Use this for a line entered by mistake.`)) remove.mutate(s); }}>Remove</Button>
                       </td>
                     )}
@@ -135,6 +141,8 @@ export function SalesView({ scope }: { scope: Scope }) {
           </div>
         )}
       </Panel>
+
+      {scope.kind === 'staff' && <ProjectedSales base={base} businessId={scope.businessId} />}
 
       {adding && (
         <AddSaleModal
@@ -289,5 +297,38 @@ function ImportSalesModal({ base, onClose, onDone }: { base: string; onClose: ()
         )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * What the client expects to sell, from Projected Sales in their onboarding. Shown apart from the
+ * actual sales above and never added to them: no analysis of what was sold reads a projection.
+ */
+function ProjectedSales({ base, businessId }: { base: string; businessId: string }) {
+  const q = useQuery({ queryKey: ['projections', base], queryFn: () => api<Projections>(`${base}/projections`) });
+  const rows = q.data?.figures ?? [];
+  if (rows.length === 0) return null;
+  return (
+    <Panel
+      title={<div className="row"><h3>Projected sales</h3><Status value="pending" label="Projected" /></div>}
+      actions={<Link className="btn secondary small" to={onboardingPath(businessId, 'projected_figures')}>Edit in onboarding</Link>}
+      flush
+    >
+      <div className="panel-body"><p className="muted small" style={{ maxWidth: '70ch' }}>The client’s own expectation, given at onboarding. These are not sales: they are kept apart from the actual figures above and are used only for a projected overhead rate.</p></div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr><th>Month</th><th className="num">Projected sales revenue</th><th>Notes or assumptions</th></tr></thead>
+          <tbody>
+            {rows.map((f) => (
+              <tr key={f.id}>
+                <td>{monthLabel(f.period)}</td>
+                <td className="num">{naira(f.monthly_revenue)}</td>
+                <td className="small">{f.assumptions ?? <span className="muted">None given</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
   );
 }

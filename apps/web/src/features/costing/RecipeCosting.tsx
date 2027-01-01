@@ -280,7 +280,7 @@ function Workspace({ scope, recipe }: { scope: Scope; recipe: RecipeFull | null 
                             label="Ingredient" placeholder="Search ingredients" invalid={!!c?.error} disabled={!editable}
                             options={name && !i ? [...choices, { value: l.ingredientId, label: `${name} (retired)` }] : choices}
                             value={l.ingredientId}
-                            always={canEdit(scope, 'ingredients') ? { value: ADD, label: 'Not in the list? Add it to the ingredients' } : undefined}
+                            always={scope.kind === 'client' && canEdit(scope, 'ingredients') ? { value: ADD, label: 'Not in the list? Add it to the ingredients' } : undefined}
                             onChange={(v, typed) => (v === ADD ? setAdding({ line: l.key, name: typed }) : pick(l.key, v))}
                           />
                           {(c?.error || uncosted) && <div className="small line-problem">{c?.error ?? uncosted}</div>}

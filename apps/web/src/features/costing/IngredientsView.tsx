@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { appPath, basePath, canEdit, type Scope } from '../../lib/scope';
 import { date, naira, plain, unitCost, unitLabel } from '../../lib/format';
 import { BandFigures, Banner, Button, Empty, ErrorBanner, Input, Loading, Panel, Select, useToast } from '../../components/ui';
-import { costProblem, inCategory, INGREDIENT_CATEGORIES, packText, ReadOnlyNotice, unitName, useRecalc, useRetire, type Ingredient } from './shared';
+import { costProblem, FromOnboarding, inCategory, INGREDIENT_CATEGORIES, measured, onboardingPath, OnboardingSource, packText, ReadOnlyNotice, RecordDetails, unitName, useRecalc, useRetire, type Ingredient } from './shared';
 import { ImportModal, MergeModal } from './IngredientDialogs';
 import { IngredientForm } from './IngredientForm';
 
@@ -23,6 +23,10 @@ export function IngredientsView({ scope }: { scope: Scope }) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const [showRetired, setShowRetired] = useState(false);
+  // A record opened under its row to show everything held about it.
+  const [open, setOpen] = useState<string | null>(null);
+  // The team adds ingredients in the client's onboarding, which this list reads. A client adds their own here.
+  const adds = editable && !staff;
 
   const list = useQuery({ queryKey: ['ingredients', base], queryFn: () => api<{ items: Ingredient[] }>(`${base}/ingredients`) });
   const retiredList = useQuery({ queryKey: ['ingredients', base, 'retired'], enabled: staff && showRetired, queryFn: () => api<{ items: Ingredient[] }>(`${base}/ingredients?retired=true`) });
@@ -74,12 +78,13 @@ export function IngredientsView({ scope }: { scope: Scope }) {
           ]}
         />
       )}
+      <OnboardingSource scope={scope} section="ingredients" what="Ingredients" add="Add or edit an ingredient" />
       <Panel
         title={staff ? 'Ingredients' : undefined}
         actions={
           <>
-            {editable && <Button variant="secondary" onClick={() => setImporting(true)}>Import a list</Button>}
-            {editable && <Button onClick={() => setEditing('new')}>Add ingredient</Button>}
+            {adds && <Button variant="secondary" onClick={() => setImporting(true)}>Import a list</Button>}
+            {adds && <Button onClick={() => setEditing('new')}>Add ingredient</Button>}
           </>
         }
         flush
@@ -105,9 +110,12 @@ export function IngredientsView({ scope }: { scope: Scope }) {
           <Empty
             title={filtered ? 'No ingredients match' : 'No ingredients yet'}
             action={filtered ? <Button variant="secondary" onClick={() => { setSearch(''); setCategory(''); }}>Clear the filters</Button>
-              : editable ? <Button onClick={() => setEditing('new')}>Add the first ingredient</Button> : undefined}
+              : adds ? <Button onClick={() => setEditing('new')}>Add the first ingredient</Button>
+              : scope.kind === 'staff' ? <Link className="btn" to={onboardingPath(scope.businessId, 'ingredients')}>Enter ingredients in onboarding</Link> : undefined}
           >
-            {!filtered && 'Add each ingredient as it was last bought. Recipes take their ingredient costs from this list.'}
+            {!filtered && (staff
+              ? 'Ingredients appear here once the client submits Ingredient Information, or the team enters it for them in onboarding. Recipes take their ingredient costs from this list.'
+              : 'Add each ingredient as it was last bought. Recipes take their ingredient costs from this list.')}
           </Empty>
         ) : (
           <div className="table-wrap">
@@ -129,9 +137,11 @@ export function IngredientsView({ scope }: { scope: Scope }) {
                   const problem = costProblem(i);
                   const withYield = i.costing_method !== 'standard' && !!i.yield_pct;
                   return (
-                    <tr key={i.id} className={cls(i.id)}>
+                    <Fragment key={i.id}>
+                    <tr className={[cls(i.id), open === i.id && 'record-open'].filter(Boolean).join(' ') || undefined}>
                       <td>
                         <Link to={appPath(scope, `ingredients/${i.id}`)}><strong>{i.name}</strong></Link>
+                        {staff && i.from_onboarding && <div><FromOnboarding /></div>}
                         {/* Onboarding: the client has no yield figures for this one. */}
                         {staff && i.yield_review === 'needed' && <div><span className="badge warn" title="The client could not give a yield. Decide whether to measure it or use an estimate.">Yield to decide</span></div>}
                       </td>
@@ -149,10 +159,38 @@ export function IngredientsView({ scope }: { scope: Scope }) {
                       </td>
                       <td className="small" data-label="Last updated">{date(i.last_costed_at)}</td>
                       <td className="num cell-actions">
-                        <Button variant="ghost" size="small" aria-label={`View ${i.name}`} onClick={() => navigate(appPath(scope, `ingredients/${i.id}`))}>View</Button>
-                        {editable && <Button variant="ghost" size="small" aria-label={`Edit ${i.name}`} onClick={() => setEditing(i)}>Edit</Button>}
+                        <Button variant="ghost" size="small" aria-expanded={open === i.id} aria-label={`${open === i.id ? 'Hide' : 'Show'} the details of ${i.name}`} onClick={() => setOpen(open === i.id ? null : i.id)}>{open === i.id ? 'Hide details' : 'Details'}</Button>
+                        {!staff && <Button variant="ghost" size="small" aria-label={`View ${i.name}`} onClick={() => navigate(appPath(scope, `ingredients/${i.id}`))}>View</Button>}
+                        {editable && <Button variant="ghost" size="small" aria-label={`${staff && i.from_onboarding ? 'Costing details of' : 'Edit'} ${i.name}`} onClick={() => setEditing(i)}>{staff && i.from_onboarding ? 'Costing' : 'Edit'}</Button>}
                       </td>
                     </tr>
+                    {open === i.id && (
+                      <tr className="record-row">
+                        <td colSpan={8}>
+                          <RecordDetails items={[
+                            ['Ingredient name', i.name],
+                            ['Category', i.category],
+                            ['Purchase quantity', plain(i.purchase_qty, 3)],
+                            ['Purchase unit', unitName(i.bought_unit)],
+                            ['Purchase price', naira(i.price)],
+                            ['Pack size', i.pack_levels?.length ? packText(i.pack_levels) : 'Not applicable'],
+                            ['Standard measurement unit', unitLabel(i.standard_unit)],
+                            ['Usable quantity', i.usable_std_qty ? measured(i.usable_std_qty, i.standard_unit) : i.purchased_std_qty ? `${measured(i.purchased_std_qty, i.standard_unit)} (all of the purchase)` : null],
+                            ['Yield', i.costing_method !== 'standard' && i.yield_pct ? `${plain(i.yield_pct, 2)}%${i.yield_method === 'estimated' ? ', estimated' : i.yield_method === 'measured' ? ', actual' : ''}` : i.yield_review === 'needed' ? 'To decide: the client had no figures' : '100% (no yield adjustment)'],
+                            ['Supplier or purchase source', i.supplier],
+                            ['Purchase or price date', i.price_date ? date(i.price_date) : null],
+                            ['Notes', i.notes],
+                            ['Cost per standard unit', i.cost_per_standard_unit ? `${unitCost(i.cost_per_standard_unit)} / ${unitLabel(i.standard_unit)}` : null],
+                            ['Effective unit cost', problem ?? (i.usable_unit_cost ? `${unitCost(i.usable_unit_cost)} / ${unitLabel(i.standard_unit)}` : null)],
+                          ]}>
+                            {scope.kind === 'staff' && i.from_onboarding && (
+                              <div><Link className="btn secondary small" to={onboardingPath(scope.businessId, 'ingredients')}>Edit in onboarding</Link></div>
+                            )}
+                          </RecordDetails>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

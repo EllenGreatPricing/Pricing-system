@@ -576,7 +576,8 @@ describe('onboarding import', () => {
     await put('operating_costs', { expenses: [{ description: 'Rent', category: 'Rent', amount: '200000', frequency: 'Monthly', period: '2026-09' }] });
     await put('sales_history', { productSales: [{ product: 'Jollof rice', period: '2026-10', qtySold: '300', revenue: '750000' }, { product: 'Fried rice', productId: 'unlisted', period: '2026-10', qtySold: '120', revenue: '240000' }] });
     await put('projected_figures', { figures: [] });
-    expect((await h.call('POST', `/v1/businesses/${id}/onboarding-import`, { token: h.superToken })).status).toBe(409); // nothing validated yet
+    // Phase 2A: submitted information is in the modules before anyone validates or asks for it.
+    expect((await h.call('GET', `/v1/businesses/${id}/ingredients`, { token: h.superToken })).body.items.map((i: any) => i.name)).toEqual(['Rice']);
     for (const s of (await h.call('GET', `/v1/businesses/${id}/submissions`, { token: h.superToken })).body.submissions) {
       await h.call('POST', `/v1/submissions/${s.id}/validate`, { token: h.superToken });
     }
@@ -593,6 +594,9 @@ describe('onboarding import', () => {
     expect(rice).toMatchObject({ name: 'Rice', cost_per_standard_unit: '1.500000', supplier: 'Mile 12' }); // spec 2.2.4: 75,000 ÷ 50,000 g
     const recipes = (await h.call('GET', `/v1/businesses/${id}/recipes`, { token: h.superToken })).body.items;
     expect(recipes[0].pricing.current_price).toBe('2500.0000');
-    expect((await h.call('POST', `/v1/businesses/${id}/onboarding-import`, { token: h.superToken })).status).toBe(409); // once only
+    // Asked for again, it changes nothing: every entry is tied to the one record made from it.
+    const again = await h.call('POST', `/v1/businesses/${id}/onboarding-import`, { token: h.superToken });
+    expect(again.body).toMatchObject({ created: imp.body.created, changes: { added: [], updated: [], removed: [] } });
+    expect((await h.call('GET', `/v1/businesses/${id}/ingredients`, { token: h.superToken })).body.items).toHaveLength(1);
   });
 });

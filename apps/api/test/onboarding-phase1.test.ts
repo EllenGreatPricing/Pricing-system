@@ -143,10 +143,10 @@ describe('validated answers reach the existing records', () => {
       const s = (await h.call('GET', `${b.url}/submissions`, { token: h.superToken })).body.sections.find((x: any) => x.section === section);
       return h.call('POST', `/v1/submissions/${s.submissionId}/validate`, { token: h.superToken });
     };
-    // Yield alone cannot go first: it has no ingredients to attach to yet.
-    await validate('ingredient_yield');
-    expect((await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken })).status).toBe(409);
-    for (const s of ['business_profile', 'ingredients', 'packaging']) await validate(s);
+    // Phase 2A: what was submitted is in the modules already, before anyone validates it.
+    expect((await h.call('GET', `${b.url}/ingredients`, { token: h.superToken })).body.items).toHaveLength(4);
+    expect(review.body.sync.ingredients).toMatchObject({ connected: 4, notes: [expect.objectContaining({ item: 'Onions' })] });
+    for (const s of ['ingredient_yield', 'business_profile', 'ingredients', 'packaging']) await validate(s);
 
     const imp = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
     expect(imp.status).toBe(200);
@@ -170,8 +170,8 @@ describe('validated answers reach the existing records', () => {
     expect(packs).toHaveLength(1);
     expect(packs[0]).toMatchObject({ name: '750 ml bowl', category: 'Food Containers', cost_per_unit: '90.000000', usual_qty: '1.000000', usual_per: 'product' });
 
-    // Nothing is carried over twice.
-    expect((await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken })).status).toBe(409);
+    // Nothing is made twice, however often it is asked for.
+    expect((await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken })).body.changes).toEqual({ added: [], updated: [], removed: [] });
     expect((await h.call('GET', `${b.url}/ingredients`, { token: h.superToken })).body.items).toHaveLength(4);
 
     // The team settles the flagged yield: recording one clears the flag, as does saying none is needed.
@@ -186,8 +186,11 @@ describe('validated answers reach the existing records', () => {
     for (const s of ['business_profile', 'ingredients', 'ingredient_yield', 'packaging']) await b.put(s, s === 'ingredients' ? { ingredients: [INGREDIENTS.ingredients[0]] } : answers(s));
     for (const s of (await h.call('GET', `${b.url}/submissions`, { token: h.superToken })).body.submissions) await h.call('POST', `/v1/submissions/${s.id}/validate`, { token: h.superToken });
     const imp = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
-    expect(imp.body.created.ingredients).toBe(0);
+    // The record that was there is tied to the entry and left as it was: no second "Rice".
+    expect(imp.body.created.ingredients).toBe(1);
     expect(imp.body.skipped[0]).toMatchObject({ item: 'Rice', reason: expect.stringContaining('already exists') });
-    expect((await h.call('GET', `${b.url}/ingredients`, { token: h.superToken })).body.items).toHaveLength(1);
+    const list = (await h.call('GET', `${b.url}/ingredients`, { token: h.superToken })).body.items;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ name: 'rice', price: '90000.0000' });
   });
 });

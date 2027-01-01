@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { basePath, type Scope } from '../../lib/scope';
 import { currentPeriod, date, dateTime, humanize, isPeriod, monthLabel, naira, periodAgo, rateAsPct, sym } from '../../lib/format';
 import { BandFigures, Banner, Button, Empty, ErrorBanner, Field, Figures, Input, Loading, Modal, NumberInput, Panel, Select, Status, Textarea, useToast } from '../../components/ui';
-import { FREQUENCIES, isDecimal, isPositive, opt, trimZeros, useRecalc, useRetire, type Recalculated } from './shared';
+import { FREQUENCIES, FromOnboarding, isDecimal, isPositive, OnboardingSource, opt, trimZeros, useRecalc, useRetire, type Recalculated } from './shared';
 import { useConfirm } from '../../components/Confirm';
 import { useUnsavedChanges } from '../../lib/unsaved';
 
@@ -12,6 +12,8 @@ type Expense = {
   id: string; description: string; category: string | null; amount: string; period: string;
   classification: 'overhead' | 'direct'; cost_behaviour: 'fixed' | 'variable' | 'unclassified'; row_version: number;
   frequency: (typeof FREQUENCIES)[number]['value']; monthly_amount: string | null; notes: string | null;
+  /** Tied to an entry of the client's onboarding, which is where its amount, frequency and month are changed. */
+  from_onboarding?: boolean;
 };
 type Revenue = { id: string; period: string; revenue: string };
 type Rate = {
@@ -227,8 +229,9 @@ export function OverheadView({ scope }: { scope: Scope }) {
         <ProjectedPanel p={projections.data} onUse={fillProjection} />
       )}
 
+      <OnboardingSource scope={scope} section="operating_costs" what="Operating expenses" add="Add or edit an expense" />
       <div className="grid-2" style={{ alignItems: 'start' }}>
-        <Panel title="Actual expenses" actions={<Button onClick={() => setAdding(true)}>Add expense</Button>} flush>
+        <Panel title="Actual expenses" flush>
           <ErrorBanner error={expenses.error} />
           {labourWarning && (
             <div className="panel-body">
@@ -241,7 +244,7 @@ export function OverheadView({ scope }: { scope: Scope }) {
           {expenses.isLoading ? (
             <div className="panel-body"><Loading /></div>
           ) : byPeriod.length === 0 ? (
-            <Empty title="No expenses yet">Add rent, power, salaries and other running costs. A cost paid every week, quarter or year is entered once and counted each month at its monthly equivalent.</Empty>
+            <Empty title="No expenses yet">Rent, power, salaries and other running costs appear here once the client submits Operating Expenses, or the team enters them in onboarding. A cost paid every week, quarter or year is entered once and counted each month at its monthly equivalent.</Empty>
           ) : (
             <div className="table-wrap">
               <table className="table">
@@ -358,7 +361,11 @@ function PeriodRows({ period, rows, onEdit, onRetire }: { period: string; rows: 
       <tr><td colSpan={4} style={{ background: 'var(--surface-2)' }}><strong>{monthLabel(period)}</strong></td></tr>
       {rows.map((e) => (
         <tr key={e.id}>
-          <td>{e.description}{e.category && e.category !== e.description && <div className="small muted">{e.category}</div>}</td>
+          <td>
+            {e.description}{e.from_onboarding && <> <FromOnboarding /></>}
+            {e.category && e.category !== e.description && <div className="small muted">{e.category}</div>}
+            {e.notes && <div className="small muted">{e.notes}</div>}
+          </td>
           <td className="small">
             <Status value={e.classification === 'overhead' ? 'none' : 'info'} label={e.classification === 'overhead' ? 'Overhead' : 'Direct'} />{' '}
             <span className="muted">{e.cost_behaviour === 'unclassified' ? 'Fixed or variable not set' : humanize(e.cost_behaviour)}</span>
@@ -369,7 +376,7 @@ function PeriodRows({ period, rows, onEdit, onRetire }: { period: string; rows: 
             {!ownMonthOnly(e.frequency) && <div className="small muted">{FREQUENCIES.find((x) => x.value === e.frequency)?.label.toLowerCase()} from this month; {naira(e.monthly_amount)} a month</div>}
           </td>
           <td className="num">
-            <Button variant="ghost" size="small" onClick={() => onEdit(e)}>Edit</Button>
+            <Button variant="ghost" size="small" onClick={() => onEdit(e)}>{e.from_onboarding ? 'Classify' : 'Edit'}</Button>
             <Button variant="ghost" size="small" onClick={() => onRetire(e)}>Retire</Button>
           </td>
         </tr>
@@ -390,10 +397,12 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
     notes: expense?.notes ?? '',
   }));
   const [f, setF] = useState(initial);
+  // What the client's onboarding holds is changed there; how the cost is treated is the team's, set here.
+  const sourced = !!expense?.from_onboarding;
   const release = useUnsavedChanges(JSON.stringify(f) !== JSON.stringify(initial));
   const save = useMutation({
     mutationFn: () => {
-      const body = { ...f, category: opt(f.category), notes: opt(f.notes) };
+      const body = sourced ? { classification: f.classification, costBehaviour: f.costBehaviour, notes: opt(f.notes) } : { ...f, category: opt(f.category), notes: opt(f.notes) };
       return expense
         ? api<ExpenseSaved>(`/v1/expenses/${expense.id}`, { method: 'PATCH', body: { rowVersion: expense.row_version, ...body } })
         : api<ExpenseSaved>(`${base}/expenses`, { body });
@@ -404,7 +413,7 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
     <Modal
       open
       onClose={onClose}
-      title={expense ? 'Edit expense' : 'Add expense'}
+      title={sourced ? 'Classify expense' : expense ? 'Edit expense' : 'Add expense'}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -414,16 +423,17 @@ function ExpenseModal({ base, expense, onClose, onSaved }: { base: string; expen
     >
       <div className="stack">
         <ErrorBanner error={save.error} />
+        {sourced && <Banner tone="info">The description, amount, frequency and month of this expense come from the client’s onboarding and are changed in Operating Expenses there. Its type and behaviour are set here.</Banner>}
         <div className="grid-form">
-          <Field label="Description"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-          <Field label="Category"><Input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} placeholder="Rent, utilities, salaries" /></Field>
-          <Field label={`Amount (${sym()})`}><NumberInput value={f.amount} onChange={(v) => setF({ ...f, amount: v })} /></Field>
+          <Field label="Description"><Input value={f.description} disabled={sourced} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+          <Field label="Category"><Input value={f.category} disabled={sourced} onChange={(e) => setF({ ...f, category: e.target.value })} placeholder="Rent, utilities, salaries" /></Field>
+          <Field label={`Amount (${sym()})`}><NumberInput value={f.amount} disabled={sourced} onChange={(v) => setF({ ...f, amount: v })} /></Field>
           <Field label="How often it is paid" hint={ownMonthOnly(f.frequency) ? 'Counted in this month only' : 'Counted every month from the month below, at its monthly equivalent'}>
-            <Select value={f.frequency} onChange={(e) => setF({ ...f, frequency: e.target.value as Expense['frequency'] })}>
+            <Select value={f.frequency} disabled={sourced} onChange={(e) => setF({ ...f, frequency: e.target.value as Expense['frequency'] })}>
               {FREQUENCIES.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
             </Select>
           </Field>
-          <Field label={ownMonthOnly(f.frequency) ? 'Month' : 'From month'}><Input type="month" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
+          <Field label={ownMonthOnly(f.frequency) ? 'Month' : 'From month'}><Input type="month" value={f.period} disabled={sourced} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
           <Field label="Type" hint="Direct costs belong to recipes; overhead is shared across everything">
             <Select value={f.classification} onChange={(e) => setF({ ...f, classification: e.target.value as Expense['classification'] })}>
               <option value="overhead">Overhead</option>

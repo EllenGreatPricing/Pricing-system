@@ -62,7 +62,7 @@ The portal behind the onboarding link is the client's dashboard, not a form that
 - **Adding a missing one.** "Not in your list? Add a new ingredient" opens the Ingredient information questions in a dialog and saves the answer in that section (`POST /v1/onboarding/submissions/ingredients/items`), not with the recipe. The section keeps its status. Once the consultant has validated a list it is closed, and the client is told to ask their consultant.
 - **No duplicates.** Carry-over never creates an ingredient or packaging item from a recipe. A line whose record is not in the workspace is listed for the team and left out; the rest of the product is still created.
 
-The sections that attach to another wait for it: yield for the ingredient list, recipes for the ingredient and packaging lists, direct costs and product sales for the recipes. "Carry over" skips a section whose list is not yet validated and says so.
+The sections that attach to another wait for it: yield for the ingredient list, recipes for the ingredient and packaging lists, direct costs and product sales for the recipes. An entry whose list is not in yet waits, and follows when it arrives.
 
 ## Phase 3 sections (specified 25 Dec 2026)
 
@@ -99,7 +99,7 @@ These replace the provisional "Operating costs" and "Sales history" sections; an
 1. The client saves their progress as they go (each entry in a list is saved when it is added) and submits everything together from Review and Submit.
 2. Staff review it on the Onboarding tab. Rows that need attention are listed above the answers: a yield the client could not give, an ingredient bought by the pack with no pack size.
 3. Staff validate the section, or ask for changes. A validated section can no longer be edited by the client.
-4. "Carry over" writes the validated sections onto the business's own records, once. A name that already exists is left alone and reported, never added twice. Anything that cannot be read safely is listed, not guessed.
+4. Each entry is written onto the business's own records by itself, as soon as the section is submitted or the team saves it (see "Onboarding is the source of the costing records" below). Validation is the team's review; it no longer gates the records. Anything that cannot be read safely is listed, not guessed.
 
 Rules worth knowing:
 
@@ -112,3 +112,60 @@ Rules worth knowing:
 - **Selling price.** The price is recorded as the price of one unit of saleable output. A price given for the whole batch is divided by the saleable output, and the review says so. Prices for other sizes are kept in the product's notes and shown to the reviewer; a size with a different cost needs a product of its own.
 - **Direct costs** are carried over as the cost of one batch. What the client wrote under "Quantity or frequency" stays in the cost's description, and the review asks the team to check any entry that has one. General salaries belong in operating costs.
 - No preparation methods, cooking instructions or techniques are asked for; the recipe section only takes what goes into a batch and what comes out.
+
+## Onboarding is the source of the costing records (phase 2A, 1 Jan 2027, migration 031)
+
+A business's information is entered once, in its onboarding, and the costing modules read it. The one-off "Carry over" step is gone.
+
+| Onboarding section | Where its records are read |
+| --- | --- |
+| Business Profile | The business record (Overview) |
+| Ingredient Information, Ingredient Yield Information | Ingredients |
+| Packaging Information, Recipe Information, Other Direct Production Costs | Recipes & pricing (packaging list, products, each product's direct costs) |
+| Operating Expenses | Overhead: actual expenses, and projected expenses apart from them |
+| Product Sales Information | Sales (actual) |
+| Projected Sales | Overhead and Sales, labelled Projected, never added to actual figures |
+
+- **When.** The moment the client submits (or changes a submitted section), and the moment the team saves a section, whatever state it is in. A client's unsubmitted draft is not passed on. A section marked not applicable is left out. "Update the modules" on the Onboarding tab runs it on request.
+- **One record per entry.** Every entry of every list carries an id. `onboarding_sync` ties it to the record made from it, so a second run makes nothing twice, and a rename still finds its record. A record already there under the same name is tied to the entry and left as it stands.
+- **Only what changed.** An entry is written again only when it, or something it depends on, differs from what was last written. A recipe given before its ingredients gains its lines when they arrive; a sale given before its product is matched when the product arrives.
+- **The team's own decisions are kept.** A changed expense keeps its fixed or variable classification. A changed ingredient keeps its density, piece weight and yield. A changed recipe replaces the lines that came from onboarding and keeps any the team added beside them.
+- **Taken out of onboarding.** The record is retired (an expense, an unused ingredient or packaging item, a product with no approved costing), a sales line is voided, a direct cost is removed from its product. Nothing is erased. A record something still depends on is kept and the reason shown.
+- **Costings.** A changed record recalculates the costings that use it, in the same step. An approved costing stays as approved in `versions`; its recipe is marked as changed until someone approves the new figures. The save reports which costings were recalculated.
+- **What cannot be passed on** (an ingredient bought by the pack with no pack size, a payment frequency with no conversion) is listed on the Onboarding tab beside its section, and follows once the entry is corrected.
+- **If it fails.** The client's submission or the team's save still stands; the failure is in the activity log and the page says so.
+- **Before this migration.** Sections carried over earlier are tied to the records they made, which are left exactly as they are; only later changes to an entry are written.
+
+### In the modules
+
+- The team does not add ingredients, recipes, packaging or expenses in the modules: Add and Import are gone from the staff screens, and each points to its onboarding section ("Add or edit in onboarding", which opens that section's editor: `/onboarding?edit=<section>`).
+- Records from onboarding are tagged "From onboarding". Details opens a record's full information under its row (Ingredients, Recipes).
+- For such a record the team changes what the client gave (name, purchase, price, amount, month) in onboarding; the module form keeps only the costing decisions (yield and conversions on an ingredient, type and behaviour on an expense).
+- Still in the modules: the recipe costing workspace, sales lines for later months, revenue by month, retire and restore, merge.
+- The API routes that add records remain (`POST .../ingredients`, `.../recipes`, `.../expenses`): the client portal and the tests use them. The staff screens no longer call them.
+
+### Earlier submissions and changes
+
+`onboarding_versions` keeps a version of a section each time it is submitted, changed by the client after submission, changed by the team, validated, sent back, or marked not applicable: who, when, the answers as they then were, and what changed from the version before ("Ingredients: changed Rice (Current purchase price 20000 → 22000)"). The Onboarding tab lists them under "Earlier submissions and changes" for anyone who can open the business (`GET /v1/businesses/:id/onboarding-history`). Rows are never changed.
+
+## The team changes a client's answers
+
+On a business's Onboarding tab, each section has **Add or edit** (or **Enter information** for a
+section the client has not started). It opens the client's own form for that section inside the
+staff page: the same questions, choices and checks. Nothing is saved until **Save changes**.
+
+- Needs the "Run onboarding" right. Saved by `PUT /v1/businesses/:id/submissions/:section`.
+- The section keeps its state. A draft stays a draft; a submitted or validated section stays so
+  and must still be complete after the change.
+- A section marked not applicable cannot be edited until it is required again.
+- A section stays open to the team at every stage, including after the workspace is activated.
+- If the client or a colleague saved the section while it was open, the save is refused and
+  the editor must be reopened from the latest answers.
+- Every save is in the activity log as `submission.staff_edit`, with the answers that changed,
+  and what it did to the costing records as `onboarding.sync`.
+- The client sees the new answers in their portal. No email is sent.
+- Adding a missing ingredient from inside a recipe, and reading sales from a spreadsheet, are
+  offered to the client only. The team adds the ingredient in its own section first.
+
+The business Overview page opens with a card for each of the business's pages (Onboarding,
+Ingredients, Recipes & pricing, Overhead, Sales, Analysis, Reports), like the staff home page.

@@ -158,6 +158,8 @@ describe('a spreadsheet of sales', () => {
     const b = await start('Upload Cafe', 'p3-upload@client.test');
     await b.earlier();
     await b.put('sales_history', { productSales: [SALES.productSales[0]] }, false);
+    // The product is a record already, so a row read from the file is tied to that record.
+    const dishId = (await h.call('GET', `${b.url}/recipes`, { token: h.superToken })).body.items[0].id;
 
     expect((await b.upload('product,revenue\nTest dish,1000\n')).body.message).toContain('Missing: period, quantity_sold');
     // One bad row and nothing is added: a month already in the list, and a quantity that is not a number.
@@ -175,7 +177,7 @@ describe('a spreadsheet of sales', () => {
     expect(saved.status).toBe('pending');
     expect(saved.payload.productSales).toEqual([
       SALES.productSales[0],
-      { product: 'Test dish', productId: 'rec-dish', qtySold: '340', revenue: '340000', period: '2026-10' },
+      { product: 'Test dish', productId: dishId, qtySold: '340', revenue: '340000', period: '2026-10' },
       { product: 'Zobo drink', productId: 'unlisted', qtySold: '120', revenue: '60000', period: '2026-10' },
     ]);
     expect((await b.put('sales_history', saved.payload)).status).toBe(200);
@@ -261,17 +263,65 @@ describe('review and carry-over', () => {
     // The client's projection feeds a projected rate, which is labelled as one.
     const projectedRate = await h.call('POST', `${b.url}/overhead-rate/calculate`, { token: h.superToken, body: { method: 'projected', projectedOverhead: p.figures[0].monthly_expenses, projectedRevenue: p.figures[0].monthly_revenue } });
     expect(projectedRate.body.overheadRate).toMatchObject({ method: 'projected', rate: '0.250000' });
-    expect((await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken })).status).toBe(409); // once only
+    // Asked for again, nothing is added twice.
+    expect((await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken })).body.changes).toEqual({ added: [], updated: [], removed: [] });
+    expect((await h.call('GET', `${b.url}/expenses`, { token: h.superToken })).body.items).toHaveLength(4);
   });
 
-  it('holds sales back until the products they belong to are in the workspace', async () => {
+  it('matches sales given before their product once the product is in the workspace', async () => {
     const b = await start('Waiting Cafe', 'p3-wait@client.test');
+    await b.put('sales_history', { productSales: [SALES.productSales[1]] });
+    const sales = async () => (await h.call('GET', `${b.url}/sales?period=2026-10`, { token: h.superToken })).body.items as any[];
+    expect(await sales()).toEqual([expect.objectContaining({ product_name: 'Test dish', matched: false })]);
     await b.earlier();
-    await b.put('sales_history', SALES);
-    const subs = (await b.review()).submissions as any[];
-    await h.call('POST', `/v1/submissions/${subs.find((s) => s.section === 'sales_history').id}/validate`, { token: h.superToken });
-    const early = await h.call('POST', `${b.url}/onboarding-import`, { token: h.superToken });
-    expect(early.status).toBe(409);
-    expect(early.body.message).toContain('Product Sales Information is carried over with Recipe Information, or after');
+    // One live line, now tied to the product; the unmatched one is voided, not erased.
+    expect(await sales()).toEqual([expect.objectContaining({ product_name: 'Test dish', matched: true, qty_sold: '340.000000' })]);
+  });
+
+  it('passes a change the team makes in onboarding on to the Overhead and Sales records, and keeps the team’s own decisions', async () => {
+    const b = await start('Edit Cafe', 'p3-edit@client.test');
+    await b.earlier();
+    await b.put('operating_costs', { expenses: [rent], projected: [EXPENSES.projected[0]] });
+    await b.put('sales_history', { productSales: [SALES.productSales[0]] });
+    await b.put('projected_figures', PROJECTED);
+    const staff = (section: string, payload: object) => h.call('PUT', `${b.url}/submissions/${section}`, { token: h.superToken, body: { payload } });
+    const stored = async (section: string) => (await b.review()).submissions.find((s: any) => s.section === section).payload;
+    const expenses = async (q = '') => (await h.call('GET', `${b.url}/expenses${q}`, { token: h.superToken })).body.items as any[];
+
+    // The team classifies the rent on the Overhead tab, then corrects its amount in onboarding.
+    const [shopRent] = await expenses();
+    await h.call('PATCH', `/v1/expenses/${shopRent.id}`, { token: h.superToken, body: { rowVersion: shopRent.row_version, costBehaviour: 'fixed' } });
+    const costs = await stored('operating_costs');
+    const r = await staff('operating_costs', { ...costs, expenses: [{ ...costs.expenses[0], amount: '1500000' }, { category: 'Internet', description: 'Fibre', amount: '25000', frequency: 'Monthly', period: '2026-09' }] });
+    expect(r.status).toBe(200);
+    expect(r.body.sync.changes).toEqual({ added: ['Expense: Fibre (September 2026)'], updated: ['Expense: Shop rent (September 2026)'], removed: [] });
+    const after = await expenses();
+    expect(after.map((e) => [e.description, e.amount, e.monthly_amount, e.cost_behaviour]).sort()).toEqual([
+      ['Fibre', '25000.0000', '25000.0000', 'unclassified'], ['Shop rent', '1500000.0000', '125000.0000', 'fixed'],
+    ]);
+    expect(after.find((e) => e.description === 'Shop rent').id).toBe(shopRent.id); // the same record, not a second one
+
+    // An entry taken out of onboarding is retired on the Overhead tab, never erased.
+    const now = await stored('operating_costs');
+    const gone = await staff('operating_costs', { ...now, expenses: [now.expenses[0]], projected: [] });
+    expect(gone.body.sync.changes.removed).toEqual(['Expense: Fibre (September 2026)', 'Projected expense: Second oven lease (February 2027)']);
+    expect((await expenses()).map((e) => e.description)).toEqual(['Shop rent']);
+    expect((await expenses('?retired=true')).map((e) => e.description)).toEqual(['Fibre']);
+    expect((await h.call('GET', `${b.url}/projections`, { token: h.superToken })).body.expenses).toEqual([]);
+
+    // A corrected sales figure replaces the line: the earlier one is voided and kept.
+    const sale = await stored('sales_history');
+    await staff('sales_history', { ...sale, productSales: [{ ...sale.productSales[0], qtySold: '310' }] });
+    const lines = (await h.call('GET', `${b.url}/sales?period=2026-09`, { token: h.superToken })).body.items as any[];
+    expect(lines).toEqual([expect.objectContaining({ qty_sold: '310.000000', matched: true })]);
+
+    // A projection is corrected in place.
+    const proj = await stored('projected_figures');
+    await staff('projected_figures', { figures: [{ ...proj.figures[0], revenue: '2500000' }] });
+    expect((await h.call('GET', `${b.url}/projections`, { token: h.superToken })).body.figures).toEqual([expect.objectContaining({ period: '2027-01', monthly_revenue: '2500000.0000' })]);
+
+    // Who changed what, and what it did, is on record.
+    const log = (await h.call('GET', `/v1/audit?business_id=${b.id}&action=onboarding.sync`, { token: h.superToken })).body.items;
+    expect(log.some((e: any) => e.actor_type === 'staff' && JSON.stringify(e.after).includes('Expense: Shop rent'))).toBe(true);
   });
 });

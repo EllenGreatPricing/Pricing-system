@@ -126,8 +126,9 @@ export function analysisRoutes(app: FastifyInstance, _deps: AppDeps) {
     return req.tx(async (q) => ({
       items: (
         await q.query(
-          `SELECT * FROM sales_summaries WHERE business_id = $1 AND voided_at IS NULL AND ($2::text IS NULL OR period = $2)
-           ORDER BY period DESC, product_name`,
+          `SELECT s.*, EXISTS (SELECT 1 FROM onboarding_sync os WHERE os.target_table = 'sales_summaries' AND os.target_id = s.id AND os.removed_at IS NULL AND os.applied) AS from_onboarding
+             FROM sales_summaries s WHERE s.business_id = $1 AND s.voided_at IS NULL AND ($2::text IS NULL OR s.period = $2)
+           ORDER BY s.period DESC, s.product_name`,
           [req.businessId, f.period ?? null],
         )
       ).rows,

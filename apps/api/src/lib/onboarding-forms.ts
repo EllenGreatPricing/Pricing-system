@@ -239,7 +239,7 @@ export const ONBOARDING_FORMS: Form[] = [
     tip: "Have your most recent supplier invoices or receipts to hand, and enter each ingredient as you normally buy it.",
     intro: 'List the ingredients you currently purchase and use, as you buy them today. Add them one at a time; each one is saved as you go.',
     fields: [{
-      key: 'ingredients', label: 'Ingredients', type: 'list', layout: 'items', itemName: 'ingredient', required: true,
+      key: 'ingredients', label: 'Ingredients', type: 'list', ids: true, layout: 'items', itemName: 'ingredient', required: true,
       summary: ['name', 'category', 'purchaseQty', 'packSizeQty', 'price'],
       columns: [
         { key: 'name', label: 'Ingredient name', required: true, unique: true, hint: 'Enter the name by which the ingredient is normally identified or purchased.' },
@@ -265,7 +265,7 @@ export const ONBOARDING_FORMS: Form[] = [
     intro: 'Only for ingredients that lose weight or quantity when they are prepared. If none of yours do, leave this section empty and continue.',
     note: 'Some ingredients lose part of their weight or quantity during cleaning, trimming, peeling or preparation. This information is only required where applicable. You do not need to complete this section for every ingredient.',
     fields: [{
-      key: 'yields', label: 'Yield information', type: 'list', layout: 'items', itemName: 'yield entry',
+      key: 'yields', label: 'Yield information', type: 'list', ids: true, layout: 'items', itemName: 'yield entry',
       summary: ['ingredient', 'response', 'originalQty', 'usableQty'],
       columns: [
         { key: 'ingredient', label: 'Ingredient name', type: 'ref', from: { section: 'ingredients', field: 'ingredients', column: 'name' }, required: true, unique: true,
@@ -291,7 +291,7 @@ export const ONBOARDING_FORMS: Form[] = [
     tip: "Count the individual pieces you get for the price you pay, for example 2 cartons of 500 is 1,000 pieces.",
     intro: 'List the packaging you buy: containers, bags, cups and the like. Packaging is kept apart from ingredients. If you use none, leave this section empty and continue.',
     fields: [{
-      key: 'items', label: 'Packaging items', type: 'list', layout: 'items', itemName: 'packaging item',
+      key: 'items', label: 'Packaging items', type: 'list', ids: true, layout: 'items', itemName: 'packaging item',
       summary: ['name', 'category', 'purchaseQty', 'unitsInPurchase', 'price'],
       columns: [
         { key: 'name', label: 'Packaging item name', required: true, unique: true, hint: 'Enter the name you normally use for the item, for example 750 ml takeaway bowl.' },
@@ -380,7 +380,7 @@ export const ONBOARDING_FORMS: Form[] = [
       { key: 'none', label: 'We have no additional direct production costs', type: 'confirm',
         hint: 'Tick this if nothing applies, then continue.' },
       {
-        key: 'costs', label: 'Direct production costs', type: 'list', layout: 'items', itemName: 'cost', orNone: 'none',
+        key: 'costs', label: 'Direct production costs', type: 'list', ids: true, layout: 'items', itemName: 'cost', orNone: 'none',
         summary: ['description', 'category', 'product', 'amount'],
         columns: [
           { key: 'description', label: 'Cost description', required: true, hint: 'Say what the cost is, for example, frying labour for one batch.' },
@@ -407,12 +407,12 @@ export const ONBOARDING_FORMS: Form[] = [
       { key: 'none', label: 'We have no additional operating expenses to report', type: 'confirm',
         hint: 'Tick this if nothing applies, then continue.' },
       {
-        key: 'expenses', label: 'Actual operating expenses', type: 'list', layout: 'items', itemName: 'expense', orNone: 'none', basis: 'actual',
+        key: 'expenses', label: 'Actual operating expenses', type: 'list', ids: true, layout: 'items', itemName: 'expense', orNone: 'none', basis: 'actual',
         hint: 'Expenses the business has already paid or incurred.',
         summary: ['category', 'description', 'amount', 'frequency', 'period'], columns: expenseColumns('past'),
       },
       {
-        key: 'projected', label: 'Projected operating expenses', type: 'list', layout: 'items', itemName: 'projected expense', orNone: 'none', basis: 'projected', startClosed: true,
+        key: 'projected', label: 'Projected operating expenses', type: 'list', ids: true, layout: 'items', itemName: 'projected expense', orNone: 'none', basis: 'projected', startClosed: true,
         hint: 'Only for expenses you expect but have not paid yet, for example for a business that has not opened. These are kept apart from the actual expenses above and never added to them.',
         summary: ['category', 'description', 'amount', 'frequency', 'period'], columns: expenseColumns(),
       },
@@ -428,7 +428,7 @@ export const ONBOARDING_FORMS: Form[] = [
       { key: 'none', label: 'We have no sales records to provide yet', type: 'confirm',
         hint: 'Tick this if the business is new or keeps no sales records, then continue.' },
       {
-        key: 'productSales', label: 'Actual product sales', type: 'list', layout: 'items', itemName: 'sales record', orNone: 'none', basis: 'actual',
+        key: 'productSales', label: 'Actual product sales', type: 'list', ids: true, layout: 'items', itemName: 'sales record', orNone: 'none', basis: 'actual',
         summary: ['product', 'period', 'qtySold', 'revenue'],
         upload: { columns: ['period', 'product', 'quantity_sold', 'revenue'], example: '2026-11,Meat pie,320,480000' },
         columns: [
@@ -451,7 +451,7 @@ export const ONBOARDING_FORMS: Form[] = [
     intro: 'For a new business, or one without reliable sales and expense records yet: what you expect to sell and to spend in a month. If you have given actual records in the two sections before this one, leave this section empty and continue.',
     note: 'Everything entered here is a projection and is labelled as one. It is kept apart from your actual sales and expenses and is never added to them.',
     fields: [{
-      key: 'figures', label: 'Projected figures', type: 'list', layout: 'items', itemName: 'projection', basis: 'projected',
+      key: 'figures', label: 'Projected figures', type: 'list', ids: true, layout: 'items', itemName: 'projection', basis: 'projected',
       summary: ['period', 'revenue', 'expenses'],
       columns: [
         { key: 'revenue', label: 'Projected monthly sales revenue', type: 'number', money: true, positive: true, required: true,

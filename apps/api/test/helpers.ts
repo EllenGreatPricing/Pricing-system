@@ -104,12 +104,16 @@ export async function setup(opts: { rateLimit?: boolean; env?: Record<string, st
     if (consultantId) await call('PUT', `/v1/businesses/${id}/assignment`, { token: superToken, body: { consultantId } });
     const link = await call('POST', `/v1/businesses/${id}/onboarding-link`, { token: superToken });
     const onboardingToken = link.body.url.split('/onboard/')[1]!;
+    // What a client submits at onboarding becomes ingredient, recipe, expense and sales records
+    // by itself (phase 2A). These businesses start with an empty workspace, so the client gives
+    // the profile only and the team marks the other sections as not applicable.
     const forms = await call('GET', '/v1/onboarding/forms', { headers: { 'x-onboarding-token': onboardingToken } });
     for (const f of forms.body.forms) {
-      await call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { 'x-onboarding-token': onboardingToken }, body: { payload: answers(f.section), submit: true } });
+      if (f.section === 'business_profile') await call('PUT', `/v1/onboarding/submissions/${f.section}`, { headers: { 'x-onboarding-token': onboardingToken }, body: { payload: answers(f.section), submit: true } });
+      else await call('POST', `/v1/businesses/${id}/submissions/${f.section}/waive`, { token: superToken, body: { reason: 'Entered by the team in the workspace' } });
     }
     const subs = await call('GET', `/v1/businesses/${id}/submissions`, { token: superToken });
-    for (const s of subs.body.submissions) await call('POST', `/v1/submissions/${s.id}/validate`, { token: superToken });
+    for (const s of subs.body.submissions) if (s.status === 'submitted') await call('POST', `/v1/submissions/${s.id}/validate`, { token: superToken });
     const act = await call('POST', `/v1/businesses/${id}/activate`, { token: superToken, body: { licence: { startsOn: '2026-01-01', expiresOn: '2099-12-31' } } });
     if (act.status !== 200) throw new Error(`activate ${act.status} ${JSON.stringify(act.body)}`);
     await call('POST', '/v1/auth/password/reset', { body: { token: lastTokenFor(email), password: PASSWORD } });

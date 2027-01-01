@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../../lib/api';
 import { appPath, basePath, canEdit, type Scope } from '../../lib/scope';
-import { counted, date, naira, pct, rateAsPct } from '../../lib/format';
+import { counted, date, naira, pct, plain, rateAsPct } from '../../lib/format';
 import { BandFigures, Banner, Button, Empty, ErrorBanner, Input, Loading, Panel, Select, Status } from '../../components/ui';
 import { MiniBar } from '../../components/PriceBar';
-import { inCategory, ReadOnlyNotice, RECIPE_CATEGORIES, useRetire, type Pricing, type RateInUse, type Recipe } from './shared';
+import { FromOnboarding, inCategory, onboardingPath, OnboardingSource, ReadOnlyNotice, RECIPE_CATEGORIES, RecordDetails, unitName, useRetire, type Pricing, type RateInUse, type Recipe, type RecipeFull } from './shared';
 import { PackagingPanel } from './PackagingPanel';
 
 type Row = Recipe & { pricing: Pricing | null; business_name: string; ingredient_count: number };
@@ -36,8 +36,10 @@ export function RecipesView({ scope }: { scope: Scope }) {
   // Staff who look after several businesses move between their recipe lists from here.
   const businesses = useQuery({ queryKey: ['businesses', 'switch'], enabled: staff, queryFn: () => api<{ items: { id: string; business_name: string }[] }>('/v1/businesses?limit=200') });
   const others = businesses.data?.items ?? [];
-  const creates = staff && canEdit(scope, 'recipes');
+  // The team adds a product in the client's onboarding (Recipe Information), which this list reads.
+  const creates = false;
   const create = () => nav(appPath(scope, 'recipes/new'));
+  const [open, setOpen] = useState<string | null>(null);
 
   const term = search.trim().toLowerCase();
   const filtered = !!term || !!category;
@@ -66,6 +68,7 @@ export function RecipesView({ scope }: { scope: Scope }) {
           Prices still use the old rate. {staff ? 'Recalculate it on the Overhead tab and approve it again.' : 'Your consultant will update it.'}
         </Banner>
       )}
+      <OnboardingSource scope={scope} section="recipes" what="Products and their recipes" add="Add or edit a recipe" />
       <Panel
         title={staff ? 'Recipes' : undefined}
         actions={creates && <Button onClick={create}>Add recipe</Button>}
@@ -109,7 +112,7 @@ export function RecipesView({ scope }: { scope: Scope }) {
             title={filtered ? `No ${noun.toLowerCase()} match` : `No ${noun.toLowerCase()} yet`}
             action={filtered ? <Button variant="secondary" onClick={() => { setSearch(''); setCategory(''); }}>Clear the filters</Button> : creates ? <Button onClick={create}>Add the first recipe</Button> : undefined}
           >
-            {!filtered && (staff ? 'Add ingredients first, then build each recipe from them.' : 'Your consultant will add your dishes here.')}
+            {!filtered && (staff ? 'Products appear here once the client submits Recipe Information, or the team enters it for them in onboarding.' : 'Your consultant will add your dishes here.')}
           </Empty>
         ) : view === 'costing' ? (
           <div className="table-wrap">
@@ -131,8 +134,12 @@ export function RecipesView({ scope }: { scope: Scope }) {
                   const state = costingState(r);
                   const cost = r.ingredient_cost_per_unit;
                   return (
-                    <tr key={r.id}>
-                      <td className="product"><Link to={appPath(scope, `recipes/${r.id}`)}><strong>{r.name}</strong></Link></td>
+                    <Fragment key={r.id}>
+                    <tr className={open === r.id ? 'record-open' : undefined}>
+                      <td className="product">
+                        <Link to={appPath(scope, `recipes/${r.id}`)}><strong>{r.name}</strong></Link>
+                        {staff && r.from_onboarding && <div><FromOnboarding /></div>}
+                      </td>
                       {staff && <td className="small" data-label="Business">{r.business_name}</td>}
                       <td className="small" data-label="Category">{r.category ?? <span className="muted">Not set</span>}</td>
                       <td className="num" data-label="Original batch size">{counted(r.batch_size, r.batch_unit)}</td>
@@ -143,10 +150,13 @@ export function RecipesView({ scope }: { scope: Scope }) {
                       </td>
                       <td className="small" data-label="Last updated">{date(r.updated_at)}</td>
                       <td className="num cell-actions">
-                        <Button variant="ghost" size="small" aria-label={`View ${r.name}`} onClick={() => nav(appPath(scope, `recipes/${r.id}`))}>View</Button>
+                        <Button variant="ghost" size="small" aria-expanded={open === r.id} aria-label={`${open === r.id ? 'Hide' : 'Show'} the details of ${r.name}`} onClick={() => setOpen(open === r.id ? null : r.id)}>{open === r.id ? 'Hide details' : 'Details'}</Button>
+                        {!staff && <Button variant="ghost" size="small" aria-label={`View ${r.name}`} onClick={() => nav(appPath(scope, `recipes/${r.id}`))}>View</Button>}
                         <Button variant="ghost" size="small" aria-label={`Open costing of ${r.name}`} onClick={() => nav(appPath(scope, `recipes/${r.id}/costing`))}>Open costing</Button>
                       </td>
                     </tr>
+                    {open === r.id && <tr className="record-row"><td colSpan={staff ? 8 : 7}><RecipeRecord id={r.id} scope={scope} /></td></tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -220,5 +230,39 @@ export function RecipesView({ scope }: { scope: Scope }) {
       )}
       {scope.kind === 'staff' && <PackagingPanel businessId={scope.businessId} />}
     </div>
+  );
+}
+
+/** A saved recipe opened under its row: what it is made of, what a batch gives, and the costs that belong to it. */
+function RecipeRecord({ id, scope }: { id: string; scope: Scope }) {
+  const q = useQuery({ queryKey: ['recipe', id], queryFn: () => api<RecipeFull>(`/v1/recipes/${id}`) });
+  if (q.error) return <ErrorBanner error={q.error} />;
+  if (!q.data) return <Loading />;
+  const r = q.data;
+  const amount = (qty: string | null | undefined, unit: string | null | undefined) => (qty ? `${plain(qty, 3)} ${unitName(unit, qty)}` : null);
+  const costs = (kind: 'packaging' | 'labour' | 'other') => r.directCosts.filter((d) => d.kind === kind);
+  const listed = (rows: RecipeFull['directCosts']) => (rows.length
+    ? <ul className="plain-list">{rows.map((d) => <li key={d.id}>{d.description}: {plain(d.qty, 3)} × {naira(d.unit_cost)}</li>)}</ul> : 'None recorded');
+  return (
+    <RecordDetails items={[
+      ['Product name', r.name],
+      ['Product category', r.category],
+      ['Ingredients', r.lines.length
+        ? <ul className="plain-list">{r.lines.map((l) => <li key={l.id}>{l.ingredient_name}: {plain(l.qty, 3)} {unitName(l.unit, l.qty)}</li>)}</ul>
+        : 'No ingredient lines yet'],
+      ['Standard batch', amount(r.batch_size, r.batch_unit)],
+      ['Expected production output', amount(r.expected_output, r.production_unit)],
+      ['Expected saleable output', amount(r.expected_saleable_output, r.output_unit)],
+      ['Standard portion size', r.portion_size ?? amount(r.portion_qty, r.portion_unit)],
+      ['Current selling price', r.pricing?.current_price ? `${naira(r.pricing.current_price)} per ${r.output_unit}` : null],
+      ['Packaging', listed(costs('packaging'))],
+      ['Direct production labour', listed(costs('labour'))],
+      ['Other direct production costs', listed(costs('other'))],
+      ['Notes', r.notes],
+    ]}>
+      {scope.kind === 'staff' && r.from_onboarding && (
+        <div><Link className="btn secondary small" to={onboardingPath(scope.businessId, 'recipes')}>Edit in onboarding</Link></div>
+      )}
+    </RecordDetails>
   );
 }

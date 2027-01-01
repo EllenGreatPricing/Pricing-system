@@ -848,9 +848,13 @@ code.secret { font: 500 var(--text-sm) / 1.5 var(--font-mono); word-break: break
 .onb-form .span-2 { grid-column: 1 / -1; }
 .req { color: var(--loss); font-weight: 650; }
 .req-note { margin-top: 20px; font-size: var(--text-sm); color: var(--ink-3); }
-.onb .field > .field-label, .modal .field > .field-label { font-size: var(--text-md); }
+.onb .field > .field-label, .onb-edit .field > .field-label, .modal .field > .field-label { font-size: var(--text-md); }
 .onb .input, .modal-body .onb-form .input { min-height: 44px; }
-.onb .field .hint .example, .modal .field .hint .example { display: block; margin-top: 2px; }
+.onb .field .hint .example, .onb-edit .field .hint .example, .modal .field .hint .example { display: block; margin-top: 2px; }
+/* The client's form inside a staff panel: the panel is the card, so the form's own cards lie flat. */
+.onb-edit { --sage-ground: #f4f7f2; --sage-wash: #edf3ea; --sage-line: #d3dfcf; }
+.onb-edit .onb-card { padding: 20px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: none; }
+.onb-edit-actions { padding-top: 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .field .hint .example b { font-weight: 600; color: var(--ink-2); }
 /* A question, as against a plain field: set larger, with its explanation directly under it. */
 .field.ask > .field-label { font-size: var(--text-lg); letter-spacing: -0.01em; }
@@ -1279,3 +1283,13 @@ li[data-state='ongoing'] .stage-text small { color: var(--forest-700); font-weig
 }
 .plain-list { margin: 0; padding: 0; list-style: none; }
 .plain-list li { white-space: nowrap; }
+
+/* Costing modules read their records from onboarding: the way back to where one is added or changed. */
+.source-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--info-wash); color: var(--ink); font-size: var(--text-sm); }
+.source-note > span { flex: 1 1 320px; max-width: 70ch; }
+/* A saved record opened under its row. */
+.table tr.record-open > td { border-bottom-color: transparent; }
+.table tr.record-row > td { background: var(--paper); padding-top: 4px; padding-bottom: 20px; }
+.record-details { display: grid; gap: 12px; max-width: 760px; }
+.record-details dl.kv { grid-template-columns: minmax(160px, max-content) 1fr; }
+@media (max-width: 640px) { .record-details dl.kv { grid-template-columns: 1fr; gap: 2px 0; } .record-details dl.kv dd { margin-bottom: 8px; } }
